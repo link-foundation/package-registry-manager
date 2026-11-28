@@ -262,6 +262,37 @@ test("refuses a default Firefox profile before opening it", () => {
   );
 });
 
+test("accepts the tool's own dedicated profile under Library on macOS", () => {
+  const homeDir = path.resolve("fake-home");
+  assert.doesNotThrow(() =>
+    assertDedicatedProfile(
+      path.join(
+        homeDir,
+        "Library",
+        "Application Support",
+        "package-registry-manager",
+        "browser-profile",
+      ),
+      { platform: "darwin", homeDir, environment: {} },
+    ),
+  );
+  assert.throws(
+    () =>
+      assertDedicatedProfile(
+        path.join(
+          homeDir,
+          "Library",
+          "Application Support",
+          "Google",
+          "Chrome",
+          "Default",
+        ),
+        { platform: "darwin", homeDir, environment: {} },
+      ),
+    /dedicated profile/,
+  );
+});
+
 test("selected Firefox executable resolves Windows catalogue paths without reading profiles", async () => {
   const executable = await resolveExecutable(
     { channel: "librewolf" },

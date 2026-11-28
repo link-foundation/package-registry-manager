@@ -9,6 +9,7 @@ import {
   publisherConfirmationScript,
   signInScript,
 } from "../src/publisher-form.mjs";
+import { signInStrategyScript } from "../src/sign-in-strategy.mjs";
 
 test(
   "PyPI existing-project form submits without a pending-project field (#50)",
@@ -222,6 +223,63 @@ test(
       assert.equal(notPrefilled.prefilled, false);
       assert.equal(notPrefilled.submitted, false);
       assert.equal(await empty.evaluate(() => globalThis.window.submits), 0);
+    } finally {
+      await browser.close();
+    }
+  },
+);
+
+test(
+  "sign-in strategy prefers a passkey and ignores passkey management controls",
+  {
+    skip:
+      process.env.PRM_BROWSER_SMOKE !== "1" &&
+      "set PRM_BROWSER_SMOKE=1 with Chrome installed",
+    timeout: 30_000,
+  },
+  async () => {
+    const browser = await chromium.launch({
+      channel: "chrome",
+      headless: true,
+    });
+    try {
+      const page = await browser.newPage();
+      await page.setContent(`
+        <button id="create">Create a passkey</button>
+        <button id="manage">Manage passkeys</button>
+        <button id="passkey">Sign in with a passkey</button>
+        <a id="github" href="https://github.com/login/oauth/authorize">GitHub</a>
+        <input type="password">
+        <script>
+          globalThis.window.clicked = [];
+          for (const button of document.querySelectorAll("button, a")) {
+            button.addEventListener("click", (event) => {
+              event.preventDefault();
+              globalThis.window.clicked.push(button.id);
+            });
+          }
+        </script>
+      `);
+      const snapshot = await page.evaluate(signInStrategyScript());
+      assert.equal(snapshot.passkey, '[data-prm-sign-in-strategy="passkey"]');
+      assert.equal(snapshot.github, '[data-prm-sign-in-strategy="github"]');
+      assert.equal(snapshot.form, true);
+      await page.click(snapshot.passkey);
+      assert.deepEqual(await page.evaluate(() => globalThis.window.clicked), [
+        "passkey",
+      ]);
+      await page.locator("#passkey").evaluate((element) => element.remove());
+      await page.locator("#github").evaluate((element) => {
+        element.textContent = "Continue with GitHub";
+      });
+      const github = await page.evaluate(signInStrategyScript());
+      assert.equal(github.passkey, null);
+      assert.equal(github.github, '[data-prm-sign-in-strategy="github"]');
+      await page.click(github.github);
+      assert.deepEqual(await page.evaluate(() => globalThis.window.clicked), [
+        "passkey",
+        "github",
+      ]);
     } finally {
       await browser.close();
     }

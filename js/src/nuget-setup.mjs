@@ -59,6 +59,7 @@ export async function configureNuget(session) {
   const github = session.options.github ?? githubServices(session.options);
   const { expected, route } = await nugetSetupPolicy(session, github);
   session.options.domains = signInDomains("nuget", route);
+  session.options.signInRoute = route;
   const script = (create = false) =>
     `(${nugetPage.toString()})(${JSON.stringify(expected)},${create})`;
   const inspect = async () => {

@@ -741,10 +741,76 @@ export class SetupSession {
     if (!this.automation) {
       return undefined;
     }
-    const { submitPrefilledSignIn } = await import("./publisher-form.mjs");
+    const { browserApplication, submitPrefilledSignIn } =
+      await import("./publisher-form.mjs");
     return submitPrefilledSignIn(this.automation, {
+      registry: this.plan.registry,
+      route: this.options.signInRoute,
+      savedLogin: await this.savedLogin(),
+      app: browserApplication(this.options.browserOptions?.channel),
+      pid: this.automation.pid?.(),
       log: (message) => console.log(message),
       ...options,
+    });
+  }
+
+  /**
+   * The password the maintainer saved in their own browser for this registry,
+   * read once from the OS keychain so the automated page needs no Touch ID
+   * autofill. Undefined when no such login exists.
+   */
+  async savedLogin() {
+    if (this.savedLoginValue !== undefined) {
+      return this.savedLoginValue;
+    }
+    const { savedLoginFor } = await import("./saved-login.mjs");
+    const { signInDomains, sourceId } = await import("./sign-in-import.mjs");
+    const browser =
+      sourceId(this.options.openWith || this.browserName) ?? "chrome";
+    this.savedLoginValue = await savedLoginFor(
+      signInDomains(this.plan.registry, this.options.signInRoute),
+      { browser },
+    ).catch(() => undefined);
+    return this.savedLoginValue;
+  }
+
+  /**
+   * Closes the tab a failed sign-in attempt used, so expired links do not
+   * leave one npm tab behind per retry.
+   */
+  async closeSignInPage() {
+    const page = this.automation;
+    if (!page) {
+      return false;
+    }
+    try {
+      if (typeof page.closePage === "function") {
+        await page.closePage();
+        return true;
+      }
+      if (typeof page.close === "function") {
+        await page.close();
+        this.automation = null;
+        return true;
+      }
+    } catch {
+      return false;
+    }
+    return false;
+  }
+
+  /** Brings the automated browser to the front after the screen unlocks. */
+  async activateBrowser() {
+    if (!this.automation) {
+      return false;
+    }
+    const [{ browserApplication }, { focusApplication }] = await Promise.all([
+      import("./publisher-form.mjs"),
+      import("./session-lock.mjs"),
+    ]);
+    return focusApplication({
+      app: browserApplication(this.options.browserOptions?.channel),
+      pid: this.automation.pid?.(),
     });
   }
 

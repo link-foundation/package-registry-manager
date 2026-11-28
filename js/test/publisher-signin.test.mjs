@@ -31,6 +31,46 @@ test("waits for autofill, then submits once the site enables its button", async 
   assert.match(messages.join("\n"), /Submitted the prefilled sign-in form/);
 });
 
+test("tries the passkey before submitting a prefilled password form", async () => {
+  const clicks = [];
+  let directCalls = 0;
+  const page = {
+    evaluate: async (script) => {
+      if (script.includes("data-prm-sign-in-strategy")) {
+        return {
+          url: "https://www.npmjs.com/login",
+          passkey: '[data-prm-sign-in-strategy="passkey"]',
+          github: '[data-prm-sign-in-strategy="github"]',
+          form: true,
+        };
+      }
+      if (script.includes("your login has been confirmed")) {
+        return {
+          present: false,
+          checked: false,
+          remembered: 0,
+          confirmed: false,
+        };
+      }
+      directCalls += 1;
+      return { present: true, prefilled: true, submitted: true };
+    },
+    click: async (selector) => clicks.push(selector),
+  };
+  const result = await submitPrefilledSignIn(page, {
+    registry: "npm",
+    timeoutMs: 25,
+    pollIntervalMs: 1,
+    formGraceMs: 1,
+    passkeyWaitMs: 1000,
+    log: () => {},
+  });
+  assert.equal(result.strategy, "passkey");
+  assert.equal(result.strategyPending, true);
+  assert.equal(directCalls, 0);
+  assert.deepEqual(clicks, ['[data-prm-sign-in-strategy="passkey"]']);
+});
+
 test("does not submit until the browser prefills credentials", async () => {
   const states = [
     { present: true, prefilled: false, submitted: false },
@@ -52,6 +92,48 @@ test("does not submit until the browser prefills credentials", async () => {
   });
   assert.equal(result.submitted, true);
   assert.match(messages.join("\n"), /waiting for the browser to prefill/);
+});
+
+test("fills an empty form from the saved login instead of waiting for autofill", async () => {
+  const states = [
+    { present: true, prefilled: false, submitted: false },
+    { present: true, prefilled: true, submitted: false },
+    { present: true, prefilled: true, submitted: true },
+  ];
+  const filled = [];
+  const page = {
+    evaluate: async (script) => {
+      if (script.includes("HTMLInputElement.prototype")) {
+        filled.push(script);
+        return "filled";
+      }
+      if (script.includes("your login has been confirmed")) {
+        return {
+          present: false,
+          checked: false,
+          remembered: 0,
+          confirmed: false,
+        };
+      }
+      return states.shift();
+    },
+  };
+  const messages = [];
+  const result = await submitPrefilledSignIn(page, {
+    timeoutMs: 1000,
+    pollIntervalMs: 1,
+    twoFactorGraceMs: 1,
+    savedLogin: { username: "konard", password: "saved-secret" },
+    log: (message) => messages.push(message),
+  });
+  assert.equal(result.submitted, true);
+  assert.equal(filled.length, 1);
+  assert.match(filled[0], /konard/);
+  assert.match(
+    messages.join("\n"),
+    /Filled the saved sign-in from your browser/,
+  );
+  assert.doesNotMatch(messages.join("\n"), /saved-secret/);
 });
 
 test("returns quickly when no sign-in form appears", async () => {

@@ -52,7 +52,10 @@ See the [bootstrap, wrapper and credential guide](docs/registry-setup.md) for br
   trusted publishing setup, and later releases through the existing release workflow.
 - Takes a never-published npm package to OIDC trusted publishing with one
   command. The only maintainer input is browser sign-in and 2FA; the CLI never
-  reads, creates, or asks for an npm access token.
+  reads, creates, or asks for an npm access token. Web sign-in
+  (`npm login --auth-type=web`) and trusted publishing are the default for every
+  registry: access tokens are avoided unless a registry offers no other option
+  and the maintainer already has one.
 - Emits deterministic text or JSON setup plans for automation and review.
 - Uses each ecosystem's official CLI for local validation, with exact argument
   arrays through
@@ -171,7 +174,17 @@ checks the box, verifies it stayed checked, and clicks **Use security key**
 once per link. Complete the Touch ID or security-key prompt in the browser.
 The CLI watches for page errors, expiry, and unsuccessful npm exits and asks
 npm for a fresh link when needed, up to 3 links in total. It stops on success.
-With `--open-with` or `--no-browser`, use the browser controls yourself.
+
+When the link opens in your own Chromium browser (the detected default browser
+or `--open-with <app>` on macOS), the CLI reads that tab through Apple Events
+JavaScript: it focuses the password field so Chrome offers the saved npm
+login, submits the form once the saved password is filled, presses **Use
+security key**, and closes the tab when npm reports an expired or invalid
+link, so the run requests a fresh one instead of leaving a dead tab behind.
+Only the Touch ID touches Chrome itself asks for stay manual. This needs the
+one-time setting **View → Developer → Allow JavaScript from Apple Events**;
+without it the CLI prints that hint once and leaves the page to you.
+`--no-browser` and non-Chromium browsers stay manual.
 
 The npm session the CLI opened stays signed in after the run: the token stays
 in npm's user configuration, and the next run reuses it while `npm whoami`
@@ -185,11 +198,11 @@ The automation profile holds npm approvals and publisher forms. Do not pass a no
 the default profile. The default is an isolated, reusable profile in the
 per-user state directory, outside any repository:
 
-| OS | Default `--browser-profile` |
-|----|-----------------------------|
-| macOS | `~/Library/Application Support/package-registry-manager/browser-profile` |
-| Linux | `$XDG_STATE_HOME/package-registry-manager/browser-profile`, or `~/.local/state/package-registry-manager/browser-profile` |
-| Windows | `%LOCALAPPDATA%\package-registry-manager\browser-profile` |
+| OS      | Default `--browser-profile`                                                                                              |
+| ------- | ------------------------------------------------------------------------------------------------------------------------ |
+| macOS   | `~/Library/Application Support/package-registry-manager/browser-profile`                                                 |
+| Linux   | `$XDG_STATE_HOME/package-registry-manager/browser-profile`, or `~/.local/state/package-registry-manager/browser-profile` |
+| Windows | `%LOCALAPPDATA%\package-registry-manager\browser-profile`                                                                |
 
 The profile holds registry session cookies, so it must never be committed.
 When `--browser-profile` points inside a Git work tree, the CLI writes a
@@ -236,6 +249,16 @@ channel with its default launch settings. Launch options include:
   When `auto` finds no cookies, it imports only usable saved passwords/passkeys
   for those domains. Password autofill requires a Chromium target; Safari
   passwords need an export and native passkeys are currently non-exportable.
+  Sign-in pages then try an available passkey first (Touch ID, Face ID,
+  Windows Hello, or a security key), then a GitHub button where the page offers
+  one (PyPI, crates.io, Packagist, RubyGems, JSR, Open VSX, and NuGet's GitHub
+  route), and only then the prefilled password form. A passkey is never exported: the platform
+  prompt authenticates into the dedicated profile, whose session is retained
+  for later publish approvals. npm's web login has no GitHub or passkey
+  option, so it still needs the prefilled password (and any 2FA). On macOS a locked
+  screen pauses the sign-in wait, wakes the display, and brings the automated
+  browser back to the front as soon as the Mac is unlocked, instead of failing
+  the attempt while the screen is asleep.
   If no usable login exists, the CLI names the installed browsers before
   opening the form. Safari access denial opens Full Disk Access settings and
   explains that the terminal app must be restarted after granting access.
@@ -274,17 +297,17 @@ elsewhere.
 
 ## Supported registries
 
-| Ecosystem | Manifest | Registry | Validation | Authenticated setup |
-| --- | --- | --- | --- | --- |
-| JavaScript / TypeScript | `package.json` | npm | `npm pkg get ...` | Web-login first publish, then `npm trust github` |
-| Rust | `Cargo.toml` | crates.io | `cargo publish --dry-run` | First publish and trusted publisher through the crates.io API with a self-revoking 1-hour token |
-| Python | `pyproject.toml`, `setup.py` | PyPI | `python -m build` | Pending publisher, first OIDC publish from CI |
-| Go | `go.mod` | Go module proxy | `go test ./...` | Version tag and proxy request; no central account |
-| C# / .NET | `*.csproj`, `*.fsproj`, `*.vbproj` | NuGet | `dotnet pack --configuration Release` | Trusted-publishing credential |
-| Java | `pom.xml`, `build.gradle`, `build.gradle.kts` | Maven Central | `mvn --batch-mode verify` | Central namespace verification |
-| PHP | `composer.json` | Packagist | `composer validate --strict` | Repository submission |
-| Container image | `Dockerfile` + Docker Hub release workflow | Docker Hub | Registry lookup | Repository, scoped token, `DOCKERHUB_*` variables and secret |
-| Container image | `Dockerfile` + `ghcr.io` workflow | GHCR | `packages: write` check | Link the package to the repository |
+| Ecosystem               | Manifest                                      | Registry        | Validation                            | Authenticated setup                                                                             |
+| ----------------------- | --------------------------------------------- | --------------- | ------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| JavaScript / TypeScript | `package.json`                                | npm             | `npm pkg get ...`                     | Web-login first publish, then `npm trust github`                                                |
+| Rust                    | `Cargo.toml`                                  | crates.io       | `cargo publish --dry-run`             | First publish and trusted publisher through the crates.io API with a self-revoking 1-hour token |
+| Python                  | `pyproject.toml`, `setup.py`                  | PyPI            | `python -m build`                     | Pending publisher, first OIDC publish from CI                                                   |
+| Go                      | `go.mod`                                      | Go module proxy | `go test ./...`                       | Version tag and proxy request; no central account                                               |
+| C# / .NET               | `*.csproj`, `*.fsproj`, `*.vbproj`            | NuGet           | `dotnet pack --configuration Release` | Trusted-publishing credential                                                                   |
+| Java                    | `pom.xml`, `build.gradle`, `build.gradle.kts` | Maven Central   | `mvn --batch-mode verify`             | Central namespace verification                                                                  |
+| PHP                     | `composer.json`                               | Packagist       | `composer validate --strict`          | Repository submission                                                                           |
+| Container image         | `Dockerfile` + Docker Hub release workflow    | Docker Hub      | Registry lookup                       | Repository, scoped token, `DOCKERHUB_*` variables and secret                                    |
+| Container image         | `Dockerfile` + `ghcr.io` workflow             | GHCR            | `packages: write` check               | Link the package to the repository                                                              |
 
 The generated plan links to the registry and preserves the detected manifest,
 package name, version, repository coordinates, and ordered setup steps. A
@@ -309,14 +332,14 @@ records. Without `--execute` the same command prints the whole flow.
 
 The CLI looks the package up on the registry and chooses a mode:
 
-| Mode | When | What runs |
-| --- | --- | --- |
-| `bootstrap` | the package does not exist | sign in, first publish, attach trusted publisher |
-| `attach` | the package exists without trusted publishing | sign in, attach trusted publisher |
-| `release` | the package exists and its manifest version is missing | publish that version through the reviewed CI workflow or existing tag process |
-| `stale-version` | the missing manifest version is older than the latest registry version | review the source version |
-| `unknown-version` | the exact version lookup failed or returned invalid metadata | recheck registry evidence |
-| `complete` | the latest version came from a trusted publisher and there is no missing or failed exact version check | run any [GitHub Pages checks](#github-pages) |
+| Mode              | When                                                                                                   | What runs                                                                     |
+| ----------------- | ------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------- |
+| `bootstrap`       | the package does not exist                                                                             | sign in, first publish, attach trusted publisher                              |
+| `attach`          | the package exists without trusted publishing                                                          | sign in, attach trusted publisher                                             |
+| `release`         | the package exists and its manifest version is missing                                                 | publish that version through the reviewed CI workflow or existing tag process |
+| `stale-version`   | the missing manifest version is older than the latest registry version                                 | review the source version                                                     |
+| `unknown-version` | the exact version lookup failed or returned invalid metadata                                           | recheck registry evidence                                                     |
+| `complete`        | the latest version came from a trusted publisher and there is no missing or failed exact version check | run any [GitHub Pages checks](#github-pages)                                  |
 
 A bootstrap run:
 
@@ -629,37 +652,37 @@ sign-in or approval escalates to a visible window when needed.
 
 The CLIs intentionally use the same options and JSON schema:
 
-| Option | Purpose |
-| --- | --- |
-| `--repository <path>` | Inspect only this repository; online commands otherwise prefer organization/user scope |
-| `--format text\|json` | Human or machine-readable output |
-| `--verbose` | Enable command and browser tracing |
-| `--registry <name>` | Restrict `plan`, or select exactly one registry for `setup` |
-| `--rotate-token <secret>` | Explicitly replace an existing crates.io token during `setup --registry crates-io` |
-| `--migrate` | Convert to OIDC first with token fallback, register trust, and verify publication |
-| `--delete-token-secrets` | Opt in to deletion of unused tokens after verified OIDC publication |
-| `--token-expiry-days <N>` | Read private crates.io token expiry during an online account scan (0–365 days) |
-| `--package <name>` | Plan only this package, or select it for `setup` when a registry has several |
-| `--offline` | Skip the public registry lookups; unknown state keeps every conditional step |
-| `--dry-run` | Print the whole setup flow without running it; the default |
-| `--execute` | Run the setup flow and open the browser |
-| `--verify-release` | Also dispatch and watch the release workflow and confirm provenance |
-| `--yes` | Pre-confirm publishing, secret changes, and form submission; requires `--execute` |
-| `--no-browser` | Print the setup URL after validation; requires `--execute` |
-| `--browser <default\|automated>` | Select the browser for web-auth links; npm always reuses the automation profile unless `--open-with` is set |
-| `--browser-channel <name>` | Choose an installed launchable browser or alias from Browser Commander's catalogue; `--help` lists launchable channels (default: `chrome`) |
-| `--browser-executable <path>` | Launch this browser executable instead of the channel's |
-| `--browser-profile <path>` | Choose the dedicated automation profile used to fill forms (default: per-user state directory) |
-| `--browser-import <browser>[:<profile>]\|default\|auto` | Import from any browser id in Browser Commander's catalogue; `default` selects the system default browser and `auto` discovers a registry sign-in |
-| `--browser-import-scope <full\|domains>` | Import the whole profile, or only registry-domain data; `auto` falls back from cookies to supported saved logins (default: `full` for a named browser, `domains` otherwise) |
-| `--browser-attach snapshot[:<profile>]\|extension` | Fill forms in a temporary copy of your profile, or in your running browser through the Browser Commander extension |
-| `--browser-pref <key=value>` | Set a preference in the automated profile; may be repeated |
-| `--browser-restriction <name>` | Add a launch restriction or preset, such as `no-extensions`; may be repeated |
-| `--open-with <app>` | Open sign-in and approval URLs with this browser application instead of the default browser |
-| `--manual` | crates.io: create, use, and revoke the first-publish token by hand instead of through the crates.io API |
-| `--sign-out` | At the end of setup, run `npm logout` for the npm session the run signed in and remove the crates.io sign-in it brought into the automated profile; without it the next run reuses both sessions |
-| `--workflow <file>` | Trusted-publisher workflow in `.github/workflows`, when detection finds several or the wrong one |
-| `--environment <name>` | GitHub environment of the trusted publisher |
+| Option                                                  | Purpose                                                                                                                                                                                          |
+| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `--repository <path>`                                   | Inspect only this repository; online commands otherwise prefer organization/user scope                                                                                                           |
+| `--format text\|json`                                   | Human or machine-readable output                                                                                                                                                                 |
+| `--verbose`                                             | Enable command and browser tracing                                                                                                                                                               |
+| `--registry <name>`                                     | Restrict `plan`, or select exactly one registry for `setup`                                                                                                                                      |
+| `--rotate-token <secret>`                               | Explicitly replace an existing crates.io token during `setup --registry crates-io`                                                                                                               |
+| `--migrate`                                             | Convert to OIDC first with token fallback, register trust, and verify publication                                                                                                                |
+| `--delete-token-secrets`                                | Opt in to deletion of unused tokens after verified OIDC publication                                                                                                                              |
+| `--token-expiry-days <N>`                               | Read private crates.io token expiry during an online account scan (0–365 days)                                                                                                                   |
+| `--package <name>`                                      | Plan only this package, or select it for `setup` when a registry has several                                                                                                                     |
+| `--offline`                                             | Skip the public registry lookups; unknown state keeps every conditional step                                                                                                                     |
+| `--dry-run`                                             | Print the whole setup flow without running it; the default                                                                                                                                       |
+| `--execute`                                             | Run the setup flow and open the browser                                                                                                                                                          |
+| `--verify-release`                                      | Also dispatch and watch the release workflow and confirm provenance                                                                                                                              |
+| `--yes`                                                 | Pre-confirm publishing, secret changes, and form submission; requires `--execute`                                                                                                                |
+| `--no-browser`                                          | Print the setup URL after validation; requires `--execute`                                                                                                                                       |
+| `--browser <default\|automated>`                        | Select the browser for web-auth links; npm always reuses the automation profile unless `--open-with` is set                                                                                      |
+| `--browser-channel <name>`                              | Choose an installed launchable browser or alias from Browser Commander's catalogue; `--help` lists launchable channels (default: `chrome`)                                                       |
+| `--browser-executable <path>`                           | Launch this browser executable instead of the channel's                                                                                                                                          |
+| `--browser-profile <path>`                              | Choose the dedicated automation profile used to fill forms (default: per-user state directory)                                                                                                   |
+| `--browser-import <browser>[:<profile>]\|default\|auto` | Import from any browser id in Browser Commander's catalogue; `default` selects the system default browser and `auto` discovers a registry sign-in                                                |
+| `--browser-import-scope <full\|domains>`                | Import the whole profile, or only registry-domain data; `auto` falls back from cookies to supported saved logins (default: `full` for a named browser, `domains` otherwise)                      |
+| `--browser-attach snapshot[:<profile>]\|extension`      | Fill forms in a temporary copy of your profile, or in your running browser through the Browser Commander extension                                                                               |
+| `--browser-pref <key=value>`                            | Set a preference in the automated profile; may be repeated                                                                                                                                       |
+| `--browser-restriction <name>`                          | Add a launch restriction or preset, such as `no-extensions`; may be repeated                                                                                                                     |
+| `--open-with <app>`                                     | Open sign-in and approval URLs with this browser application instead of the default browser                                                                                                      |
+| `--manual`                                              | crates.io: create, use, and revoke the first-publish token by hand instead of through the crates.io API                                                                                          |
+| `--sign-out`                                            | At the end of setup, run `npm logout` for the npm session the run signed in and remove the crates.io sign-in it brought into the automated profile; without it the next run reuses both sessions |
+| `--workflow <file>`                                     | Trusted-publisher workflow in `.github/workflows`, when detection finds several or the wrong one                                                                                                 |
+| `--environment <name>`                                  | GitHub environment of the trusted publisher                                                                                                                                                      |
 
 Registry aliases such as `cargo`, `python`, `go`, `dotnet`, `maven`, and
 `composer`, `docker`, and `ghcr-io` are accepted. Canonical JSON values are
@@ -715,12 +738,12 @@ link instead of failing, so the source can be set by hand.
 The independently publishable implementations follow the same polyglot layout
 as command-stream and the other maintained multi-language repositories:
 
-| Path | Purpose |
-| --- | --- |
-| `rust/` | Rust crate, tests, examples, changelog, and release helpers |
-| `js/` | npm package, tests, changelog, and JavaScript checks |
-| `tests/fixtures/` | Shared cross-language contract fixtures |
-| `.github/workflows/` | Repository-level CI, release, security, and policy gates |
+| Path                 | Purpose                                                     |
+| -------------------- | ----------------------------------------------------------- |
+| `rust/`              | Rust crate, tests, examples, changelog, and release helpers |
+| `js/`                | npm package, tests, changelog, and JavaScript checks        |
+| `tests/fixtures/`    | Shared cross-language contract fixtures                     |
+| `.github/workflows/` | Repository-level CI, release, security, and policy gates    |
 
 Both implementations expose discovery, plan, browser-script, and execution
 modules and validate the same polyglot fixture.

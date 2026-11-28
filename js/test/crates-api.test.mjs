@@ -364,7 +364,7 @@ test("plans the API flow by default and the checklist with --manual", () => {
 
 test("offers only the registry's sign-in cookies, the default browser first", async () => {
   assert.deepEqual(signInDomains("crates-io"), ["crates.io", "github.com"]);
-  assert.deepEqual(signInDomains("npm"), ["npmjs.com"]);
+  assert.deepEqual(signInDomains("npm"), ["npmjs.com", "github.com"]);
   assert.deepEqual(signInDomains("pypi"), ["pypi.org", "github.com"]);
   assert.deepEqual(
     migrationFor({ browser: "edge", profile: "/p" }, "domains", ["crates.io"]),

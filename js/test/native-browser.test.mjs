@@ -1,0 +1,234 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import {
+  APPLE_EVENTS_HINT,
+  appleScriptText,
+  closeNativeTab,
+  driveNativeSignIn,
+  nativeStep,
+  readStateResult,
+  scriptableBrowser,
+  tabPrefix,
+  tabScript,
+} from "../src/native-browser.mjs";
+
+const state = (overrides = {}) =>
+  JSON.stringify({
+    url: "https://www.npmjs.com/login?next=/login/cli/abc",
+    failure: "",
+    key: false,
+    submit: false,
+    filled: false,
+    cooldown: null,
+    passwordBox: { x: 723, y: 778, width: 265, height: 24 },
+    cooldownBox: null,
+    ...overrides,
+  });
+
+test("appleScriptText quotes a JavaScript source for AppleScript", () => {
+  assert.equal(appleScriptText("1+1"), '"1+1"');
+  assert.equal(
+    appleScriptText('document.title = "x"'),
+    '"document.title = \\"x\\""',
+  );
+  assert.equal(appleScriptText("a\\b"), '"a\\\\b"');
+});
+
+test("tabPrefix matches a tab by its page, not its one-time token", () => {
+  assert.equal(
+    tabPrefix("https://www.npmjs.com/login?next=/login/cli/97cb"),
+    "https://www.npmjs.com/login",
+  );
+  assert.equal(
+    tabPrefix("https://www.npmjs.com/login/cli/97cb#step"),
+    "https://www.npmjs.com/login/cli/97cb",
+  );
+  assert.equal(tabPrefix("not a url"), "not a url");
+});
+
+test("scriptableBrowser covers the Chromium family only", () => {
+  assert.equal(scriptableBrowser("Google Chrome"), true);
+  assert.equal(scriptableBrowser("Brave Browser"), true);
+  assert.equal(scriptableBrowser("Safari"), false);
+  assert.equal(scriptableBrowser(undefined), false);
+});
+
+test("tabScript reads the tab whose URL starts with the page", () => {
+  const source = tabScript("Google Chrome", "https://www.npmjs.com/login", "1");
+  assert.match(source, /tell application "Google Chrome"/);
+  assert.match(
+    source,
+    /URL of theTab starts with "https:\/\/www\.npmjs\.com\/login"/,
+  );
+  assert.match(source, /return execute targetTab javascript "1"/);
+});
+
+test("readStateResult separates a state, a missing tab, and a disabled setting", () => {
+  assert.deepEqual(readStateResult({ code: 0, stdout: state() }).state, {
+    url: "https://www.npmjs.com/login?next=/login/cli/abc",
+    failure: "",
+    key: false,
+    submit: false,
+    filled: false,
+    cooldown: null,
+    passwordBox: { x: 723, y: 778, width: 265, height: 24 },
+    cooldownBox: null,
+  });
+  assert.deepEqual(readStateResult({ code: 0, stdout: "PRM_NO_TAB" }), {
+    missing: true,
+  });
+  assert.deepEqual(readStateResult({ code: 0, stdout: "not json" }), {
+    missing: true,
+  });
+  assert.deepEqual(
+    readStateResult({
+      code: 1,
+      stderr:
+        "Executing JavaScript through AppleScript is turned off. To turn it on, from the menu bar, go to View > Developer > Allow JavaScript from Apple Events.",
+    }),
+    { unsupported: true },
+  );
+  assert.deepEqual(readStateResult({ code: 1, stderr: "other" }), {
+    missing: true,
+  });
+});
+
+test("nativeStep presses the security key first, then submits a filled form", () => {
+  assert.deepEqual(nativeStep({ failure: "expired" }), {
+    reason: "expired",
+  });
+  assert.deepEqual(nativeStep({ key: true, filled: true, submit: true }), {
+    press: "key",
+    requestedKey: true,
+  });
+  assert.deepEqual(nativeStep({ cooldown: false }), { press: "cooldown" });
+  assert.deepEqual(nativeStep({ filled: true, submit: true }), {
+    press: "submit",
+    submitted: true,
+  });
+  assert.deepEqual(
+    nativeStep({ filled: true, submit: true }, { submitted: true }),
+    {},
+  );
+  assert.deepEqual(nativeStep({ filled: false, passwordBox: { x: 1 } }), {
+    press: "focus",
+    focused: true,
+  });
+  assert.deepEqual(
+    nativeStep({ filled: false, passwordBox: { x: 1 } }, { focused: true }),
+    {},
+  );
+  assert.deepEqual(nativeStep({ filled: true, submit: false }), {});
+});
+
+test("driveNativeSignIn focuses, submits, presses the key, then reports the failure", async () => {
+  const replies = [
+    state(),
+    state({ filled: true, submit: true }),
+    state({ filled: true, submit: true }),
+    state({ key: true }),
+    state({ failure: "the approval page reported an expired or invalid link" }),
+  ];
+  const scripts = [];
+  const run = async (source) => {
+    scripts.push(source);
+    if (source.includes("password.focus()")) {
+      return { code: 0, stdout: "focused" };
+    }
+    if (source.includes("button.click()")) {
+      return { code: 0, stdout: "clicked" };
+    }
+    return { code: 0, stdout: replies.shift() ?? state() };
+  };
+  const messages = [];
+  const outcome = await driveNativeSignIn(
+    "https://www.npmjs.com/login?next=x",
+    {
+      app: "Google Chrome",
+      run,
+      locked: async () => false,
+      pollIntervalMs: 1,
+      timeoutMs: 5_000,
+      log: (message) => messages.push(message),
+    },
+  );
+  assert.equal(
+    outcome,
+    "the approval page reported an expired or invalid link",
+  );
+  assert.deepEqual(messages, [
+    "  Filled the sign-in form; submitted it.",
+    '  Clicked "Use security key"; approve with Touch ID or your security key.',
+  ]);
+  assert.equal(
+    scripts.filter((source) => source.includes("password.focus()")).length,
+    1,
+  );
+  assert.equal(
+    scripts.filter((source) => source.includes("button.click()")).length,
+    2,
+  );
+});
+
+test("driveNativeSignIn leaves other browsers and a disabled setting alone", async () => {
+  let calls = 0;
+  const run = async () => {
+    calls += 1;
+    return { code: 0, stdout: state() };
+  };
+  assert.equal(
+    await driveNativeSignIn("https://www.npmjs.com/login", {
+      app: "Safari",
+      run,
+      locked: async () => false,
+    }),
+    undefined,
+  );
+  assert.equal(calls, 0);
+  const messages = [];
+  assert.equal(
+    await driveNativeSignIn("https://www.npmjs.com/login", {
+      app: "Google Chrome",
+      run: async () => ({
+        code: 1,
+        stderr: "Executing JavaScript through AppleScript is turned off.",
+      }),
+      locked: async () => false,
+      log: (message) => messages.push(message),
+    }),
+    undefined,
+  );
+  assert.deepEqual(messages, [`  ${APPLE_EVENTS_HINT}`]);
+});
+
+test("closeNativeTab closes the sign-in tab and reports whether it did", async () => {
+  const scripts = [];
+  const run = async (source) => {
+    scripts.push(source);
+    return { code: 0, stdout: "1" };
+  };
+  assert.equal(
+    await closeNativeTab("https://www.npmjs.com/login?next=/login/cli/x", {
+      app: "Google Chrome",
+      run,
+    }),
+    true,
+  );
+  assert.match(scripts[0], /close theTab/);
+  assert.match(scripts[0], /starts with "https:\/\/www\.npmjs\.com\/login"/);
+  assert.equal(
+    await closeNativeTab("https://www.npmjs.com/login", {
+      app: "Safari",
+      run,
+    }),
+    false,
+  );
+  assert.equal(
+    await closeNativeTab("https://www.npmjs.com/login", {
+      app: "Google Chrome",
+      run: async () => ({ code: 0, stdout: "0" }),
+    }),
+    false,
+  );
+});

@@ -79,6 +79,10 @@ export async function acquirePackagistCredential(session, main = false) {
       const login = await read();
       if (login.oauth?.startsWith("https://packagist.org/")) {
         await page.goto(login.oauth);
+        await session.submitPrefilledSignIn?.({
+          formGraceMs: 3_000,
+          timeoutMs: 12_000,
+        });
         for (let poll = 0; poll < 10; poll++) {
           await (session.options.sleep ?? delay)(500);
           state = await read();

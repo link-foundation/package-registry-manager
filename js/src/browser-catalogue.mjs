@@ -1,6 +1,7 @@
 import { constants, existsSync, realpathSync } from "node:fs";
 import { access } from "node:fs/promises";
 import os from "node:os";
+import { defaultBrowserProfile } from "./profile.mjs";
 import path from "node:path";
 
 import { BROWSER_IDS, findBrowserSource } from "browser-commander";
@@ -183,6 +184,21 @@ export function assertDedicatedProfile(profile, discovery = {}) {
     }
   };
   const requested = physical(path.resolve(profile));
+  // The tool's own state directory is dedicated by definition. macOS lists
+  // `{home}/Library` as Safari's profile root, which would otherwise refuse
+  // the default profile under `Library/Application Support`.
+  const own = physical(
+    path.dirname(
+      defaultBrowserProfile({
+        platform: discovery.platform ?? process.platform,
+        env: discovery.environment ?? process.env,
+        home: discovery.homeDir ?? os.homedir(),
+      }),
+    ),
+  );
+  if (requested === own || requested.startsWith(`${own}${path.sep}`)) {
+    return;
+  }
   const roots = browserSources().flatMap((source) =>
     installedCandidates(
       {

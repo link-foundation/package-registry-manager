@@ -1,6 +1,7 @@
 import { setTimeout as delay } from "node:timers/promises";
 
 import { APPROVAL_WINDOW_MS } from "./approvals.mjs";
+import { cachedLockReader, waitForScreenUnlock } from "./session-lock.mjs";
 
 const COOLDOWN = "#cooldownOptin_didOptForCooldown";
 const KEY = "[data-prm-npm-security-key]";
@@ -33,6 +34,8 @@ export async function watchNpmApproval(
     timeoutMs = APPROVAL_WINDOW_MS,
     pollIntervalMs = 500,
     log = console.log,
+    focus,
+    locked = cachedLockReader(),
   } = {},
 ) {
   if (
@@ -41,9 +44,17 @@ export async function watchNpmApproval(
   ) {
     return undefined;
   }
-  const deadline = Date.now() + timeoutMs;
+  let deadline = Date.now() + timeoutMs;
   let requestedKey = false;
   while (!signal?.aborted) {
+    // A locked Mac cannot approve anything; wait instead of clicking blindly.
+    deadline += await waitForScreenUnlock({
+      signal,
+      log,
+      pollMs: pollIntervalMs,
+      locked,
+      focus,
+    });
     const state = await page.evaluate(npmApprovalState).catch(() => null);
     if (signal?.aborted) {
       break;

@@ -9,6 +9,7 @@ import {
   runInteractive,
   writeTtyShim,
 } from "./auth-urls.mjs";
+import { closeNativeTab, driveNativeSignIn } from "./native-browser.mjs";
 import { watchNpmApproval } from "./npm-approval.mjs";
 
 /** A trusted publisher in `npm trust list` output, human-readable or JSON. */
@@ -68,7 +69,23 @@ export async function openLink(session, url, kind, signal) {
     console.error(`warning: could not open ${url}: ${error.message}`);
     return undefined;
   }
-  if (!session.automation || !automate || signal?.aborted) {
+  if (!automate) {
+    // The maintainer's own browser already holds the sign-in: read its page,
+    // press Sign In once the saved password is filled, and press the security
+    // key button so the only manual step is the Touch ID touch Chrome asks
+    // for. An expired link is reported so the run asks npm for a fresh one.
+    const app = session.options.openWith || session.browserName;
+    const outcome = await driveNativeSignIn(url, {
+      app,
+      signal,
+      log: console.log,
+    });
+    if (outcome) {
+      await closeNativeTab(url, { app });
+    }
+    return outcome;
+  }
+  if (!session.automation || signal?.aborted) {
     return undefined;
   }
   const formGraceMs = kind === "login" ? 15_000 : 5_000;
@@ -82,10 +99,20 @@ export async function openLink(session, url, kind, signal) {
     formGraceMs,
     signal: active,
   });
+  let outcome;
   try {
-    return await watchNpmApproval(session.automation, { signal: active });
+    outcome = await watchNpmApproval(session.automation, {
+      signal: active,
+      focus: () => session.activateBrowser?.(),
+    });
   } finally {
     link.abort();
     await signIn;
   }
+  // An expired or failed link is retried with a fresh one; close its tab so
+  // the retries do not pile up one npm tab per attempt.
+  if (outcome) {
+    await session.closeSignInPage?.();
+  }
+  return outcome;
 }

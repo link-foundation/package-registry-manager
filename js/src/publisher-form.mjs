@@ -4,6 +4,9 @@ import { promisify } from "node:util";
 
 import { isSamePage } from "./automation.mjs";
 import { npmPrefillScript } from "./browser.mjs";
+import { focusApplication, waitForScreenUnlock } from "./session-lock.mjs";
+import { fillSavedLogin } from "./saved-login.mjs";
+import { activateSignInStrategy } from "./sign-in-strategy.mjs";
 
 const run = promisify(execFile);
 
@@ -346,23 +349,86 @@ export async function submitPrefilledSignIn(
     signal,
     pressKeys,
     click,
+    strategyClick,
+    registry,
+    route,
+    savedLogin,
     app,
     pid,
     state = {},
+    passkeyWaitMs,
+    githubWaitMs,
     log = () => {},
   } = {},
 ) {
   if (typeof page?.evaluate !== "function") {
     return undefined;
   }
-  const deadline = Date.now() + timeoutMs;
-  const formDeadline = Date.now() + formGraceMs;
+  let deadline = Date.now() + timeoutMs;
+  let formDeadline = Date.now() + formGraceMs;
   let sawForm = false;
   let formSeenAt = 0;
   let announcedPrefill = false;
   let attemptedAutofill = false;
+  let attemptedSavedLogin = false;
   let retried = false;
+  const selectStrategy =
+    strategyClick ??
+    (typeof page.click === "function"
+      ? (selector) => page.click(selector)
+      : undefined);
   while (!signal?.aborted) {
+    const lockedFor = await waitForScreenUnlock({
+      signal,
+      log,
+      focus: () => focusApplication({ app, pid }),
+    });
+    if (lockedFor > 0) {
+      deadline += lockedFor;
+      formDeadline += lockedFor;
+      attemptedAutofill = false;
+      state.autofillAttempted = false;
+    }
+    if (signal?.aborted) {
+      return undefined;
+    }
+    await prepareLoginDevice(page, { log, state });
+    const strategyState = (state.signInStrategy ??= {});
+    const strategy = registry
+      ? await activateSignInStrategy(page, {
+          registry,
+          route,
+          state: strategyState,
+          click: selectStrategy,
+          log,
+          signal,
+          passkeyWaitMs,
+          githubWaitMs,
+        })
+      : { strategy: "password", clicked: false };
+    if (signal?.aborted) {
+      return undefined;
+    }
+    if (strategy.strategy !== "password") {
+      if (state.remembered || state.confirmed) {
+        return {
+          strategy: strategy.strategy,
+          submitted: false,
+          confirmed: true,
+        };
+      }
+      if (Date.now() >= deadline) {
+        return {
+          strategy: strategy.strategy,
+          submitted: false,
+          strategyPending: true,
+        };
+      }
+      await delay(Math.min(pollIntervalMs, 250), undefined, { signal }).catch(
+        () => {},
+      );
+      continue;
+    }
     const signIn =
       (await page.evaluate(signInScript()).catch(() => ({}))) ?? {};
     if (signal?.aborted) {
@@ -372,7 +438,6 @@ export async function submitPrefilledSignIn(
       formSeenAt = Date.now();
     }
     sawForm ||= Boolean(signIn.present);
-    await prepareLoginDevice(page, { log, state });
     if (signIn.submitted) {
       log(
         "  Submitted the prefilled sign-in form; complete passkey or 2FA if prompted.",
@@ -380,19 +445,31 @@ export async function submitPrefilledSignIn(
       const twoFactorDeadline = Date.now() + twoFactorGraceMs;
       for (;;) {
         if (signal?.aborted || state.remembered || state.confirmed) {
-          return signIn;
+          return { ...signIn, strategy: "password" };
         }
         if (Date.now() >= twoFactorDeadline) {
-          return signIn;
+          return { ...signIn, strategy: "password" };
         }
         await delay(Math.min(pollIntervalMs, 250), undefined, { signal }).catch(
           () => {},
         );
         if (signal?.aborted) {
-          return signIn;
+          return { ...signIn, strategy: "password" };
         }
         await prepareLoginDevice(page, { log, state });
       }
+    }
+    if (
+      signIn.present &&
+      !signIn.prefilled &&
+      !attemptedSavedLogin &&
+      savedLogin
+    ) {
+      // The maintainer's own browser holds this password; typing it here is
+      // faster and needs no Touch ID autofill prompt.
+      attemptedSavedLogin = true;
+      await fillSavedLogin(page, savedLogin, { log });
+      continue;
     }
     if (signIn.present && !signIn.prefilled && !announcedPrefill) {
       announcedPrefill = true;
@@ -437,7 +514,7 @@ export async function submitPrefilledSignIn(
       continue;
     }
     if (Date.now() >= deadline || (!sawForm && Date.now() >= formDeadline)) {
-      return signIn;
+      return { ...signIn, strategy: "password" };
     }
     await delay(pollIntervalMs, undefined, { signal }).catch(() => {});
   }
@@ -477,11 +554,24 @@ export async function fillPublisherForm(
   let announcedRetry = false;
   let announcedConfirmLogin = false;
   let signInRetries = 0;
+  let attemptedSavedLogin = false;
+  const savedLogin = await session.savedLogin?.();
   const loginDevice = {};
   const passwordConfirmation = {};
+  const signInStrategy = {};
   for (;;) {
     await prepareLoginDevice(page, { log: console.log, state: loginDevice });
-    if (session.plan.registry === "pypi") {
+    const strategy = await activateSignInStrategy(page, {
+      registry: session.plan.registry,
+      route: session.options.signInRoute,
+      state: signInStrategy,
+      click:
+        typeof page.click === "function"
+          ? (selector) => page.click(selector)
+          : undefined,
+      log: console.log,
+    });
+    if (session.plan.registry === "pypi" && strategy.strategy === "password") {
       await submitPasswordConfirmation(page, {
         log: console.log,
         state: passwordConfirmation,
@@ -499,6 +589,18 @@ export async function fillPublisherForm(
         );
       }
       const signIn = await page.evaluate(signInScript()).catch(() => ({}));
+      if (
+        signIn.present &&
+        !signIn.prefilled &&
+        !attemptedSavedLogin &&
+        savedLogin
+      ) {
+        // The maintainer's own browser holds this password; typing it here is
+        // faster and needs no Touch ID autofill prompt.
+        attemptedSavedLogin = true;
+        await fillSavedLogin(page, savedLogin, { log: console.log });
+        continue;
+      }
       if (signIn.present && !signIn.prefilled && !announcedPrefill) {
         announcedPrefill = true;
         console.log(

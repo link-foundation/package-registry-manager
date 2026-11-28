@@ -1,0 +1,340 @@
+// Driving the sign-in page in the browser the maintainer already uses (#26):
+// npm's web login asks for a password and then a second factor, and the
+// maintainer's Chrome already holds both. Apple Events JavaScript reads that
+// page's state and presses its buttons, so the only manual step left is the
+// Touch ID touch Chrome itself requires before it fills a saved password.
+//
+// The state read and the button presses are plain JavaScript in the tab, so
+// the browser must allow them once: View > Developer > Allow JavaScript from
+// Apple Events. Without it the tool says so and leaves the page to the user
+// instead of failing the run.
+import { execFile } from "node:child_process";
+import { setTimeout as delay } from "node:timers/promises";
+
+import { APPROVAL_WINDOW_MS } from "./approvals.mjs";
+import { cachedLockReader, waitForScreenUnlock } from "./session-lock.mjs";
+
+/** Chromium-family browsers whose tabs AppleScript can script. */
+export const SCRIPTABLE_BROWSERS = [
+  "Brave Browser",
+  "Chromium",
+  "Google Chrome",
+  "Google Chrome Canary",
+  "Google Chrome for Testing",
+  "Microsoft Edge",
+  "Vivaldi",
+];
+
+/** The one-time setting that lets AppleScript run JavaScript in a tab. */
+export const APPLE_EVENTS_HINT =
+  "Chrome does not allow JavaScript from Apple Events yet: enable View > Developer > Allow JavaScript from Apple Events once, and this sign-in is driven for you from then on.";
+
+const JS_OFF =
+  /Executing JavaScript through AppleScript is turned off|Allow JavaScript from Apple Events/i;
+const NO_TAB = "PRM_NO_TAB";
+
+/** Whether AppleScript can script `app`'s tabs. */
+export function scriptableBrowser(app) {
+  return SCRIPTABLE_BROWSERS.includes(app);
+}
+
+/** A string as an AppleScript literal, quoted. */
+export function appleScriptText(text) {
+  return `"${String(text).replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`;
+}
+
+/**
+ * The URL a tab is matched by: its page, without the query string or fragment
+ * that npm's one-time tokens live in.
+ */
+export function tabPrefix(url) {
+  try {
+    const parsed = new URL(url);
+    return `${parsed.origin}${parsed.pathname}`;
+  } catch {
+    return String(url);
+  }
+}
+
+/**
+ * JavaScript that describes the sign-in page: which step it is on, whether the
+ * password field is filled, and where that field is on screen.
+ */
+export const PAGE_STATE = `(() => {
+  const text = document.body ? document.body.innerText : '';
+  const failure = /something went wrong/i.test(text)
+    ? 'the approval page reported Something went wrong'
+    : /invalid or expired|\\binvalid (?:approval|link|session|token)\\b|\\bexpired\\b/i.test(text)
+      ? 'the approval page reported an expired or invalid link'
+      : '';
+  const label = (element) => (element.innerText || element.value || element.getAttribute('aria-label') || '').trim();
+  const shown = (element) => Boolean(element) && !element.disabled && element.getClientRects().length > 0;
+  const buttons = Array.from(document.querySelectorAll('button, input[type=submit], a[role=button]'));
+  const key = buttons.find((button) => /^(?:use|authenticate with|continue with)\\s+security key$/i.test(label(button)) && shown(button));
+  const submit = buttons.find((button) => /^(?:sign in|log in|continue)$/i.test(label(button)) && shown(button));
+  const password = document.querySelector('input[type=password]');
+  const box = document.querySelector('#cooldownOptin_didOptForCooldown');
+  const boxRect = box ? box.getBoundingClientRect() : null;
+  const passwordRect = password ? password.getBoundingClientRect() : null;
+  return JSON.stringify({
+    url: location.href,
+    failure,
+    key: Boolean(key),
+    submit: Boolean(submit),
+    filled: Boolean(password && password.value.length > 0),
+    cooldown: box ? box.checked : null,
+    passwordBox: passwordRect && passwordRect.width > 0
+      ? { x: passwordRect.x, y: passwordRect.y, width: passwordRect.width, height: passwordRect.height }
+      : null,
+    cooldownBox: boxRect && boxRect.width > 0
+      ? { x: boxRect.x, y: boxRect.y, width: boxRect.width, height: boxRect.height }
+      : null,
+  });
+})()`;
+
+/** JavaScript that focuses the password field so Chrome offers its saved login. */
+export const FOCUS_PASSWORD = `(() => {
+  const password = document.querySelector('input[type=password]');
+  if (!password) return 'missing';
+  password.focus();
+  return 'focused';
+})()`;
+
+const PRESS = {
+  submit: `(() => {
+  const label = (element) => (element.innerText || element.value || element.getAttribute('aria-label') || '').trim();
+  const shown = (element) => Boolean(element) && !element.disabled && element.getClientRects().length > 0;
+  const button = Array.from(document.querySelectorAll('button, input[type=submit], a[role=button]'))
+    .find((candidate) => /^(?:sign in|log in|continue)$/i.test(label(candidate)) && shown(candidate));
+  if (!button) return 'missing';
+  button.click();
+  return 'clicked';
+})()`,
+  key: `(() => {
+  const label = (element) => (element.innerText || element.value || element.getAttribute('aria-label') || '').trim();
+  const shown = (element) => Boolean(element) && !element.disabled && element.getClientRects().length > 0;
+  const button = Array.from(document.querySelectorAll('button, input[type=submit], a[role=button]'))
+    .find((candidate) => /^(?:use|authenticate with|continue with)\\s+security key$/i.test(label(candidate)) && shown(candidate));
+  if (!button) return 'missing';
+  button.click();
+  return 'clicked';
+})()`,
+  cooldown: `(() => {
+  const box = document.querySelector('#cooldownOptin_didOptForCooldown');
+  if (!box) return 'missing';
+  if (!box.checked) box.click();
+  return box.checked ? 'clicked' : 'missing';
+})()`,
+};
+
+/** Runs one script in the tab whose URL starts with `prefix`. */
+export function tabScript(app, prefix, script) {
+  return [
+    `tell application ${appleScriptText(app)}`,
+    "  set targetTab to missing value",
+    "  repeat with theWindow in windows",
+    "    repeat with theTab in tabs of theWindow",
+    `      if URL of theTab starts with ${appleScriptText(prefix)} then set targetTab to theTab`,
+    "    end repeat",
+    "  end repeat",
+    `  if targetTab is missing value then return ${appleScriptText(NO_TAB)}`,
+    `  return execute targetTab javascript ${appleScriptText(script)}`,
+    "end tell",
+  ].join("\n");
+}
+
+/** Runs AppleScript, resolving to `{ code, stdout, stderr }`. */
+function osascript(source, { timeout = 20_000 } = {}) {
+  return new Promise((resolve) => {
+    execFile(
+      "osascript",
+      ["-e", source],
+      { timeout, encoding: "utf8" },
+      (error, stdout, stderr) => {
+        resolve({
+          code: error ? (error.code ?? 1) : 0,
+          stdout: String(stdout ?? "").trim(),
+          stderr: String(stderr ?? error?.message ?? "").trim(),
+        });
+      },
+    );
+  });
+}
+
+/**
+ * The page state behind `result`, or a reason it could not be read:
+ * `{ state }` on success, `{ unsupported }` when Apple Events JavaScript is
+ * off, and `{ missing }` when the tab is gone.
+ */
+export function readStateResult(result) {
+  if (result.code !== 0) {
+    if (JS_OFF.test(`${result.stderr} ${result.stdout}`)) {
+      return { unsupported: true };
+    }
+    return { missing: true };
+  }
+  if (result.stdout === NO_TAB) {
+    return { missing: true };
+  }
+  try {
+    const state = JSON.parse(result.stdout);
+    return typeof state === "object" && state ? { state } : { missing: true };
+  } catch {
+    return { missing: true };
+  }
+}
+
+/**
+ * What to do next for `state`: press a button, focus the password field, or
+ * nothing. `submitted` and `requestedKey` stop the loop from pressing the same
+ * button again while the page navigates.
+ */
+export function nativeStep(
+  state,
+  { submitted = false, requestedKey = false, focused = false } = {},
+) {
+  if (state?.failure) {
+    return { reason: state.failure };
+  }
+  if (!requestedKey && state?.key) {
+    return { press: "key", requestedKey: true };
+  }
+  if (!requestedKey && state?.cooldown === false) {
+    return { press: "cooldown" };
+  }
+  if (!submitted && state?.filled && state?.submit) {
+    return { press: "submit", submitted: true };
+  }
+  if (!submitted && !state?.filled && !focused && state?.passwordBox) {
+    return { press: "focus", focused: true };
+  }
+  return {};
+}
+
+/**
+ * Drives the sign-in page in `app` until it is signed in, needs a fresh link,
+ * or the deadline passes. Returns the failure the caller retries on, or
+ * undefined. `run` and `locked` are injectable for tests.
+ */
+export async function driveNativeSignIn(
+  url,
+  {
+    app,
+    log = console.log,
+    signal,
+    timeoutMs = APPROVAL_WINDOW_MS,
+    pollIntervalMs = 500,
+    run = osascript,
+    locked = cachedLockReader(),
+  } = {},
+) {
+  if (!scriptableBrowser(app)) {
+    return undefined;
+  }
+  const prefix = tabPrefix(url);
+  let deadline = Date.now() + timeoutMs;
+  let submitted = false;
+  let requestedKey = false;
+  let focused = false;
+  let read = 0;
+  while (!signal?.aborted) {
+    // A locked Mac cannot approve anything; wait instead of pressing blindly.
+    deadline += await waitForScreenUnlock({
+      signal,
+      log,
+      pollMs: pollIntervalMs,
+      locked,
+      focus: () => focusBrowser(app, run),
+    });
+    const result = await run(tabScript(app, prefix, PAGE_STATE));
+    const parsed = readStateResult(result);
+    if (parsed.unsupported) {
+      log(`  ${APPLE_EVENTS_HINT}`);
+      return undefined;
+    }
+    if (parsed.missing) {
+      read += 1;
+      // npm's tab is opened by the system opener; give it a moment to appear.
+      if (read > Math.ceil(10_000 / pollIntervalMs)) {
+        return undefined;
+      }
+    } else {
+      const step = nativeStep(parsed.state, {
+        submitted,
+        requestedKey,
+        focused,
+      });
+      if (step.reason) {
+        return step.reason;
+      }
+      if (step.submitted) {
+        submitted = true;
+      }
+      if (step.requestedKey) {
+        requestedKey = true;
+      }
+      if (step.focused) {
+        focused = true;
+      }
+      if (step.press === "key") {
+        const pressed = await run(tabScript(app, prefix, PRESS.key));
+        if (pressed.stdout === "clicked") {
+          log(
+            '  Clicked "Use security key"; approve with Touch ID or your security key.',
+          );
+        }
+      } else if (step.press === "submit") {
+        const pressed = await run(tabScript(app, prefix, PRESS.submit));
+        if (pressed.stdout === "clicked") {
+          log("  Filled the sign-in form; submitted it.");
+        }
+      } else if (step.press === "cooldown") {
+        await run(tabScript(app, prefix, PRESS.cooldown));
+      } else if (step.press === "focus") {
+        await run(tabScript(app, prefix, FOCUS_PASSWORD));
+      }
+    }
+    if (Date.now() >= deadline) {
+      return "the browser approval deadline elapsed";
+    }
+    await delay(pollIntervalMs, undefined, { signal }).catch(() => {});
+  }
+  return undefined;
+}
+
+/**
+ * Brings `app` to the front so its sign-in page is visible. `activate` alone
+ * leaves the window behind on macOS; System Events raises the process.
+ */
+export function focusBrowser(app, run) {
+  return run(
+    `tell application "System Events" to set frontmost of process ${appleScriptText(app)} to true`,
+  ).catch(() => {});
+}
+
+/**
+ * Closes the sign-in tab `url` was opened in, so failed attempts do not leave
+ * one npm tab behind each.
+ */
+export async function closeNativeTab(url, { app, run = osascript } = {}) {
+  if (!scriptableBrowser(app)) {
+    return false;
+  }
+  const prefix = tabPrefix(url);
+  const source = [
+    `tell application ${appleScriptText(app)}`,
+    "  set closed to 0",
+    "  repeat with theWindow in windows",
+    "    repeat with theTab in (tabs of theWindow)",
+    `      if URL of theTab starts with ${appleScriptText(prefix)} then`,
+    "        close theTab",
+    "        set closed to closed + 1",
+    "      end if",
+    "    end repeat",
+    "  end repeat",
+    "  return closed",
+    "end tell",
+  ].join("\n");
+  const result = await run(source);
+  return result.code === 0 && Number(result.stdout) > 0;
+}

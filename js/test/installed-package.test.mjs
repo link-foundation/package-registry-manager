@@ -47,7 +47,12 @@ before(
         path.join(directory, "install"),
         path.join(directory, packed.filename),
       ],
-      { cwd: directory },
+      // npm 12 refuses remote git dependencies unless explicitly allowed; the
+      // fixture package depends on one. Older npm ignores the unknown setting.
+      {
+        cwd: directory,
+        env: { ...process.env, npm_config_allow_remote: "all" },
+      },
     );
     bins = path.join(directory, "install", "node_modules", ".bin");
   },

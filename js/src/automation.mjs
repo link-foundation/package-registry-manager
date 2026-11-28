@@ -320,9 +320,16 @@ async function connectExtension() {
       }
       return result.value;
     },
+    /** Closes only the working tab, keeping the relay for a fresh attempt. */
+    async closePage() {
+      const tab = session;
+      session = null;
+      currentUrl = "";
+      await tab?.send("Page.close").catch(() => {});
+      await tab?.detach().catch(() => {});
+    },
     async close() {
-      await session?.send("Page.close").catch(() => {});
-      await session?.detach().catch(() => {});
+      await api.closePage();
       await relay.close();
     },
   };

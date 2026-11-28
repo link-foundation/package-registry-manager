@@ -166,3 +166,61 @@ test("a queued approval does not open the browser after the command succeeds", a
   assert.equal(result, undefined);
   assert.equal(opened, 0);
 });
+
+test("a locked screen pauses approval clicks until the Mac is unlocked", async () => {
+  const messages = [];
+  const states = [true, false];
+  let clicks = 0;
+  let focused = 0;
+  const page = {
+    evaluate: async () => ({ cooldown: true, key: true }),
+    click: async () => {
+      clicks += 1;
+      return true;
+    },
+  };
+  const result = await watchNpmApproval(page, {
+    pollIntervalMs: 1,
+    timeoutMs: 100,
+    log: (message) => messages.push(message),
+    locked: async () => states.shift() ?? false,
+    focus: async () => {
+      focused += 1;
+    },
+  });
+  assert.equal(result, "the browser approval deadline elapsed");
+  assert.equal(clicks, 1);
+  assert.equal(focused, 1);
+  assert.deepEqual(messages, [
+    "The screen is locked; waiting for you to unlock it before continuing.",
+    "Screen unlocked; continuing.",
+    '  Clicked "Use security key"; approve with Touch ID or your security key.',
+  ]);
+});
+
+test("a failed link closes its tab before the retry opens another", async () => {
+  let closed = 0;
+  const session = {
+    options: {},
+    automation: {
+      evaluate: async () => ({
+        failure: "the approval page reported Something went wrong",
+      }),
+      click: async () => true,
+    },
+    open: async () => {},
+    submitPrefilledSignIn: async () => undefined,
+    closeSignInPage: async () => {
+      closed += 1;
+    },
+  };
+  const controller = new globalThis.AbortController();
+  const result = await openLink(
+    session,
+    "https://www.npmjs.com/auth/cli/expired",
+    "approve",
+    controller.signal,
+  );
+  assert.equal(result, "the approval page reported Something went wrong");
+  assert.equal(closed, 1);
+});

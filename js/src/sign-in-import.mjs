@@ -29,7 +29,7 @@ export const SIGN_IN_DOMAINS = {
   jsr: ["jsr.io", "github.com"],
   packagist: ["packagist.org", "github.com"],
   "crates-io": ["crates.io", "github.com"],
-  npm: ["npmjs.com"],
+  npm: ["npmjs.com", "github.com"],
   pypi: ["pypi.org", "github.com"],
 };
 

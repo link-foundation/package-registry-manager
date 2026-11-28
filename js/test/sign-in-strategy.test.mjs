@@ -1,0 +1,165 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import {
+  activateSignInStrategy,
+  supportsGithubSignIn,
+} from "../src/sign-in-strategy.mjs";
+
+function fakePage(snapshot) {
+  const clicks = [];
+  return {
+    clicks,
+    evaluate: async () => snapshot,
+    click: async (selector) => clicks.push(selector),
+  };
+}
+
+test("tries the passkey before GitHub and the password form", async () => {
+  const page = fakePage({
+    url: "https://registry.example/login",
+    passkey: '[data-prm-sign-in-strategy="passkey"]',
+    github: '[data-prm-sign-in-strategy="github"]',
+    form: true,
+  });
+  let now = 0;
+  const state = {};
+  const messages = [];
+  const options = {
+    registry: "npm",
+    state,
+    now: () => now,
+    passkeyWaitMs: 100,
+    githubWaitMs: 100,
+    log: (message) => messages.push(message),
+  };
+  let result = await activateSignInStrategy(page, options);
+  assert.equal(result.strategy, "passkey");
+  assert.deepEqual(page.clicks, ['[data-prm-sign-in-strategy="passkey"]']);
+  assert.match(messages.join("\n"), /passkey sign-in first/);
+
+  now = 50;
+  result = await activateSignInStrategy(page, options);
+  assert.equal(result.strategy, "passkey");
+  assert.equal(result.waiting, true);
+  assert.equal(page.clicks.length, 1);
+
+  now = 101;
+  result = await activateSignInStrategy(page, options);
+  assert.equal(result.strategy, "github");
+  assert.deepEqual(page.clicks, [
+    '[data-prm-sign-in-strategy="passkey"]',
+    '[data-prm-sign-in-strategy="github"]',
+  ]);
+  assert.match(messages.join("\n"), /GitHub sign-in instead/);
+
+  now = 150;
+  result = await activateSignInStrategy(page, options);
+  assert.equal(result.strategy, "github");
+  assert.equal(result.waiting, true);
+
+  now = 202;
+  result = await activateSignInStrategy(page, options);
+  assert.equal(result.strategy, "password");
+  assert.equal(result.clicked, false);
+});
+
+test("resets the strategy order after a GitHub or registry page change", async () => {
+  const page = fakePage({
+    url: "https://github.com/login",
+    passkey: '[data-prm-sign-in-strategy="passkey"]',
+    github: null,
+    form: true,
+  });
+  const now = 0;
+  const state = {
+    page: "https://registry.example/login",
+    attempted: { passkey: true, github: true },
+    index: 2,
+    strategy: "password",
+    changedAt: 0,
+  };
+  const result = await activateSignInStrategy(page, {
+    registry: "pypi",
+    state,
+    now: () => now,
+    log: () => {},
+  });
+  assert.equal(result.strategy, "passkey");
+  assert.deepEqual(page.clicks, ['[data-prm-sign-in-strategy="passkey"]']);
+});
+
+test("uses GitHub directly when no passkey button is visible", async () => {
+  const page = fakePage({
+    url: "https://pypi.org/account/login/",
+    passkey: null,
+    github: '[data-prm-sign-in-strategy="github"]',
+    form: true,
+  });
+  const result = await activateSignInStrategy(page, {
+    registry: "pypi",
+    state: {},
+    log: () => {},
+  });
+  assert.equal(result.strategy, "github");
+  assert.deepEqual(page.clicks, ['[data-prm-sign-in-strategy="github"]']);
+});
+
+test("keeps the password form when GitHub is not a supported route", async () => {
+  const page = fakePage({
+    url: "https://login.microsoftonline.com/",
+    passkey: null,
+    github: '[data-prm-sign-in-strategy="github"]',
+    form: true,
+  });
+  const result = await activateSignInStrategy(page, {
+    registry: "nuget",
+    route: "work",
+    state: {},
+    log: () => {},
+  });
+  assert.equal(result.strategy, "password");
+  assert.deepEqual(page.clicks, []);
+});
+
+test("falls back after a failed trusted click without throwing", async () => {
+  const page = {
+    evaluate: async () => ({
+      url: "https://registry.example/login",
+      passkey: '[data-prm-sign-in-strategy="passkey"]',
+      github: null,
+      form: true,
+    }),
+    click: async () => {
+      throw new Error("element is obscured");
+    },
+  };
+  let now = 0;
+  const state = {};
+  const options = {
+    registry: "npm",
+    state,
+    now: () => now,
+    passkeyWaitMs: 10,
+    log: () => {},
+  };
+  let result = await activateSignInStrategy(page, options);
+  assert.equal(result.strategy, "passkey");
+  assert.equal(result.waiting, true);
+  now = 11;
+  result = await activateSignInStrategy(page, options);
+  assert.equal(result.strategy, "password");
+});
+
+test("gates GitHub login by registry and NuGet sign-in route", () => {
+  assert.equal(supportsGithubSignIn("npm"), true);
+  assert.equal(supportsGithubSignIn("pypi"), true);
+  assert.equal(supportsGithubSignIn("crates-io"), true);
+  assert.equal(supportsGithubSignIn("packagist"), true);
+  assert.equal(supportsGithubSignIn("nuget", "github"), true);
+  assert.equal(supportsGithubSignIn("nuget", "work"), false);
+  assert.equal(supportsGithubSignIn("nuget", "personal"), false);
+  assert.equal(supportsGithubSignIn("docker-hub"), false);
+  assert.equal(supportsGithubSignIn("maven-central"), false);
+  assert.equal(supportsGithubSignIn(undefined), false);
+});

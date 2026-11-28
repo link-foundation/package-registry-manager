@@ -117,6 +117,7 @@ export async function signIn(page, options = {}) {
       log('  Click "Log in with GitHub" on crates.io.');
     }
     await submitPrefilledSignIn(page, {
+      registry: "crates-io",
       timeoutMs: options.timeoutMs ?? SIGN_IN_TIMEOUT_MS,
       pollIntervalMs: options.pollIntervalMs ?? 2_000,
       formGraceMs: 5_000,
