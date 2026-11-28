@@ -62,7 +62,10 @@ export function chromeProfileDirectory({
     },
   };
   const parts = roots[browser]?.[platform];
-  return parts ? path.join(home, ...parts, profile) : undefined;
+  // Join with the requested platform's separator, not the host's: a macOS
+  // profile inspected from Windows still lives under POSIX paths.
+  const join = platform === "win32" ? path.win32.join : path.posix.join;
+  return parts ? join(home, ...parts, profile) : undefined;
 }
 
 /** The URL whose saved password a registry sign-in page asks for. */

@@ -37,12 +37,20 @@ test("chromeProfileDirectory names each browser's profile", () => {
   );
   assert.equal(
     chromeProfileDirectory({
+      platform: "linux",
+      home: "/home/me",
+      profile: "Default",
+    }),
+    "/home/me/.config/google-chrome/Default",
+  );
+  assert.equal(
+    chromeProfileDirectory({
       browser: "edge",
       platform: "win32",
       home: "C:\\Users\\me",
       profile: "Profile 1",
     }),
-    path.join(
+    path.win32.join(
       "C:\\Users\\me",
       "AppData",
       "Local",
