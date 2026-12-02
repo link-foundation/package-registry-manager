@@ -50,13 +50,13 @@ pub fn read(target: &Path, slug: &str, commit: &str) -> Result<Option<Record>> {
     };
     Ok((record.item.repository == slug
         && record.item.commit.as_deref() == Some(commit)
-        && record.item.status == ScanStatus::Complete
+        && record.item.status == Some(ScanStatus::Complete)
         && record.item.inspection.is_some())
     .then_some(record))
 }
 
 pub fn write(target: &Path, item: &ScannedRepository, findings: &[Value]) -> Result<()> {
-    if item.commit.is_none() || item.status != ScanStatus::Complete {
+    if item.commit.is_none() || item.status != Some(ScanStatus::Complete) {
         return Ok(());
     }
     let parent = target.parent().expect("checkpoint parent");

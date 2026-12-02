@@ -1,7 +1,7 @@
 use anyhow::Result;
 use package_registry_manager::{
     github::GithubGateway,
-    organization_scan::{scan_repositories, scan_repositories_with_progress},
+    organization_scan::{scan_repositories, scan_repositories_with_progress, ScanReport},
     registry_state::{Endpoints, RegistryClient},
 };
 use serde_json::{json, Value};
@@ -12,6 +12,25 @@ struct FakeGithub;
 struct ScriptedGithub;
 
 struct InactiveGithub;
+
+#[test]
+fn legacy_account_reports_still_deserialize() {
+    let report: ScanReport = serde_json::from_value(json!({
+        "schema_version": 1,
+        "account": "team",
+        "repositories": [
+            {"repository": "team/failed", "error": "Git tree unavailable"}
+        ],
+        "findings": []
+    }))
+    .unwrap();
+    assert_eq!(report.skipped_archived, [] as [String; 0]);
+    assert!(report.repositories[0].status.is_none());
+    assert!(report
+        .render()
+        .contains("scan incomplete: Git tree unavailable"));
+}
+
 #[allow(clippy::unused_async_trait_impl)]
 impl GithubGateway for InactiveGithub {
     async fn call(&self, args: &[String], _: Option<&str>, _: &Path) -> Result<Value> {
@@ -538,8 +557,14 @@ async fn account_checkpoint_reuses_completed_repositories_and_retries_incomplete
     .await
     .unwrap();
     assert_eq!(first.report.skipped_archived, ["team/archived"]);
-    assert_eq!(first.report.repositories[0].status, ScanStatus::Complete);
-    assert_eq!(first.report.repositories[1].status, ScanStatus::Incomplete);
+    assert_eq!(
+        first.report.repositories[0].status,
+        Some(ScanStatus::Complete)
+    );
+    assert_eq!(
+        first.report.repositories[1].status,
+        Some(ScanStatus::Incomplete)
+    );
     assert!(first.report.repositories[1].inspection.is_none());
 
     github.recovered.set(true);
@@ -559,8 +584,14 @@ async fn account_checkpoint_reuses_completed_repositories_and_retries_incomplete
     .await
     .unwrap();
     assert_eq!(*github.reads.borrow(), ["team/unavailable"]);
-    assert_eq!(second.report.repositories[0].status, ScanStatus::Complete);
-    assert_eq!(second.report.repositories[1].status, ScanStatus::Complete);
+    assert_eq!(
+        second.report.repositories[0].status,
+        Some(ScanStatus::Complete)
+    );
+    assert_eq!(
+        second.report.repositories[1].status,
+        Some(ScanStatus::Complete)
+    );
     assert_eq!(
         second.report.repositories[0]
             .inspection

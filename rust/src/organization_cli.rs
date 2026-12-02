@@ -314,7 +314,7 @@ pub async fn run(args: &Args) -> Result<()> {
         let workflow = match publisher.workflow(std::path::Path::new(&inspection.repository.root)) {
             Ok(workflow) => workflow,
             Err(error) => {
-                repo.status = ScanStatus::Incomplete;
+                repo.status = Some(ScanStatus::Incomplete);
                 repo.error = Some(repo.error.as_ref().map_or_else(
                     || error.to_string(),
                     |previous| format!("{previous}; {error}"),
@@ -436,7 +436,7 @@ pub async fn run(args: &Args) -> Result<()> {
                 }) {
                     if let Err(error) = prepare(repo).await {
                         eprintln!("{}: {error:#}", repo.repository);
-                        repo.status = ScanStatus::Incomplete;
+                        repo.status = Some(ScanStatus::Incomplete);
                         repo.error = Some(error.to_string());
                         let root = &repo
                             .inspection

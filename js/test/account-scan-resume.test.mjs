@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { scanRepositories, renderScan } from "../src/organization-scan.mjs";
 import { githubServices } from "../src/github.mjs";
+import { checkpointPath } from "../src/scan-checkpoint.mjs";
 
 const commit = "1".repeat(40);
 const blob = "2".repeat(40);
@@ -96,6 +97,10 @@ test("checkpoints survive an interrupted run and retry only unfinished repositor
       },
     }),
     /interrupted/,
+  );
+  await writeFile(
+    checkpointPath({ ...options, checkpoint }, "team/unavailable"),
+    "null",
   );
   requests.length = 0;
   const scan = await scanRepositories({ ...options, github, checkpoint });

@@ -176,8 +176,10 @@ pub struct ScannedRepository {
     /// Commit every file read used, when it was resolved from the branch.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub commit: Option<String>,
-    /// Whether all requested repository evidence could be read.
-    pub status: ScanStatus,
+    /// Whether all requested repository evidence could be read. Older reports
+    /// may omit this field.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<ScanStatus>,
     /// Version sidecars requested next to the manifests, when any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version_sidecars: Option<crate::scan_sidecars::SidecarFetch>,
@@ -487,11 +489,11 @@ pub async fn scan_account(
             repository: slug.into(),
             default_branch: branch.map(str::to_owned),
             inspection,
-            status: if errors.is_empty() {
+            status: Some(if errors.is_empty() {
                 ScanStatus::Complete
             } else {
                 ScanStatus::Incomplete
-            },
+            }),
             error,
             errors,
             commit,

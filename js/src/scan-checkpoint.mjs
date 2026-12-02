@@ -33,7 +33,7 @@ export async function readCheckpoint(target, slug, commit, progress) {
   try {
     const record = JSON.parse(await readFile(target, "utf8"));
     if (
-      record.item?.repository === slug &&
+      record?.item?.repository === slug &&
       record.item?.commit === commit &&
       record.item.status === "complete" &&
       record.item.inspection &&
