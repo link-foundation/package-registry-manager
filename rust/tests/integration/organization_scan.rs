@@ -537,12 +537,14 @@ impl GithubGateway for ResumeGithub {
 
 #[tokio::test]
 async fn account_checkpoint_reuses_completed_repositories_and_retries_incomplete_peers() {
-    use package_registry_manager::organization_scan::{scan_account, ScanStatus};
+    use package_registry_manager::organization_scan::{
+        scan_repositories_with_checkpoints, ScanStatus,
+    };
 
     let github = ResumeGithub::default();
     let client = RegistryClient::new(Endpoints::default(), false);
     let checkpoint = tempfile::tempdir().unwrap();
-    let first = scan_account(
+    let first = scan_repositories_with_checkpoints(
         &github,
         Some("team"),
         None,
@@ -569,7 +571,7 @@ async fn account_checkpoint_reuses_completed_repositories_and_retries_incomplete
 
     github.recovered.set(true);
     github.reads.borrow_mut().clear();
-    let second = scan_account(
+    let second = scan_repositories_with_checkpoints(
         &github,
         Some("team"),
         None,

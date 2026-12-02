@@ -420,9 +420,17 @@ export async function requestScan(
 /** Stdio transport used by the Rust CLI, which already requires Node for gh-manager. */
 export async function serveScanFiles(slug, ref) {
   const progress = (line) => process.stderr.write(`${line}\n`);
-  const token = (
-    await run("gh", ["auth", "token", "--hostname", "github.com"])
-  ).stdout.trim();
+  let token;
+  try {
+    token = (
+      await run("gh", ["auth", "token", "--hostname", "github.com"])
+    ).stdout.trim();
+  } catch {
+    // The child error can contain stdout from the credential command.
+    progress("GitHub authentication failed. Run gh auth login and try again.");
+    process.exitCode = 1;
+    return;
+  }
   const request = (endpoint) =>
     requestScan(endpoint, token, {
       progress: (line) => progress(`${slug} ${line}`),

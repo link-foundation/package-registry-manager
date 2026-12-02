@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { promisify } from "node:util";
 import { scanRepositories, renderScan } from "../src/organization-scan.mjs";
 import { githubServices } from "../src/github.mjs";
 import { checkpointPath } from "../src/scan-checkpoint.mjs";
@@ -54,6 +56,43 @@ test("the Rust package embeds the same account tree reader as the JavaScript CLI
   );
   assert.equal(rust, javascript);
 });
+
+test(
+  "the tree reader keeps failed authentication output out of diagnostics",
+  { skip: process.platform === "win32" },
+  async (t) => {
+    const bin = await mkdtemp(path.join(os.tmpdir(), "prm-auth-test-"));
+    t.after(() => rm(bin, { recursive: true, force: true }));
+    await writeFile(
+      path.join(bin, "gh"),
+      "#!/bin/sh\necho test-auth-output\nexit 1\n",
+      { mode: 0o700 },
+    );
+    const reader = new URL("../src/account-tree.mjs", import.meta.url);
+    await assert.rejects(
+      promisify(execFile)(
+        process.execPath,
+        [
+          "--input-type=module",
+          "-e",
+          `import { serveScanFiles } from ${JSON.stringify(reader.href)}; await serveScanFiles('team/demo', 'main');`,
+        ],
+        {
+          env: {
+            ...process.env,
+            PATH: `${bin}${path.delimiter}${process.env.PATH}`,
+          },
+        },
+      ),
+      {
+        code: 1,
+        stdout: "",
+        stderr:
+          "GitHub authentication failed. Run gh auth login and try again.\n",
+      },
+    );
+  },
+);
 
 test("recovers a null Git tree, reports exhausted reads and lists skipped archives", async () => {
   let recovered = 0;

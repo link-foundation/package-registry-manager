@@ -5,7 +5,7 @@ use super::{
 use anyhow::{bail, Context, Result};
 use package_registry_manager::github::GhManager;
 use package_registry_manager::organization_scan::{
-    scan_account, ScanReport, ScanStatus, ScannedRepository,
+    scan_repositories_with_checkpoints, ScanReport, ScanStatus, ScannedRepository,
 };
 use package_registry_manager::{
     plan::{build_plans_with, PlanOptions},
@@ -113,7 +113,7 @@ pub async fn run(args: &Args) -> Result<()> {
     }
     let endpoints = Endpoints::from_env();
     let client = RegistryClient::new(endpoints.clone(), args.verbose);
-    let mut scan = scan_account(
+    let mut scan = scan_repositories_with_checkpoints(
         &GhManager,
         args.org.as_deref(),
         args.user.as_deref(),

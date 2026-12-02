@@ -264,7 +264,7 @@ pub async fn scan_repositories_with_inactive(
     include_inactive: bool,
     progress: impl FnMut(&ScannedRepository, &[Value], usize, usize) -> Result<()>,
 ) -> Result<RepositoryScan> {
-    scan_account(
+    scan_repositories_with_checkpoints(
         github,
         org,
         user,
@@ -282,7 +282,7 @@ pub async fn scan_repositories_with_inactive(
 /// Inspect an account with optional per-repository checkpoints and stderr progress.
 #[allow(clippy::future_not_send, clippy::too_many_arguments)]
 #[allow(clippy::fn_params_excessive_bools)] // Independent inspection options.
-pub async fn scan_account(
+pub async fn scan_repositories_with_checkpoints(
     github: &impl GithubGateway,
     org: Option<&str>,
     user: Option<&str>,
