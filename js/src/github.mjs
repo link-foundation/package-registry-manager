@@ -1,4 +1,5 @@
 import { delay, retryDelay } from "./request-policy.mjs";
+import { requestScan, scanResponse } from "./account-tree.mjs";
 import {
   createRestClient,
   resolveToken,
@@ -18,9 +19,8 @@ export function githubServices(options = {}) {
       "sign in to GitHub with gh auth login before scanning or setting secrets",
     );
   }
-  const rest =
-    options.rest ??
-    createRestClient({ token, fetch: retryingGithubFetch(options) });
+  const fetcher = retryingGithubFetch(options);
+  const rest = options.rest ?? createRestClient({ token, fetch: fetcher });
   const log = {
     debug: (message) => {
       if (options.verbose) {
@@ -31,6 +31,22 @@ export function githubServices(options = {}) {
   const context = { rest, log };
   return {
     rest,
+    scanRequest: async (endpoint) => {
+      if (!options.rest) {
+        return requestScan(endpoint, token, {
+          fetcher: options.githubFetch,
+          progress:
+            options.scanProgress ??
+            (options.verbose ? console.error : undefined),
+          pause: options.sleep,
+        });
+      }
+      if (!rest.send) {
+        return rest.request(endpoint);
+      }
+      const { status, body } = await rest.send(endpoint);
+      return scanResponse(status, body);
+    },
     repos: createRepoManager(context),
     runs: createRunManager(context),
     health: createSecretHealth(context),
@@ -62,17 +78,37 @@ export function retryingGithubFetch(options = {}) {
       ) {
         return response;
       }
+      const after = response.headers?.get("retry-after");
+      const remaining = response.headers?.get("x-ratelimit-remaining");
+      const limited =
+        response.status === 429 ||
+        Boolean(after) ||
+        remaining === "0" ||
+        /rate limit/i.test(await response.clone().text());
+      if (!limited) {
+        return response;
+      }
       const reset =
-        Number(response.headers?.get("x-ratelimit-reset")) * 1000 - Date.now();
+        remaining === "0"
+          ? Number(response.headers?.get("x-ratelimit-reset")) * 1000 -
+            Date.now()
+          : 0;
       const wait = Math.max(
-        retryDelay(response.headers?.get("retry-after"), attempt),
+        retryDelay(after, attempt),
+        after ? 0 : 60_000,
         Number.isFinite(reset) ? reset : 0,
       );
-      if (options.verbose) {
-        console.error(
-          `GitHub read rate limited (HTTP ${response.status}); retry ${attempt + 1} in ${wait}ms`,
+      const progress =
+        options.scanProgress ?? (options.verbose ? console.error : undefined);
+      if (wait > 120_000) {
+        progress?.(
+          `GitHub rate-limit wait is ${wait}ms; resume after the limit resets`,
         );
+        return response;
       }
+      progress?.(
+        `GitHub read rate limited (HTTP ${response.status}); retry ${attempt + 1}/3 in ${wait}ms`,
+      );
       await response.body?.cancel();
       await (options.sleep ?? delay)(wait);
     }

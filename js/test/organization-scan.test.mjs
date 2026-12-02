@@ -82,7 +82,12 @@ test("account scan uses gh-manager files and reports all four findings (#43)", a
       return inspection;
     },
   });
-  assert.deepEqual(calls[0], { org: "team", user: undefined });
+  assert.deepEqual(calls[0], {
+    org: "team",
+    user: undefined,
+    includeArchived: true,
+    includeForks: true,
+  });
   assert.deepEqual(
     new Set(scan.findings.map((item) => item.type)),
     new Set([

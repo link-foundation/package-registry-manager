@@ -83,10 +83,8 @@ export async function accountCommand(command, options, outputPlans) {
   }
   const scanOptions = {
     ...options,
+    scanProgress: options.scanProgress ?? console.error,
     onRepository: async (item, findings, index, total) => {
-      console.error(
-        `[${index}/${total}] ${item.repository}${item.error ? `: ${item.error}` : ""}`,
-      );
       if (command === "inspect" && options.format !== "json") {
         process.stdout.write(
           renderScan({ repositories: [item], findings })
@@ -106,11 +104,18 @@ export async function accountCommand(command, options, outputPlans) {
           item.inspection.repository.root = `https://github.com/${item.repository}`;
         }
       }
-      process.stdout.write(
-        options.format === "json"
-          ? `${JSON.stringify(scan, null, 2)}\n`
-          : `Scanned ${scan.repositories.length} repositories; ${errors.length} with errors.\n${errors.map((item) => `${item.repository}: ${item.error}\n`).join("")}`,
-      );
+      if (options.format === "json") {
+        process.stdout.write(`${JSON.stringify(scan, null, 2)}\n`);
+      } else {
+        const archived = renderScan({
+          repositories: [],
+          findings: [],
+          skipped_archived: scan.skipped_archived,
+        });
+        process.stdout.write(
+          `${archived.slice(archived.indexOf("\n") + 1)}Scanned ${scan.repositories.length} repositories; ${errors.length} with errors.\n${errors.map((item) => `${item.repository}: ${item.error}\n`).join("")}`,
+        );
+      }
       if (errors.length) {
         process.exitCode = 1;
       }
@@ -207,6 +212,7 @@ export async function accountCommand(command, options, outputPlans) {
         ) {
           const message = `--workflow: ${item.repository} has no .github/workflows/${workflow}`;
           (item.errors ??= []).push({ stage: "plan", workflow, message });
+          item.status = "incomplete";
           item.error = [item.error, message].filter(Boolean).join("; ");
           if (!errors.includes(item)) {
             errors.push(item);
@@ -314,6 +320,7 @@ export async function accountCommand(command, options, outputPlans) {
         try {
           await (options.prepareRepository ?? prepareRepository)(item);
         } catch (error) {
+          item.status = "incomplete";
           item.error = error.message;
           console.error(`${item.repository}: ${item.error}`);
           plans = plans.filter(

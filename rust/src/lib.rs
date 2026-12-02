@@ -1,5 +1,6 @@
 //! Repository discovery and package-registry setup planning.
 
+mod account_scan_files;
 pub mod approvals;
 pub mod audit_discovery;
 pub mod auth_urls;
@@ -47,6 +48,7 @@ pub mod release_runs;
 pub mod repository_identity;
 pub mod repository_repair;
 pub mod request_policy;
+mod scan_checkpoint;
 pub mod scan_sidecars;
 pub mod setup;
 pub mod sign_in_import;

@@ -58,6 +58,10 @@ struct Args {
     #[arg(long, global = true, conflicts_with_all = ["org", "repository", "bootstrap_ref"])]
     user: Option<String>,
 
+    /// Persist and resume completed account inspections in this directory.
+    #[arg(long, global = true)]
+    scan_checkpoint: Option<PathBuf>,
+
     /// Registry secret name; supports {REGISTRY}, {REPO}, {ORG}, and {OWNER}.
     #[arg(long, global = true)]
     secret_name: Option<String>,
@@ -317,6 +321,12 @@ async fn main() -> Result<()> {
             bail!("--rotate-token requires a literal secret name");
         }
         args.secret_name = Some(secret.clone());
+    }
+    if args.scan_checkpoint.is_some()
+        && (!matches!(args.command, Commands::Inspect)
+            || (args.org.is_none() && args.user.is_none()))
+    {
+        bail!("--scan-checkpoint requires inspect with --org or --user");
     }
     if args.token_expiry_days.is_some()
         && (args.offline || (args.org.is_none() && args.user.is_none()))

@@ -395,7 +395,10 @@ impl GithubGateway for FakeGithub {
         assert!(input.is_none());
         match (args[0].as_str(), args[1].as_str()) {
             ("repo", "list") => {
-                assert_eq!(&args[2..], ["--org", "team"]);
+                assert_eq!(
+                    &args[2..],
+                    ["--org", "team", "--include-archived", "--include-forks"]
+                );
                 Ok(json!(["missing", "token", "transferred", "failing"].map(
                     |name| json!({"full_name":format!("team/{name}"),"default_branch":"main"})
                 )))
@@ -482,4 +485,89 @@ async fn repository_batch_reads_matched_files_and_reports_all_four_findings() {
     let root = scan.workspace.path().to_owned();
     drop(scan);
     assert!(!root.exists());
+}
+
+#[derive(Default)]
+struct ResumeGithub {
+    recovered: std::cell::Cell<bool>,
+    reads: std::cell::RefCell<Vec<String>>,
+}
+
+#[allow(clippy::unused_async_trait_impl, clippy::future_not_send)]
+impl GithubGateway for ResumeGithub {
+    async fn call(&self, args: &[String], _: Option<&str>, _: &Path) -> Result<Value> {
+        if args[1] == "list" {
+            return Ok(json!([
+                {"full_name":"team/healthy","default_branch":"main"},
+                {"full_name":"team/unavailable","default_branch":"main"},
+                {"full_name":"team/archived","default_branch":"main","archived":true}
+            ]));
+        }
+        let slug = &args[2];
+        self.reads.borrow_mut().push(slug.clone());
+        if slug == "team/unavailable" && !self.recovered.get() {
+            anyhow::bail!("GitHub returned an unreadable Git tree");
+        }
+        Ok(json!([{"path":"package.json","content":"{\"name\":\"sample\",\"version\":\"1.0.0\"}"}]))
+    }
+
+    async fn head_commit(&self, _: &str, _: &str, _: &Path) -> Option<String> {
+        Some("d".repeat(40))
+    }
+}
+
+#[tokio::test]
+async fn account_checkpoint_reuses_completed_repositories_and_retries_incomplete_peers() {
+    use package_registry_manager::organization_scan::{scan_account, ScanStatus};
+
+    let github = ResumeGithub::default();
+    let client = RegistryClient::new(Endpoints::default(), false);
+    let checkpoint = tempfile::tempdir().unwrap();
+    let first = scan_account(
+        &github,
+        Some("team"),
+        None,
+        true,
+        &client,
+        false,
+        false,
+        Some(checkpoint.path()),
+        false,
+        |_, _, _, _| Ok(()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(first.report.skipped_archived, ["team/archived"]);
+    assert_eq!(first.report.repositories[0].status, ScanStatus::Complete);
+    assert_eq!(first.report.repositories[1].status, ScanStatus::Incomplete);
+    assert!(first.report.repositories[1].inspection.is_none());
+
+    github.recovered.set(true);
+    github.reads.borrow_mut().clear();
+    let second = scan_account(
+        &github,
+        Some("team"),
+        None,
+        true,
+        &client,
+        false,
+        false,
+        Some(checkpoint.path()),
+        false,
+        |_, _, _, _| Ok(()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(*github.reads.borrow(), ["team/unavailable"]);
+    assert_eq!(second.report.repositories[0].status, ScanStatus::Complete);
+    assert_eq!(second.report.repositories[1].status, ScanStatus::Complete);
+    assert_eq!(
+        second.report.repositories[0]
+            .inspection
+            .as_ref()
+            .unwrap()
+            .repository
+            .root,
+        "https://github.com/team/healthy"
+    );
 }

@@ -11,6 +11,12 @@ import { identityCommand } from "./repository-identity.mjs";
 import { tokenExpiryFindings } from "./crates-tokens.mjs";
 import { scriptReferences } from "./publishers.mjs";
 import { fetchVersionSidecars } from "./scan-sidecars.mjs";
+import { openScanFiles } from "./account-tree.mjs";
+import {
+  checkpointPath,
+  readCheckpoint,
+  writeCheckpoint,
+} from "./scan-checkpoint.mjs";
 
 /** Only files used by existing discovery; no full repository clones for scans. */
 export const SCAN_MATCHES = [
@@ -150,19 +156,27 @@ export async function withAccountScan(options, callback) {
   const github = options.github ?? githubServices(options);
   const directory = await mkdtemp(path.join(os.tmpdir(), "prm-account-"));
   try {
-    const repositories = await github.repos.list({
+    const listed = await github.repos.list({
       org: options.org,
       user: options.user,
-      ...((options.rotateToken || options.migrate) && {
-        includeArchived: true,
-        includeForks: true,
-      }),
+      includeArchived: true,
+      includeForks: true,
     });
+    const includeInactive = options.rotateToken || options.migrate;
+    const repositories = includeInactive
+      ? listed
+      : listed.filter((repo) => !repo.archived && !repo.fork);
     const scan = {
       schema_version: 1,
       account: options.org ?? options.user,
       repositories: [],
       findings: [],
+      skipped_archived: includeInactive
+        ? []
+        : listed
+            .filter((repo) => repo.archived)
+            .map((repo) => repo.full_name)
+            .sort(),
     };
     if (options.cratesTokens) {
       scan.findings.push(
@@ -182,6 +196,12 @@ export async function withAccountScan(options, callback) {
       };
       const onError = (error) => item.errors.push(error);
       const findingStart = scan.findings.length;
+      const prefix = `[${index + 1}/${repositories.length}] ${slug}`;
+      const announce = (message) =>
+        options.scanProgress?.(`${prefix} ${message}`);
+      announce("started");
+      let checkpoint;
+      let saved;
       try {
         if (!/^[\w.-]+\/[\w.-]+$/.test(slug)) {
           throw new Error("gh-manager returned an invalid repository name");
@@ -192,11 +212,51 @@ export async function withAccountScan(options, callback) {
         if (ref !== repo.default_branch) {
           item.commit = ref;
         }
-        const files = await github.repos.files(slug, {
-          match: SCAN_MATCHES,
-          content: true,
-          ref,
-        });
+        checkpoint = checkpointPath(options, slug);
+        saved = await readCheckpoint(
+          checkpoint,
+          slug,
+          item.commit,
+          options.scanProgress,
+        );
+        if (saved) {
+          scan.findings.push(...saved.findings);
+          scan.repositories.push(saved.item);
+          announce("resumed from checkpoint");
+          await options.onRepository?.(
+            saved.item,
+            saved.findings,
+            index + 1,
+            repositories.length,
+          );
+          continue;
+        }
+        const read =
+          github.scanRequest &&
+          openScanFiles({
+            slug,
+            ref,
+            request: github.scanRequest,
+            clone: options.cloneScanTree,
+            pause: options.sleep,
+            progress: options.scanProgress,
+            limit: options.scanBlobLimit,
+          });
+        const readFiles = async (
+          match,
+          excludeUnpublishedDirectories = false,
+        ) => {
+          if (!read) {
+            return github.repos.files(slug, { match, content: true, ref });
+          }
+          const { files, errors } = await read(
+            match,
+            excludeUnpublishedDirectories,
+          );
+          errors.forEach(onError);
+          return files;
+        };
+        const files = await readFiles(SCAN_MATCHES, !options.verbose);
         // Fetch only scripts named by manifests/workflows, rather than all source blobs.
         const scripts = scriptReferences(
           files.flatMap((file) => (file.content ?? "").split(/\r?\n/)),
@@ -204,16 +264,16 @@ export async function withAccountScan(options, callback) {
           .map((reference) => reference.replace(/^\.\//, ""))
           .filter((reference) => !reference.split("/").includes(".."));
         if (scripts.length) {
-          files.push(
-            ...(await github.repos.files(slug, {
-              match: scripts.map((script) => `**/${script}`),
-              content: true,
-              ref,
-            })),
-          );
+          try {
+            files.push(
+              ...(await readFiles(scripts.map((script) => `**/${script}`))),
+            );
+          } catch (error) {
+            onError({ stage: "discovery", message: error.message });
+          }
         }
         const sidecars = await fetchVersionSidecars(
-          github,
+          { repos: { files: (_slug, { match }) => readFiles(match) } },
           slug,
           files,
           ref,
@@ -267,8 +327,12 @@ export async function withAccountScan(options, callback) {
           await releaseHealth(github, item, scan.findings, onError);
         }
       } catch (error) {
+        if (saved) {
+          throw error;
+        }
         onError({ stage: "repository", message: error.message });
       }
+      item.status = item.errors.length ? "incomplete" : "complete";
       if (item.errors.length) {
         item.error = item.errors
           .map(
@@ -280,9 +344,12 @@ export async function withAccountScan(options, callback) {
         delete item.errors;
       }
       scan.repositories.push(item);
+      const findings = scan.findings.slice(findingStart);
+      await writeCheckpoint(checkpoint, item, findings);
+      announce(`${item.status}${item.error ? `: ${item.error}` : ""}`);
       await options.onRepository?.(
         item,
-        scan.findings.slice(findingStart),
+        findings,
         index + 1,
         repositories.length,
       );
@@ -421,13 +488,16 @@ export async function scanRepositories(options) {
 
 export function renderScan(scan) {
   const rows = ["Repository\tRegistry\tPackage\tFinding"];
+  for (const slug of scan.skipped_archived ?? []) {
+    rows.push(`${slug}\t-\t-\tskipped archived`);
+  }
   for (const item of scan.findings) {
     rows.push(
       `${item.repository}\t${item.registry ?? "-"}\t${item.package ?? "-"}\t${item.type.replaceAll("-", " ")}${item.evidence?.expires_at ? `: ${item.evidence.name} expires ${item.evidence.expires_at}` : ""}`,
     );
   }
   for (const item of scan.repositories.filter((repo) => repo.error)) {
-    rows.push(`${item.repository}\t-\t-\tscan failed: ${item.error}`);
+    rows.push(`${item.repository}\t-\t-\tscan incomplete: ${item.error}`);
   }
   for (const repo of scan.repositories) {
     for (const pkg of repo.inspection?.packages ?? []) {
