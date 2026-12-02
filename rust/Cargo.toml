@@ -22,6 +22,8 @@ include = [
     "/src/nuget-page.mjs",
     "/src/central-*.mjs",
     "/src/account-tree.mjs",
+    "/src/*-dom.js",
+    "/src/npm-native-state.js",
     "/src/packagist-*.mjs",
     "/examples/**/*.rs",
     "/README.md",

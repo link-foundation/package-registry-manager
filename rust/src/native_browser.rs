@@ -1,0 +1,250 @@
+//! Drive an explicitly selected macOS Chromium tab through Apple Events.
+use crate::session_lock::{mac_command, ConsoleLock};
+use reqwest::Url;
+use serde::Deserialize;
+use tokio::time::{sleep, Duration, Instant};
+
+const BROWSERS: &[&str] = &[
+    "Brave Browser",
+    "Chromium",
+    "Google Chrome",
+    "Google Chrome Canary",
+    "Google Chrome for Testing",
+    "Microsoft Edge",
+    "Vivaldi",
+];
+const HINT: &str = "Chrome does not allow JavaScript from Apple Events yet: enable View > Developer > Allow JavaScript from Apple Events once, and this sign-in is driven for you from then on.";
+const STATE: &str = include_str!("npm-native-state.js");
+const FOCUS: &str = include_str!("focus-sign-in-dom.js");
+const PRESS: &str = include_str!("npm-native-click-dom.js");
+
+fn approved_url(input: &str) -> Option<Url> {
+    let url = Url::parse(input).ok()?;
+    (url.scheme() == "https"
+        && matches!(url.host_str(), Some("www.npmjs.com" | "npmjs.com"))
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.port().is_none()
+        && (url.path() == "/login"
+            || url.path().starts_with("/login/")
+            || url.path().starts_with("/auth/")))
+    .then_some(url)
+}
+
+fn quoted(value: &str) -> String {
+    format!("\"{}\"", value.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
+pub struct NativeTab {
+    app: &'static str,
+    id: u64,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct State {
+    failure: String,
+    key: bool,
+    submit: bool,
+    filled: bool,
+    cooldown: Option<bool>,
+    password_box: Option<serde::de::IgnoredAny>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Action {
+    Key,
+    Cooldown,
+    Submit,
+    Focus,
+}
+
+#[derive(Default)]
+struct Progress {
+    requested_key: bool,
+    submitted: bool,
+    focused: bool,
+}
+
+impl Progress {
+    fn next(&self, state: &State) -> Option<Action> {
+        if self.requested_key {
+            None
+        } else if state.key {
+            Some(Action::Key)
+        } else if state.cooldown == Some(false) {
+            Some(Action::Cooldown)
+        } else if state.submit && state.filled && !self.submitted {
+            Some(Action::Submit)
+        } else if state.password_box.is_some() && !self.focused {
+            Some(Action::Focus)
+        } else {
+            None
+        }
+    }
+}
+
+impl NativeTab {
+    pub async fn open(app: &str, input: &str) -> Option<Self> {
+        let app = *BROWSERS.iter().find(|browser| **browser == app)?;
+        let url = approved_url(input)?;
+        let source = format!(
+            "tell application {}\n             activate\n             if (count of windows) is 0 then\n               make new window\n               set openedTab to active tab of front window\n               set URL of openedTab to {}\n             else\n               tell front window to set openedTab to (make new tab at end of tabs with properties {{URL:{}}})\n               set active tab index of front window to (count of tabs of front window)\n             end if\n             return id of openedTab\n             end tell",
+            quoted(app),
+            quoted(url.as_str()),
+            quoted(url.as_str()),
+        );
+        let output = mac_command("osascript", &["-e", &source]).await?;
+        output.status.success().then_some(())?;
+        let id = std::str::from_utf8(&output.stdout)
+            .ok()?
+            .trim()
+            .parse()
+            .ok()?;
+        Some(Self { app, id })
+    }
+
+    async fn focus(&self) {
+        let source = format!("tell application {} to activate", quoted(self.app));
+        let _ = mac_command("osascript", &["-e", &source]).await;
+    }
+
+    fn tab_script(&self, action: &str) -> String {
+        format!(
+            "tell application {}\n             repeat with targetWindow in windows\n               repeat with targetTab in tabs of targetWindow\n                 if id of targetTab is {} then\n                   {}\n                 end if\n               end repeat\n             end repeat\n             return \"PRM_NO_TAB\"\n             end tell",
+            quoted(self.app),
+            self.id,
+            action,
+        )
+    }
+
+    pub async fn close(&self) {
+        let source = self.tab_script("close targetTab\nreturn \"PRM_CLOSED\"");
+        let _ = mac_command("osascript", &["-e", &source]).await;
+    }
+
+    async fn evaluate(&self, script: &str) -> Result<Option<String>, ()> {
+        let action = format!(
+            "set pageURL to URL of targetTab\n             if pageURL starts with \"https://www.npmjs.com/\" or pageURL starts with \"https://npmjs.com/\" then\n               return execute targetTab javascript {}\n             end if\n             return \"PRM_NOT_NPM\"",
+            quoted(script),
+        );
+        let source = self.tab_script(&action);
+        let Some(output) = mac_command("osascript", &["-e", &source]).await else {
+            return Ok(None);
+        };
+        if !output.status.success() {
+            let error = String::from_utf8_lossy(&output.stderr);
+            if error.contains("JavaScript from Apple Events")
+                || error.contains("Executing JavaScript through AppleScript is turned off")
+                || error.contains("Not authorized to send Apple events")
+            {
+                return Err(());
+            }
+            return Ok(None);
+        }
+        let output = String::from_utf8_lossy(&output.stdout);
+        let value = output.trim();
+        Ok((!value.starts_with("PRM_")).then(|| value.to_owned()))
+    }
+
+    /// Return a retry reason, or leave the opened tab available for manual approval.
+    pub async fn watch(&self, window: Duration) -> Option<String> {
+        let mut deadline = Instant::now() + window;
+        let mut lock = ConsoleLock::default();
+        let mut progress = Progress::default();
+        loop {
+            deadline += lock.wait(self.focus()).await;
+            match self.evaluate(STATE).await {
+                Err(()) => {
+                    println!("  {HINT}");
+                    return None;
+                }
+                Ok(Some(value)) => {
+                    if let Ok(state) = serde_json::from_str::<State>(&value) {
+                        if !state.failure.is_empty() {
+                            return Some(state.failure);
+                        }
+                        if let Some(action) = progress.next(&state) {
+                            self.step(action, &mut progress).await;
+                        }
+                    }
+                }
+                Ok(None) => {}
+            }
+            if Instant::now() >= deadline {
+                return Some("the browser approval deadline elapsed".to_owned());
+            }
+            sleep(Duration::from_millis(500)).await;
+        }
+    }
+
+    async fn step(&self, action: Action, progress: &mut Progress) {
+        let script = match action {
+            Action::Focus => FOCUS.to_owned(),
+            Action::Key => PRESS.replace("__PRM_ACTION__", "key"),
+            Action::Cooldown => PRESS.replace("__PRM_ACTION__", "cooldown"),
+            Action::Submit => PRESS.replace("__PRM_ACTION__", "submit"),
+        };
+        let outcome = self.evaluate(&script).await.ok().flatten();
+        match (action, outcome.as_deref()) {
+            (Action::Focus, Some("focused")) => {
+                progress.focused = true;
+                println!("  Choose the browser's saved login if prompted.");
+            }
+            (Action::Key, Some("clicked")) => {
+                progress.requested_key = true;
+                println!(
+                    "  Clicked \"Use security key\"; approve with Touch ID or your security key."
+                );
+            }
+            (Action::Submit, Some("clicked")) => progress.submitted = true,
+            _ => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn confines_apple_events_to_the_created_tab_and_npm_login_urls() {
+        assert!(approved_url("https://www.npmjs.com/login/cli?token=sample").is_some());
+        assert!(approved_url("https://npmjs.com/auth/cli/sample").is_some());
+        for url in [
+            "https://www.npmjs.com.invalid/login/cli",
+            "https://www.npmjs.com:123/login/cli",
+            "https://user@www.npmjs.com/login/cli",
+            "https://www.npmjs.com/package/example",
+            "http://www.npmjs.com/login/cli",
+        ] {
+            assert!(approved_url(url).is_none());
+        }
+        assert_eq!(quoted(r#"a"b\c"#), r#""a\"b\\c""#);
+        let tab = NativeTab {
+            app: "Google Chrome",
+            id: 17,
+        };
+        assert!(tab
+            .tab_script("close targetTab")
+            .contains("if id of targetTab is 17"));
+    }
+
+    #[test]
+    fn waits_for_browser_autofill_then_prefers_security_key() {
+        let mut progress = Progress::default();
+        let mut state: State = serde_json::from_str(
+            r#"{"failure":"","key":false,"submit":true,"filled":false,"passwordBox":{"width":2}}"#,
+        )
+        .unwrap();
+        assert_eq!(progress.next(&state), Some(Action::Focus));
+        state.filled = true;
+        assert_eq!(progress.next(&state), Some(Action::Submit));
+        state.cooldown = Some(false);
+        assert_eq!(progress.next(&state), Some(Action::Cooldown));
+        state.key = true;
+        assert_eq!(progress.next(&state), Some(Action::Key));
+        progress.requested_key = true;
+        assert_eq!(progress.next(&state), None);
+    }
+}

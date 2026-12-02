@@ -175,6 +175,10 @@ pub trait CratesHost {
     async fn evaluate(&mut self, script: &str) -> Result<Value>;
     /// Opens `url` in the page.
     async fn goto(&mut self, url: &str) -> Result<()>;
+    /// Let the visible browser complete authentication while polling for a session.
+    async fn advance_sign_in(&mut self) -> Duration {
+        Duration::ZERO
+    }
     /// Runs `cargo publish` with `env` added to the child's environment only;
     /// returns its exit code.
     async fn publish(&mut self, env: &BTreeMap<String, String>) -> Result<i32>;
@@ -237,8 +241,9 @@ pub async fn sign_in(
         if host.evaluate(LOGIN_CLICK_SCRIPT).await? != Value::Bool(true) {
             eprintln!("  Click \"Log in with GitHub\" on crates.io.");
         }
-        let deadline = Instant::now() + timeout;
+        let mut deadline = Instant::now() + timeout;
         while !session.signed_in {
+            deadline += host.advance_sign_in().await;
             if Instant::now() > deadline {
                 bail!("timed out waiting for the crates.io sign-in");
             }

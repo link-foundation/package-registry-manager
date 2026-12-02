@@ -6,6 +6,7 @@ use tokio::time::{sleep, Instant};
 
 use super::APPROVAL_WINDOW;
 use crate::automation::Automation;
+use crate::{session_lock::ConsoleLock, sign_in_strategy::SignIn, Registry};
 
 const COOLDOWN: &str = "#cooldownOptin_didOptForCooldown";
 const KEY: &str = "[data-prm-npm-security-key]";
@@ -41,6 +42,8 @@ struct State {
 trait ApprovalPage {
     async fn state(&self) -> State;
     async fn click(&self, selector: &str) -> Result<()>;
+    async fn focus(&self) {}
+    async fn sign_in(&self, _strategy: &mut SignIn) {}
 }
 
 impl ApprovalPage for Automation {
@@ -55,6 +58,14 @@ impl ApprovalPage for Automation {
     async fn click(&self, selector: &str) -> Result<()> {
         self.click(selector).await
     }
+
+    async fn focus(&self) {
+        self.focus().await;
+    }
+
+    async fn sign_in(&self, strategy: &mut SignIn) {
+        strategy.advance(self, Registry::Npm, "").await;
+    }
 }
 
 pub async fn watch(page: &Automation) -> String {
@@ -63,9 +74,14 @@ pub async fn watch(page: &Automation) -> String {
 
 #[allow(clippy::future_not_send)] // The watcher stays on the same task as the approval command.
 async fn watch_page(page: &impl ApprovalPage, timeout: Duration, interval: Duration) -> String {
-    let deadline = Instant::now() + timeout;
+    let mut deadline = Instant::now() + timeout;
     let mut requested_key = false;
+    let mut lock = ConsoleLock::default();
+    let mut strategy = SignIn::default();
     loop {
+        let paused = lock.wait(page.focus()).await;
+        deadline += paused;
+        strategy.pause(paused);
         let state = page.state().await;
         if let Some(failure) = state.failure {
             return failure;
@@ -80,6 +96,8 @@ async fn watch_page(page: &impl ApprovalPage, timeout: Duration, interval: Durat
                     "  Clicked \"Use security key\"; approve with Touch ID or your security key."
                 );
             }
+        } else if !requested_key && state.cooldown.is_none() {
+            page.sign_in(&mut strategy).await;
         }
         if Instant::now() >= deadline {
             return "the browser approval deadline elapsed".to_owned();

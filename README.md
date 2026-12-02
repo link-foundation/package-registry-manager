@@ -16,7 +16,7 @@ package-registry-manager plan --user LOGIN --format json
 package-registry-manager setup --org link-foundation --all --execute --browser-import auto
 ```
 
-Scans read matched manifests/workflows through gh-manager. Account setup shares
+Scans read matched manifests and workflows from GitHub trees. Account setup shares
 one browser, groups npm approvals, and uses CI evidence to preserve healthy tokens
 or verify replacements before revocation. `--secret-name '{REGISTRY}_TOKEN_{REPO}'`
 selects custom credential names.
@@ -185,6 +185,12 @@ Only the Touch ID touches Chrome itself asks for stay manual. This needs the
 one-time setting **View → Developer → Allow JavaScript from Apple Events**;
 without it the CLI prints that hint once and leaves the page to you.
 `--no-browser` and non-Chromium browsers stay manual.
+
+For the Rust CLI, opt into this macOS flow with `--open-with "Google Chrome"`
+and `--browser default`. The CLI waits while the console is locked and
+brings the browser forward after unlock. npm may expire the link during that
+pause, in which case the CLI requests a fresh link. Approve WebAuthn with
+Touch ID or your security key and confirm browser autofill if prompted.
 
 The npm session the CLI opened stays signed in after the run: the token stays
 in npm's user configuration, and the next run reuses it while `npm whoami`
@@ -577,6 +583,29 @@ and [verification inventory](docs/issue-88-requirements.md).
 
 ## Configuration
 
+Run account inspection in either CLI with a checkpoint directory:
+
+```sh
+package-registry-manager inspect --org link-foundation --scan-checkpoint .prm-scan --format json
+```
+
+Use the same directory and options to resume. The CLI checks the current
+default-branch commit and reuses completed results for the same commit.
+Incomplete repositories and changed commits are inspected again. Use a new
+directory or omit the flag to refresh registry evidence on an unchanged commit.
+Checkpoints also support `inspect --user`.
+
+The CLI reports repository progress and GitHub rate-limit waits on stderr.
+`skipped_archived` lists archived repositories excluded from account inspection.
+If GitHub truncates a tree, the CLI indexes a shallow Git fetch without blobs
+or a working tree. Each repository has a shared budget of 256 distinct blobs,
+1,000 paths, 1 MiB per file, and 16 MiB of file contents. A repository with
+unreadable or omitted files has `status: "incomplete"` and retains the
+packages discovered within those limits. Normal scans skip manifest reads under
+paths such as `experiments/` when local discovery would exclude those manifests.
+Explicit publish entries in `.package-registry-manager.json` still participate,
+and `--verbose` includes the excluded paths in the scan budget.
+
 While repositories still use a legacy crates.io secret, explicitly rotate it:
 
 ```sh
@@ -662,6 +691,7 @@ The CLIs intentionally use the same options and JSON schema:
 | `--migrate`                                             | Convert to OIDC first with token fallback, register trust, and verify publication                                                                                                                |
 | `--delete-token-secrets`                                | Opt in to deletion of unused tokens after verified OIDC publication                                                                                                                              |
 | `--token-expiry-days <N>`                               | Read private crates.io token expiry during an online account scan (0–365 days)                                                                                                                   |
+| `--scan-checkpoint <directory>`                         | Save and resume completed results for `inspect --org` or `inspect --user`                                                                                                                        |
 | `--package <name>`                                      | Plan only this package, or select it for `setup` when a registry has several                                                                                                                     |
 | `--offline`                                             | Skip the public registry lookups; unknown state keeps every conditional step                                                                                                                     |
 | `--dry-run`                                             | Print the whole setup flow without running it; the default                                                                                                                                       |

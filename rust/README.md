@@ -27,7 +27,14 @@ package-registry-manager plan --user LOGIN --format json
 package-registry-manager setup --org link-foundation --all --execute --browser-import auto
 ```
 
-Scans read matched manifests/workflows through gh-manager. Account setup shares
+Use `inspect --org ORG --scan-checkpoint DIRECTORY` or `inspect --user USER
+--scan-checkpoint DIRECTORY` to save completed inspections and resume at the
+same default-branch commits. Account reports show incomplete repositories and
+list excluded archived repositories. On macOS, `--open-with "Google Chrome"`
+lets npm setup use Apple Events for browser-managed sign-in. Complete WebAuthn
+and any autofill prompts in the browser.
+
+Scans read matched manifests and workflows from GitHub trees. Account setup shares
 one browser, groups npm approvals, and uses CI evidence to preserve healthy tokens
 or verify replacements before revocation. `--secret-name '{REGISTRY}_TOKEN_{REPO}'`
 selects custom credential names.

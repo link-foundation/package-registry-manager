@@ -62,7 +62,15 @@ impl Session<'_> {
         let pypi = self.plan.registry == Registry::PyPi;
         let interval = self.options.poll_interval;
         let timeout = self.options.wait_timeout;
-        crate::publisher_form::wait_for_form(browser, config, pending, interval, timeout).await?;
+        crate::publisher_form::wait_for_form_with_sign_in(
+            browser,
+            config,
+            pending,
+            interval,
+            timeout,
+            Some((browser, self.plan.registry)),
+        )
+        .await?;
         if pypi
             || self.options.yes
             || is_yes(&prompt(
