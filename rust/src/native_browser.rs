@@ -105,6 +105,16 @@ impl NativeTab {
     }
 
     async fn focus(&self) {
+        let front = format!(
+            "tell application \"System Events\" to set frontmost of process {} to true",
+            quoted(self.app)
+        );
+        if mac_command("osascript", &["-e", &front])
+            .await
+            .is_some_and(|output| output.status.success())
+        {
+            return;
+        }
         let source = format!("tell application {} to activate", quoted(self.app));
         let _ = mac_command("osascript", &["-e", &source]).await;
     }
