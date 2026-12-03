@@ -43,6 +43,7 @@ Global options:
   -V, --version                   Print the version
   --repository <path>             Inspect only this repository (default: widest scope)
   --org <org> | --user <login>      Scan repositories through gh-manager
+  --scan-checkpoint <directory>     Persist and resume completed account inspections
   --secret-name <template>         Secret name; supports {REGISTRY}, {REPO}, {ORG}
   --rotate-token <secret>          Explicitly replace a legacy crates.io token
   --migrate                       Convert jobs to OIDC with token fallback, then verify releases
@@ -141,6 +142,7 @@ export async function main(args = process.argv.slice(2)) {
       "token-expiry-days": { type: "string" },
       format: { type: "string", default: "text" },
       verbose: { type: "boolean", default: false },
+      "scan-checkpoint": { type: "string" },
       offline: { type: "boolean", default: false },
       "verify-release": { type: "boolean", default: false },
       workflow: { type: "string" },
@@ -283,6 +285,10 @@ export async function main(args = process.argv.slice(2)) {
       "--token-expiry-days requires an account scan and an integer between 0 and 365",
     );
   }
+  const checkpoint = nonEmpty(values["scan-checkpoint"], "--scan-checkpoint");
+  if (checkpoint && (command !== "inspect" || !(values.org || values.user))) {
+    throw new Error("--scan-checkpoint requires inspect with --org or --user");
+  }
   if (values.org || values.user) {
     if (values.org && values.user) {
       throw new Error("--org and --user are mutually exclusive");
@@ -327,6 +333,7 @@ export async function main(args = process.argv.slice(2)) {
         user: values.user,
         format: values.format,
         offline: values.offline,
+        checkpoint,
         verbose: values.verbose,
         registries: (values.registry ?? []).map(parseRegistry),
         execute: values.execute,

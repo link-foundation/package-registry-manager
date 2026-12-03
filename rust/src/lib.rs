@@ -1,5 +1,6 @@
 //! Repository discovery and package-registry setup planning.
 
+mod account_scan_files;
 pub mod approvals;
 pub mod audit_discovery;
 pub mod auth_urls;
@@ -26,6 +27,8 @@ pub mod identity_conflicts;
 pub mod manifest_proposal;
 pub mod migration_evidence;
 pub mod model;
+#[cfg(target_os = "macos")]
+mod native_browser;
 pub mod npm_package;
 pub mod npm_policy;
 pub mod npm_similarity;
@@ -47,9 +50,12 @@ pub mod release_runs;
 pub mod repository_identity;
 pub mod repository_repair;
 pub mod request_policy;
+mod scan_checkpoint;
 pub mod scan_sidecars;
+mod session_lock;
 pub mod setup;
 pub mod sign_in_import;
+mod sign_in_strategy;
 pub mod skips;
 pub mod source_code;
 pub mod swift_distribution;

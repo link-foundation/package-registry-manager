@@ -102,6 +102,35 @@ impl Session<'_> {
                 if kind == LinkKind::Approve {
                     println!("{TWO_FACTOR_HINT}");
                 }
+                #[cfg(target_os = "macos")]
+                if npm
+                    && !self.options.no_browser
+                    && self.options.browser == super::BrowserMode::Default
+                    && !*done.borrow()
+                {
+                    if let Some(app) = self.options.open_with {
+                        if let Some(tab) = crate::native_browser::NativeTab::open(app, &url).await {
+                            tokio::select! {
+                                biased;
+                                _ = done.wait_for(|finished| *finished) => {}
+                                link = urls.recv() => {
+                                    tab.close().await;
+                                    next = link;
+                                    continue;
+                                }
+                                failure = tab.watch(crate::approvals::APPROVAL_WINDOW) => {
+                                    if let Some(failure) = failure {
+                                        tab.close().await;
+                                        let _ = stop.send(());
+                                        return (linked, Some(failure));
+                                    }
+                                }
+                            }
+                            next = urls.recv().await;
+                            continue;
+                        }
+                    }
+                }
                 if !monitor || !*done.borrow() {
                     if let Err(error) = self.open(&url, automate).await {
                         eprintln!("warning: could not open {url}: {error:#}");

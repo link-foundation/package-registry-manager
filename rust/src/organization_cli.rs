@@ -5,7 +5,7 @@ use super::{
 use anyhow::{bail, Context, Result};
 use package_registry_manager::github::GhManager;
 use package_registry_manager::organization_scan::{
-    scan_repositories_with_inactive, ScanReport, ScannedRepository,
+    scan_repositories_with_checkpoints, ScanReport, ScanStatus, ScannedRepository,
 };
 use package_registry_manager::{
     plan::{build_plans_with, PlanOptions},
@@ -113,7 +113,7 @@ pub async fn run(args: &Args) -> Result<()> {
     }
     let endpoints = Endpoints::from_env();
     let client = RegistryClient::new(endpoints.clone(), args.verbose);
-    let mut scan = scan_repositories_with_inactive(
+    let mut scan = scan_repositories_with_checkpoints(
         &GhManager,
         args.org.as_deref(),
         args.user.as_deref(),
@@ -121,14 +121,9 @@ pub async fn run(args: &Args) -> Result<()> {
         &client,
         args.verbose,
         args.rotate_token.is_some() || args.migrate,
-        |item, findings, index, total| {
-            eprintln!(
-                "[{index}/{total}] {}{}",
-                item.repository,
-                item.error
-                    .as_ref()
-                    .map_or_else(String::new, |error| format!(": {error}"))
-            );
+        args.scan_checkpoint.as_deref(),
+        true,
+        |item, findings, _, _| {
             if matches!(args.command, Commands::Inspect)
                 && matches!(args.format, OutputFormat::Text)
             {
@@ -137,6 +132,7 @@ pub async fn run(args: &Args) -> Result<()> {
                     github_owner: String::new(),
                     repositories: vec![item.clone()],
                     findings: findings.to_vec(),
+                    skipped_archived: Vec::new(),
                 };
                 let rendered = report.render();
                 write_stdout(rendered.split_once('\n').map_or("", |(_, rows)| rows))?;
@@ -161,6 +157,7 @@ pub async fn run(args: &Args) -> Result<()> {
                 github_owner: scan.report.github_owner.clone(),
                 repositories: Vec::new(),
                 findings: findings.clone(),
+                skipped_archived: Vec::new(),
             };
             let rendered = report.render();
             write_stdout(rendered.split_once('\n').map_or("", |(_, rows)| rows))?;
@@ -175,6 +172,9 @@ pub async fn run(args: &Args) -> Result<()> {
                 serde_json::to_string_pretty(&scan.report)?
             ))?,
             OutputFormat::Text => {
+                for slug in &scan.report.skipped_archived {
+                    write_stdout(&format!("{slug}\t-\t-\tskipped archived\n"))?;
+                }
                 let errors: Vec<_> = scan
                     .report
                     .repositories
@@ -314,6 +314,7 @@ pub async fn run(args: &Args) -> Result<()> {
         let workflow = match publisher.workflow(std::path::Path::new(&inspection.repository.root)) {
             Ok(workflow) => workflow,
             Err(error) => {
+                repo.status = Some(ScanStatus::Incomplete);
                 repo.error = Some(repo.error.as_ref().map_or_else(
                     || error.to_string(),
                     |previous| format!("{previous}; {error}"),
@@ -435,6 +436,7 @@ pub async fn run(args: &Args) -> Result<()> {
                 }) {
                     if let Err(error) = prepare(repo).await {
                         eprintln!("{}: {error:#}", repo.repository);
+                        repo.status = Some(ScanStatus::Incomplete);
                         repo.error = Some(error.to_string());
                         let root = &repo
                             .inspection

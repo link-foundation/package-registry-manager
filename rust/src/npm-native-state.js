@@ -1,0 +1,31 @@
+(() => {
+  const text = document.body ? document.body.innerText : '';
+  const failure = /something went wrong/i.test(text)
+    ? 'the approval page reported Something went wrong'
+    : /invalid or expired|\binvalid (?:approval|link|session|token)\b|\bexpired\b/i.test(text)
+      ? 'the approval page reported an expired or invalid link'
+      : '';
+  const label = (element) => (element.innerText || element.value || element.getAttribute('aria-label') || '').trim();
+  const shown = (element) => Boolean(element) && !element.disabled && element.getClientRects().length > 0;
+  const buttons = Array.from(document.querySelectorAll('button, input[type=submit], a[role=button]'));
+  const key = buttons.find((button) => /^(?:use|authenticate with|continue with)\s+security key$/i.test(label(button)) && shown(button));
+  const submit = buttons.find((button) => /^(?:sign in|log in|continue)$/i.test(label(button)) && shown(button));
+  const password = document.querySelector('input[type=password]');
+  const box = document.querySelector('#cooldownOptin_didOptForCooldown');
+  const boxRect = box ? box.getBoundingClientRect() : null;
+  const passwordRect = password ? password.getBoundingClientRect() : null;
+  return JSON.stringify({
+    url: location.href,
+    failure,
+    key: Boolean(key),
+    submit: Boolean(submit),
+    filled: Boolean(password && password.value.length > 0),
+    cooldown: box ? box.checked : null,
+    passwordBox: passwordRect && passwordRect.width > 0
+      ? { x: passwordRect.x, y: passwordRect.y, width: passwordRect.width, height: passwordRect.height }
+      : null,
+    cooldownBox: boxRect && boxRect.width > 0
+      ? { x: boxRect.x, y: boxRect.y, width: boxRect.width, height: boxRect.height }
+      : null,
+  });
+})()

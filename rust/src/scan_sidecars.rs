@@ -5,9 +5,9 @@ use crate::swift_distribution::{parse_swift_manifest, swift_version_candidates};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::LazyLock;
+use std::{collections::BTreeSet, future::Future};
 
 /// At most this many sidecars per repository; the rest are reported.
 pub const SIDECAR_LIMIT: usize = 200;
@@ -163,6 +163,28 @@ pub async fn fetch_version_sidecars(
     files: &mut Vec<Value>,
     reference: Option<&str>,
     cwd: &Path,
+    on_error: impl FnMut(Value),
+) -> SidecarFetch {
+    fetch_sidecars_with(
+        files,
+        |patterns| async move {
+            crate::account_scan_files::legacy_files(github, slug, reference, cwd, patterns)
+                .await
+                .map(|files| crate::account_scan_files::ReadResult {
+                    files,
+                    errors: Vec::new(),
+                })
+        },
+        on_error,
+    )
+    .await
+}
+
+pub(crate) async fn fetch_sidecars_with<
+    F: Future<Output = anyhow::Result<crate::account_scan_files::ReadResult>>,
+>(
+    files: &mut Vec<Value>,
+    read: impl FnOnce(Vec<String>) -> F,
     mut on_error: impl FnMut(Value),
 ) -> SidecarFetch {
     let selection = version_sidecars(files);
@@ -185,25 +207,15 @@ pub async fn fetch_version_sidecars(
     if selection.paths.is_empty() {
         return SidecarFetch::default();
     }
-    let mut args: Vec<String> = vec![
-        "repo".into(),
-        "files".into(),
-        slug.into(),
-        "--content".into(),
-    ];
-    if let Some(reference) = reference {
-        args.extend(["--branch".into(), reference.into()]);
-    }
-    for path in &selection.paths {
-        args.extend(["--match".into(), path.clone()]);
-    }
-    let fetched = match github.call(&args, None, cwd).await {
-        Ok(Value::Array(fetched)) => fetched,
-        result => {
-            let reason = result.err().map_or_else(
-                || "gh-manager returned an invalid file list".to_owned(),
-                |error| error.to_string(),
-            );
+    let failed;
+    let fetched = match read(selection.paths.clone()).await {
+        Ok(fetched) => {
+            failed = !fetched.errors.is_empty();
+            fetched.errors.into_iter().for_each(&mut on_error);
+            fetched.files
+        }
+        Err(error) => {
+            let reason = error.to_string();
             on_error(json!({
                 "stage": "sidecar",
                 "message": format!("version files unavailable ({reason}); affected versions stay unknown"),
@@ -236,7 +248,7 @@ pub async fn fetch_version_sidecars(
             .cloned()
             .collect(),
         requested: selection.paths,
-        failed: false,
+        failed,
     }
 }
 

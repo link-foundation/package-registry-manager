@@ -324,6 +324,21 @@ impl Automation {
         Ok(response["result"]["value"].clone())
     }
 
+    /// Restore the automated tab after the console is unlocked.
+    pub(crate) async fn focus(&self) {
+        if let Self::Attached(browser) = self {
+            let _ = browser.page.bring_to_front().await;
+        } else if let Self::Extension {
+            session: Some(session),
+            ..
+        } = self
+        {
+            let _ = session.send("Page.bringToFront", json!({})).await;
+        } else {
+            let _ = self.evaluate("window.focus()").await;
+        }
+    }
+
     /// Clicks an element using native browser input.
     pub(crate) async fn click(&self, selector: &str) -> Result<()> {
         if let Self::WebDriver(driver) = self {

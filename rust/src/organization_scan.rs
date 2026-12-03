@@ -1,8 +1,9 @@
-//! Organization/user discovery from gh-manager API snapshots, without cloning repositories.
+//! Organization/user discovery from bounded snapshots of GitHub repositories.
 use crate::{
+    account_scan_files::AccountFiles,
     github::{failure_patterns, GithubGateway},
     registry_state::RegistryClient,
-    InspectOptions, Inspection,
+    scan_checkpoint, InspectOptions, Inspection,
 };
 use anyhow::{anyhow, bail, Result};
 use serde::{Deserialize, Serialize};
@@ -175,9 +176,23 @@ pub struct ScannedRepository {
     /// Commit every file read used, when it was resolved from the branch.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub commit: Option<String>,
+    /// Whether all requested repository evidence could be read. Older reports
+    /// may omit this field.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<ScanStatus>,
     /// Version sidecars requested next to the manifests, when any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version_sidecars: Option<crate::scan_sidecars::SidecarFetch>,
+}
+
+/// Completeness of an individual repository inspection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScanStatus {
+    /// All requested reads and parsing were successful.
+    Complete,
+    /// Some repository evidence could not be collected.
+    Incomplete,
 }
 
 /// Organization/user scan with package and release evidence.
@@ -192,6 +207,9 @@ pub struct ScanReport {
     pub repositories: Vec<ScannedRepository>,
     /// Findings with registry identity or CI evidence.
     pub findings: Vec<Value>,
+    /// Archived repository names excluded from normal inspection.
+    #[serde(default)]
+    pub skipped_archived: Vec<String>,
 }
 
 /// Retains temporary manifests until planning/setup ends; drops them on every exit.
@@ -244,6 +262,36 @@ pub async fn scan_repositories_with_inactive(
     client: &RegistryClient,
     verbose: bool,
     include_inactive: bool,
+    progress: impl FnMut(&ScannedRepository, &[Value], usize, usize) -> Result<()>,
+) -> Result<RepositoryScan> {
+    scan_repositories_with_checkpoints(
+        github,
+        org,
+        user,
+        offline,
+        client,
+        verbose,
+        include_inactive,
+        None,
+        false,
+        progress,
+    )
+    .await
+}
+
+/// Inspect an account with optional per-repository checkpoints and stderr progress.
+#[allow(clippy::future_not_send, clippy::too_many_arguments)]
+#[allow(clippy::fn_params_excessive_bools)] // Independent inspection options.
+pub async fn scan_repositories_with_checkpoints(
+    github: &impl GithubGateway,
+    org: Option<&str>,
+    user: Option<&str>,
+    offline: bool,
+    client: &RegistryClient,
+    verbose: bool,
+    include_inactive: bool,
+    checkpoint: Option<&Path>,
+    announce: bool,
     mut progress: impl FnMut(&ScannedRepository, &[Value], usize, usize) -> Result<()>,
 ) -> Result<RepositoryScan> {
     if org.is_some() == user.is_some() {
@@ -258,55 +306,81 @@ pub async fn scan_repositories_with_inactive(
     }
     let workspace = tempfile::tempdir()?;
     let scope = if org.is_some() { "--org" } else { "--user" };
-    let mut args = vec!["repo".into(), "list".into(), scope.into(), owner.into()];
-    if include_inactive {
-        args.extend(["--include-archived".into(), "--include-forks".into()]);
-    }
+    let args = [
+        "repo",
+        "list",
+        scope,
+        owner,
+        "--include-archived",
+        "--include-forks",
+    ]
+    .map(str::to_owned);
     let repos = github.call(&args, None, workspace.path()).await?;
     let repos = repos
         .as_array()
         .ok_or_else(|| anyhow!("gh-manager returned an invalid repository list"))?;
+    let mut skipped_archived: Vec<_> = repos
+        .iter()
+        .filter(|repo| !include_inactive && repo["archived"] == true)
+        .filter_map(|repo| repo["full_name"].as_str().map(str::to_owned))
+        .collect();
+    skipped_archived.sort_unstable();
+    let repos: Vec<_> = repos
+        .iter()
+        .filter(|repo| include_inactive || (repo["archived"] != true && repo["fork"] != true))
+        .collect();
     let mut report = ScanReport {
         schema_version: 1,
         github_owner: owner.into(),
         repositories: Vec::new(),
         findings: Vec::new(),
+        skipped_archived,
     };
     let slug_pattern = regex::Regex::new(r"^[\w.-]+/[\w.-]+$").expect("static pattern");
     for (index, repo) in repos.iter().enumerate() {
         let slug = repo["full_name"].as_str().unwrap_or("<invalid repository>");
         let branch = repo["default_branch"].as_str();
+        let index_display = index + 1;
+        let label = format!("[{index_display}/{}] {slug}", repos.len());
+        if announce {
+            eprintln!("{label} started");
+        }
         let mut errors = Vec::new();
-        let mut commit = None;
+        let valid_slug = slug_pattern.is_match(slug);
+        let commit = if let Some(branch) = branch.filter(|_| valid_slug) {
+            github.head_commit(slug, branch, workspace.path()).await
+        } else {
+            None
+        };
+        let checkpoint = checkpoint.filter(|_| valid_slug).map(|directory| {
+            scan_checkpoint::checkpoint_path(directory, &scope[2..], owner, offline, verbose, slug)
+        });
+        if let Some((target, commit)) = checkpoint.as_deref().zip(commit.as_deref()) {
+            if let Some(saved) = scan_checkpoint::read(target, slug, commit)? {
+                if announce {
+                    eprintln!("{label} resumed from checkpoint");
+                }
+                progress(&saved.item, &saved.findings, index_display, repos.len())?;
+                report.findings.extend(saved.findings);
+                report.repositories.push(saved.item);
+                continue;
+            }
+        }
         let mut version_sidecars = None;
         let finding_start = report.findings.len();
         let result: Result<Inspection> = async {
-            if !slug_pattern.is_match(slug) {
+            if !valid_slug {
                 bail!("invalid repository name");
             }
             // One immutable commit for every read, so sidecars match manifests.
-            if let Some(branch) = branch {
-                commit = github.head_commit(slug, branch, workspace.path()).await;
-            }
-            let branch = commit.as_deref().or(branch);
-            let mut args = vec![
-                "repo".into(),
-                "files".into(),
-                slug.into(),
-                "--content".into(),
-            ];
-            if let Some(branch) = branch {
-                args.extend(["--branch".into(), branch.into()]);
-            }
-            for pattern in scan_matches() {
-                args.extend(["--match".into(), pattern]);
-            }
+            let reference = commit.as_deref().or(branch);
             let root = workspace.path().join(index.to_string());
-            let mut files = github.call(&args, None, workspace.path()).await?;
+            let mut reader = AccountFiles::new(github, slug, reference, workspace.path())?;
+            let first = reader.read(scan_matches(), !verbose).await?;
+            let mut files = first.files;
+            errors.extend(first.errors);
             let lines: Vec<String> = files
-                .as_array()
-                .into_iter()
-                .flatten()
+                .iter()
                 .flat_map(|file| {
                     file["content"]
                         .as_str()
@@ -321,46 +395,33 @@ pub async fn scan_repositories_with_inactive(
                 .filter(|reference| !reference.split('/').any(|part| part == ".."))
                 .collect();
             if !scripts.is_empty() {
-                let mut script_args = vec![
-                    "repo".into(),
-                    "files".into(),
-                    slug.into(),
-                    "--content".into(),
-                ];
-                if let Some(branch) = branch {
-                    script_args.extend(["--branch".into(), branch.into()]);
+                let patterns = scripts
+                    .into_iter()
+                    .map(|script| format!("**/{script}"))
+                    .collect();
+                match reader.read(patterns, false).await {
+                    Ok(result) => {
+                        files.extend(result.files);
+                        errors.extend(result.errors);
+                    }
+                    Err(error) => {
+                        errors.push(json!({"stage":"discovery","message":error.to_string()}));
+                    }
                 }
-                for script in scripts {
-                    script_args.extend(["--match".into(), format!("**/{script}")]);
-                }
-                let scripts = github.call(&script_args, None, workspace.path()).await?;
-                files
-                    .as_array_mut()
-                    .ok_or_else(|| anyhow!("invalid repository file list"))?
-                    .extend(
-                        scripts
-                            .as_array()
-                            .ok_or_else(|| anyhow!("invalid repository script list"))?
-                            .iter()
-                            .cloned(),
-                    );
             }
-            let Value::Array(mut list) = files else {
-                bail!("gh-manager returned an invalid file list")
-            };
-            let fetched = crate::scan_sidecars::fetch_version_sidecars(
-                github,
-                slug,
-                &mut list,
-                branch,
-                workspace.path(),
+            let fetched = crate::scan_sidecars::fetch_sidecars_with(
+                &mut files,
+                |patterns| reader.read(patterns, false),
                 |error| errors.push(error),
             )
             .await;
             if !fetched.requested.is_empty() {
                 version_sidecars = Some(fetched);
             }
-            snapshot(&root, slug, &Value::Array(list))?;
+            if let Err(error) = reader.finish().await {
+                errors.push(json!({"stage":"discovery","message":error.to_string()}));
+            }
+            snapshot(&root, slug, &Value::Array(files))?;
             let discovered = crate::discovery::inspect_repository_recovering(
                 &root,
                 InspectOptions {
@@ -428,17 +489,28 @@ pub async fn scan_repositories_with_inactive(
             repository: slug.into(),
             default_branch: branch.map(str::to_owned),
             inspection,
+            status: Some(if errors.is_empty() {
+                ScanStatus::Complete
+            } else {
+                ScanStatus::Incomplete
+            }),
             error,
             errors,
             commit,
             version_sidecars,
         };
-        progress(
-            &item,
-            &report.findings[finding_start..],
-            index + 1,
-            repos.len(),
-        )?;
+        let findings = &report.findings[finding_start..];
+        if let Some(target) = checkpoint.as_deref() {
+            scan_checkpoint::write(target, &item, findings)?;
+        }
+        if announce {
+            if let Some(error) = &item.error {
+                eprintln!("{label} incomplete: {error}");
+            } else {
+                eprintln!("{label} complete");
+            }
+        }
+        progress(&item, findings, index_display, repos.len())?;
         report.repositories.push(item);
     }
     let mut inspections = report
@@ -514,6 +586,9 @@ impl ScanReport {
     #[must_use]
     pub fn render(&self) -> String {
         let mut output = "Repository\tRegistry\tPackage\tFinding\n".to_owned();
+        for slug in &self.skipped_archived {
+            let _ = writeln!(output, "{slug}\t-\t-\tskipped archived");
+        }
         for finding in &self.findings {
             let _ = writeln!(
                 output,
@@ -533,7 +608,11 @@ impl ScanReport {
         }
         for repo in &self.repositories {
             if let Some(error) = &repo.error {
-                let _ = writeln!(output, "{}\t-\t-\tscan failed: {error}", repo.repository);
+                let _ = writeln!(
+                    output,
+                    "{}\t-\t-\tscan incomplete: {error}",
+                    repo.repository
+                );
             }
             if let Some(inspection) = &repo.inspection {
                 for package in &inspection.packages {

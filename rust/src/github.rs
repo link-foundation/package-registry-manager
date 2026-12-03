@@ -13,6 +13,12 @@ pub trait GithubGateway {
     /// Execute exact arguments and return structured, nonsensitive output.
     async fn call(&self, args: &[String], input: Option<&str>, cwd: &Path) -> Result<Value>;
 
+    /// Starts a bounded file reader for one repository. Injected gateways can
+    /// leave this unset to provide fixture files through `call`.
+    fn scan_file_command(&self, _slug: &str, _reference: Option<&str>) -> Option<Command> {
+        None
+    }
+
     /// Latest default-branch workflow runs; transports can bound each eligible event.
     async fn release_runs(
         &self,
@@ -69,6 +75,12 @@ pub trait GithubGateway {
 /// Resolves the pinned package through npm; no ambient gh-manager is required.
 pub struct GhManager;
 impl GithubGateway for GhManager {
+    fn scan_file_command(&self, slug: &str, reference: Option<&str>) -> Option<Command> {
+        Some(crate::account_scan_files::scan_file_command(
+            slug, reference,
+        ))
+    }
+
     async fn mutate(
         &self,
         method: &str,
@@ -230,17 +242,20 @@ impl GithubGateway for GhManager {
             let result = child.wait_with_output().await?;
             if !result.status.success() {
                 let diagnostic = String::from_utf8_lossy(&result.stderr);
-                if read && attempt < 3 && rate_limited.is_match(&diagnostic) {
+                if read
+                    && attempt < 3
+                    && rate_limited.is_match(&diagnostic)
+                    && (diagnostic.to_ascii_lowercase().contains("rate limit")
+                        || diagnostic.contains("429")
+                        || after.is_match(&diagnostic))
+                {
                     let capture = after.captures(&diagnostic);
-                    tokio::time::sleep(crate::request_policy::retry_delay(
-                        capture
-                            .as_ref()
-                            .and_then(|value| value.get(1))
-                            .map(|value| value.as_str()),
-                        attempt,
-                    ))
-                    .await;
-                    continue;
+                    let retry_after = capture.as_ref().and_then(|value| value.get(1));
+                    let wait = github_retry_delay(retry_after.map(|value| value.as_str()), attempt);
+                    if log_rate_wait(wait, attempt) {
+                        tokio::time::sleep(wait).await;
+                        continue;
+                    }
                 }
                 if input.is_none() {
                     if let Some(message) = expired.find(&String::from_utf8_lossy(&result.stderr)) {
@@ -280,18 +295,27 @@ async fn github_api(endpoint: &str, cwd: &Path) -> Result<(u16, Value, bool)> {
                     .map(|(_, value)| value.trim())
             })
         };
-        if matches!(status, 403 | 429) && attempt < 3 {
-            let mut wait = crate::request_policy::retry_delay(header("retry-after"), attempt);
-            if let Some(reset) =
-                header("x-ratelimit-reset").and_then(|value| value.parse::<i64>().ok())
-            {
-                wait = wait.max(std::time::Duration::from_secs(
-                    u64::try_from((reset - chrono::Utc::now().timestamp()).max(0))
-                        .unwrap_or_default(),
-                ));
+        let retry_after = header("retry-after");
+        let quota_exhausted = header("x-ratelimit-remaining") == Some("0");
+        let rate_limited = status == 429
+            || (status == 403
+                && (retry_after.is_some()
+                    || quota_exhausted
+                    || body.to_ascii_lowercase().contains("rate limit")));
+        if rate_limited && attempt < 3 {
+            let reset_wait = header("x-ratelimit-reset")
+                .filter(|_| quota_exhausted)
+                .and_then(|value| value.parse::<i64>().ok())
+                .map_or(0, |reset| {
+                    u64::try_from(reset.saturating_sub(chrono::Utc::now().timestamp()))
+                        .unwrap_or_default()
+                });
+            let wait = github_retry_delay(retry_after, attempt)
+                .max(std::time::Duration::from_secs(reset_wait));
+            if log_rate_wait(wait, attempt) {
+                tokio::time::sleep(wait).await;
+                continue;
             }
-            tokio::time::sleep(wait).await;
-            continue;
         }
         return Ok((
             status,
@@ -300,6 +324,28 @@ async fn github_api(endpoint: &str, cwd: &Path) -> Result<(u16, Value, bool)> {
         ));
     }
     unreachable!("bounded API attempts return a result")
+}
+
+fn github_retry_delay(retry_after: Option<&str>, attempt: u32) -> std::time::Duration {
+    retry_after.map_or(std::time::Duration::from_secs(60), |header| {
+        crate::request_policy::retry_delay(Some(header), attempt)
+    })
+}
+
+fn log_rate_wait(wait: std::time::Duration, attempt: u32) -> bool {
+    if wait > std::time::Duration::from_secs(120) {
+        eprintln!(
+            "GitHub rate-limit wait is {}ms; resume after the limit resets",
+            wait.as_millis()
+        );
+        return false;
+    }
+    eprintln!(
+        "GitHub read rate limited; retry {}/3 in {}ms",
+        attempt + 1,
+        wait.as_millis()
+    );
+    true
 }
 
 /// Registry-supplied patterns, shared with the JavaScript port.

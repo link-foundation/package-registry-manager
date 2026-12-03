@@ -34,9 +34,7 @@ export function signInStrategyScript({ github = true } = {}) {
       const device = /\\b(?:use|sign\\s*in\\s*with|log\\s*in\\s*with|continue\\s*with)\\b.*\\b(?:this\\s+device|your\\s+device|a\\s+device|device|security\\s+key)\\b/i.test(text);
       return (named && (action || !management)) || device;
     });
-    const githubCandidate = ${
-      github
-        ? `candidates.find((element) => {
+    const githubCandidate = ${Boolean(github)} ? candidates.find((element) => {
       const text = label(element);
       if (!/\\bgithub\\b/i.test(text)) return false;
       const action = /(?:\\b(?:continue|sign|log)\\s*(?:in|up)?\\s*(?:with|using|via)\\s+(?:your\\s+)?github\\b)|(?:\\bgithub\\b.*\\b(?:sign\\s*in|log\\s*in|login|oauth)\\b)/i.test(text);
@@ -50,9 +48,7 @@ export function signInStrategyScript({ github = true } = {}) {
       } catch {
         return false;
       }
-    })`
-        : "null"
-    };
+    }) : null;
     document.querySelectorAll('[data-prm-sign-in-strategy]').forEach((element) => element.removeAttribute('data-prm-sign-in-strategy'));
     const tag = (name, element) => {
       if (!element) return null;

@@ -1,6 +1,9 @@
 //! Wait for sign-in and verify trusted-publisher form submission without stdin.
 use crate::browser::npm_prefill_script;
 use crate::model::TrustedPublisherPrefill;
+use crate::{
+    automation::Automation, session_lock::ConsoleLock, sign_in_strategy::SignIn, Registry,
+};
 use anyhow::{bail, Result};
 use serde_json::Value;
 use std::time::{Duration, Instant};
@@ -47,10 +50,29 @@ pub async fn wait_for_form(
     interval: Duration,
     timeout: Duration,
 ) -> Result<()> {
-    let deadline = Instant::now() + timeout;
+    wait_for_form_with_sign_in(page, config, pending, interval, timeout, None).await
+}
+
+#[allow(clippy::future_not_send)]
+pub(crate) async fn wait_for_form_with_sign_in(
+    page: &impl PublisherPage,
+    config: &TrustedPublisherPrefill,
+    pending: bool,
+    interval: Duration,
+    timeout: Duration,
+    browser: Option<(&Automation, Registry)>,
+) -> Result<()> {
+    let mut deadline = Instant::now() + timeout;
     let script = npm_prefill_script(config, false)?;
+    let mut lock = ConsoleLock::default();
+    let mut sign_in = SignIn::default();
     println!("  Finish sign-in and 2FA in the browser; waiting for the trusted-publisher form.");
     loop {
+        if let Some((browser, _)) = browser {
+            let paused = lock.wait(browser.focus()).await;
+            deadline += paused;
+            sign_in.pause(paused);
+        }
         if let Ok(result) = page.evaluate(&script).await {
             let fields = if pending {
                 vec!["project", "organization", "repository", "workflow"]
@@ -64,6 +86,9 @@ pub async fn wait_for_form(
             }) {
                 return Ok(());
             }
+        }
+        if let Some((browser, registry)) = browser {
+            sign_in.advance(browser, registry, "").await;
         }
         if Instant::now() >= deadline {
             bail!(

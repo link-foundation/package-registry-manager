@@ -15,16 +15,32 @@ use crate::crates_api::{
 };
 use crate::default_browser::detect_default_browser;
 use crate::model::{Registry, SetupStep};
+use crate::session_lock::ConsoleLock;
 use crate::sign_in_import::{
     choose_sign_in_source, default_sources, default_unreadable, find_saved_login_sources,
     find_sign_in_sources, sign_in_domains, source_id, InstalledBrowsers, IMPORT_CHOICES,
 };
+use crate::sign_in_strategy::SignIn;
 use crate::tokens::TokenState;
+use std::time::Duration;
 
 /// The setup session as the crates.io API flow sees it, for one step.
 struct PublishHost<'s, 'a> {
     session: &'s mut Session<'a>,
     step: &'s SetupStep,
+    lock: ConsoleLock,
+    sign_in: SignIn,
+}
+
+impl<'s, 'a> PublishHost<'s, 'a> {
+    fn new(session: &'s mut Session<'a>, step: &'s SetupStep) -> Self {
+        Self {
+            session,
+            step,
+            lock: ConsoleLock::default(),
+            sign_in: SignIn::default(),
+        }
+    }
 }
 
 #[allow(clippy::future_not_send)] // Browser Commander's native CDP adapter is intentionally !Sync.
@@ -39,6 +55,16 @@ impl CratesHost for PublishHost<'_, '_> {
 
     async fn goto(&mut self, url: &str) -> Result<()> {
         self.session.automated().await?.goto(url).await
+    }
+
+    async fn advance_sign_in(&mut self) -> Duration {
+        let Some(browser) = self.session.browser.as_ref() else {
+            return Duration::ZERO;
+        };
+        let paused = self.lock.wait(browser.focus()).await;
+        self.sign_in.pause(paused);
+        self.sign_in.advance(browser, Registry::CratesIo, "").await;
+        paused
     }
 
     async fn publish(&mut self, env: &BTreeMap<String, String>) -> Result<i32> {
@@ -96,10 +122,7 @@ impl Session<'_> {
         let domains = sign_in_domains(plan.registry);
         match step.id.as_str() {
             "crates-sign-in" => {
-                let mut host = PublishHost {
-                    session: self,
-                    step,
-                };
+                let mut host = PublishHost::new(self, step);
                 host.goto(CRATES_IO_URL).await?;
                 let saved = read_session(&mut host).await?;
                 if !saved.signed_in || !saved.email_verified {
@@ -111,10 +134,7 @@ impl Session<'_> {
                     self.offer_sign_in_import(domains).await?;
                 }
                 let interval = self.options.poll_interval;
-                let mut host = PublishHost {
-                    session: self,
-                    step,
-                };
+                let mut host = PublishHost::new(self, step);
                 sign_in(&mut host, interval, SIGN_IN_TIMEOUT).await?;
                 println!("Using your crates.io session to register trusted publishers; no action needed while API requests run.");
             }
@@ -131,10 +151,7 @@ impl Session<'_> {
                 {
                     bail!("the first publish was declined; no token was created and nothing was published");
                 }
-                let mut host = PublishHost {
-                    session: self,
-                    step,
-                };
+                let mut host = PublishHost::new(self, step);
                 if first_publish(&mut host, crate_name, publisher, chrono::Utc::now()).await? {
                     self.conditions.remove("trust-missing");
                 }
@@ -147,10 +164,7 @@ impl Session<'_> {
                     self.conditions.insert("trust-api-failed");
                     return Ok(());
                 };
-                let mut host = PublishHost {
-                    session: self,
-                    step,
-                };
+                let mut host = PublishHost::new(self, step);
                 if attach_with_session(&mut host, crate_name, publisher).await? {
                     self.conditions.remove("trust-missing");
                 } else {

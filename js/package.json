@@ -53,5 +53,8 @@
     "eslint-config-prettier": "^10.1.8",
     "jscpd": "^5.4.0",
     "prettier": "^3.9.9"
+  },
+  "overrides": {
+    "cross-spawn": "7.1.2"
   }
 }
