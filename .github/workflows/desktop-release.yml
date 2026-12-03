@@ -85,7 +85,12 @@ jobs:
           CSC_FOR_PULL_REQUEST: 'true'
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
           MATRIX_LABEL: ${{ matrix.label }}
-        run: bash rust/scripts/package-desktop.sh "$MATRIX_LABEL" desktop-dist
+        run: |
+          # The Intel macOS pull-request package can time out during fat LTO.
+          if [[ "$GITHUB_EVENT_NAME" == pull_request && "$MATRIX_LABEL" == macos-x64 ]]; then
+            export CARGO_PROFILE_RELEASE_LTO=thin
+          fi
+          bash rust/scripts/package-desktop.sh "$MATRIX_LABEL" desktop-dist
       - name: Smoke test release assets
         env:
           OUTPUT_DIR: desktop-dist
