@@ -1,5 +1,10 @@
 (() => {
   const text = document.body ? document.body.innerText : '';
+  
+  const challenge =
+    ["iframe[src*=\"challenges.cloudflare.com\"]","#challenge-form","#challenge-stage","#cf-challenge-running","input[name=\"cf-turnstile-response\"]",".cf-browser-verification"].some((selector) => document.querySelector(selector)) ||
+    /verify (?:you are|that you are) human|checking your browser|just a moment|enable javascript and cookies to continue|attention required/i.test(document.body?.innerText ?? '');
+
   const failure = /something went wrong/i.test(text)
     ? 'the approval page reported Something went wrong'
     : /invalid or expired|\binvalid (?:approval|link|session|token)\b|\bexpired\b/i.test(text)
@@ -8,7 +13,7 @@
   const label = (element) => (element.innerText || element.value || element.getAttribute('aria-label') || '').trim();
   const shown = (element) => Boolean(element) && !element.disabled && element.getClientRects().length > 0;
   const buttons = Array.from(document.querySelectorAll('button, input[type=submit], a[role=button]'));
-  const key = buttons.find((button) => /^(?:use|authenticate with|continue with)\s+security key$/i.test(label(button)) && shown(button));
+  const key = buttons.find((button) => /^(?:use|authenticate with|continue with|sign in with|log in with)\s+(?:a\s+|your\s+|this\s+)?(?:security key|passkey|touch id|device)$/i.test(label(button)) && shown(button));
   const submit = buttons.find((button) => /^(?:sign in|log in|continue)$/i.test(label(button)) && shown(button));
   const password = document.querySelector('input[type=password]');
   const box = document.querySelector('#cooldownOptin_didOptForCooldown');
@@ -17,7 +22,9 @@
   return JSON.stringify({
     url: location.href,
     failure,
+    challenge,
     key: Boolean(key),
+    keyLabel: key ? label(key) : '',
     submit: Boolean(submit),
     filled: Boolean(password && password.value.length > 0),
     cooldown: box ? box.checked : null,

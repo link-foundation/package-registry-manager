@@ -232,3 +232,48 @@ test("closeNativeTab closes the sign-in tab and reports whether it did", async (
     false,
   );
 });
+
+test("nativeStep waits on a Cloudflare human check", () => {
+  assert.deepEqual(nativeStep({ challenge: true, key: true }), {
+    challenge: true,
+  });
+});
+
+test("driveNativeSignIn reports a Cloudflare check and waits it out", async () => {
+  const replies = [
+    state({ challenge: true }),
+    state({ challenge: true }),
+    state({ key: true }),
+    state({ failure: "the approval page reported an expired or invalid link" }),
+  ];
+  const run = async (source) => {
+    if (source.includes("System Events")) {
+      return { code: 0, stdout: "focused" };
+    }
+    if (source.includes("button.click()")) {
+      return { code: 0, stdout: "clicked" };
+    }
+    return { code: 0, stdout: replies.shift() ?? state() };
+  };
+  const messages = [];
+  const outcome = await driveNativeSignIn(
+    "https://www.npmjs.com/login?next=x",
+    {
+      app: "Google Chrome",
+      run,
+      locked: async () => false,
+      pollIntervalMs: 1,
+      timeoutMs: 5_000,
+      log: (message) => messages.push(message),
+    },
+  );
+  assert.equal(
+    outcome,
+    "the approval page reported an expired or invalid link",
+  );
+  assert.deepEqual(messages, [
+    "  Cloudflare human check is showing; complete it in the browser window.",
+    "  Human check passed; continuing.",
+    '  Clicked "Use security key"; approve with Touch ID or your security key.',
+  ]);
+});

@@ -3,6 +3,11 @@ import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 
 import { isSamePage } from "./automation.mjs";
+import {
+  CHALLENGE_PASSED,
+  CHALLENGE_SHOWING,
+  CHALLENGE_SNIPPET,
+} from "./challenge.mjs";
 import { npmPrefillScript } from "./browser.mjs";
 import { focusApplication, waitForScreenUnlock } from "./session-lock.mjs";
 import { fillSavedLogin } from "./saved-login.mjs";
@@ -18,11 +23,12 @@ const run = promisify(execFile);
  */
 export function signInScript() {
   return `(() => {
+    ${CHALLENGE_SNIPPET}
     const form = Array.from(document.forms).find(candidate =>
       candidate.querySelector('input[name="username"], input[autocomplete="username"], input[type="email"]') &&
       candidate.querySelector('input[type="password"]')
     );
-    if (!form) return { present: false, prefilled: false, submitted: false };
+    if (!form) return { present: false, prefilled: false, submitted: false, challenge };
     const username = form.querySelector('input[name="username"], input[autocomplete="username"], input[type="email"]');
     const password = form.querySelector('input[type="password"]');
     const prefilled = Boolean(username?.value && password?.value && !username.disabled && !password.disabled);
@@ -372,12 +378,14 @@ export async function submitPrefilledSignIn(
   let attemptedAutofill = false;
   let attemptedSavedLogin = false;
   let retried = false;
+  let sawChallenge = false;
   const selectStrategy =
     strategyClick ??
     (typeof page.click === "function"
       ? (selector) => page.click(selector)
       : undefined);
   while (!signal?.aborted) {
+    const started = Date.now();
     const lockedFor = await waitForScreenUnlock({
       signal,
       log,
@@ -433,6 +441,25 @@ export async function submitPrefilledSignIn(
       (await page.evaluate(signInScript()).catch(() => ({}))) ?? {};
     if (signal?.aborted) {
       return undefined;
+    }
+    if (signIn.challenge) {
+      if (!sawChallenge) {
+        sawChallenge = true;
+        log(CHALLENGE_SHOWING);
+        await focusApplication({ app, pid }).catch(() => {});
+      }
+      // A human needs time to pass the check; do not spend the form grace on it.
+      const spent = Date.now() - started;
+      deadline += spent;
+      formDeadline += spent;
+      await delay(Math.min(pollIntervalMs, 250), undefined, { signal }).catch(
+        () => {},
+      );
+      continue;
+    }
+    if (sawChallenge) {
+      sawChallenge = false;
+      log(CHALLENGE_PASSED);
     }
     if (signIn.present && !formSeenAt) {
       formSeenAt = Date.now();

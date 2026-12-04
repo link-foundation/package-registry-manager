@@ -310,3 +310,40 @@ test("a tab that is already gone does not fail the sign-in", async () => {
   );
   assert.equal(result, undefined);
 });
+
+test("a Cloudflare human check is reported and pauses the deadline", async () => {
+  const clicks = [];
+  const states = [
+    { challenge: true },
+    { challenge: true },
+    {
+      url: "https://www.npmjs.com/auth/cli/x",
+      key: true,
+      keyLabel: "Use security key",
+      cooldown: null,
+    },
+    {
+      url: "https://www.npmjs.com/auth/cli/x",
+      key: true,
+      keyLabel: "Use security key",
+      cooldown: null,
+    },
+  ];
+  const page = {
+    evaluate: async () => states.shift() ?? {},
+    click: async (selector) => clicks.push(selector),
+  };
+  const messages = [];
+  const outcome = await watchNpmApproval(page, {
+    timeoutMs: 40,
+    pollIntervalMs: 1,
+    log: (message) => messages.push(message),
+  });
+  assert.equal(outcome, "the browser approval deadline elapsed");
+  assert.deepEqual(clicks, ["[data-prm-npm-security-key]"]);
+  assert.deepEqual(messages, [
+    "  Cloudflare human check is showing; complete it in the browser window.",
+    "  Human check passed; continuing.",
+    '  Clicked "Use security key" on https://www.npmjs.com/auth/cli/x; approve with Touch ID or your security key.',
+  ]);
+});

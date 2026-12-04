@@ -12,6 +12,11 @@ import { execFile } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 
 import { APPROVAL_WINDOW_MS } from "./approvals.mjs";
+import {
+  CHALLENGE_PASSED,
+  CHALLENGE_SHOWING,
+  CHALLENGE_SNIPPET,
+} from "./challenge.mjs";
 import { cachedLockReader, waitForScreenUnlock } from "./session-lock.mjs";
 
 /** Chromium-family browsers whose tabs AppleScript can script. */
@@ -62,6 +67,7 @@ export function tabPrefix(url) {
  */
 export const PAGE_STATE = `(() => {
   const text = document.body ? document.body.innerText : '';
+  ${CHALLENGE_SNIPPET}
   const failure = /something went wrong/i.test(text)
     ? 'the approval page reported Something went wrong'
     : /invalid or expired|\\binvalid (?:approval|link|session|token)\\b|\\bexpired\\b/i.test(text)
@@ -70,7 +76,7 @@ export const PAGE_STATE = `(() => {
   const label = (element) => (element.innerText || element.value || element.getAttribute('aria-label') || '').trim();
   const shown = (element) => Boolean(element) && !element.disabled && element.getClientRects().length > 0;
   const buttons = Array.from(document.querySelectorAll('button, input[type=submit], a[role=button]'));
-  const key = buttons.find((button) => /^(?:use|authenticate with|continue with)\\s+security key$/i.test(label(button)) && shown(button));
+  const key = buttons.find((button) => /^(?:use|authenticate with|continue with|sign in with|log in with)\\s+(?:a\\s+|your\\s+|this\\s+)?(?:security key|passkey|touch id|device)$/i.test(label(button)) && shown(button));
   const submit = buttons.find((button) => /^(?:sign in|log in|continue)$/i.test(label(button)) && shown(button));
   const password = document.querySelector('input[type=password]');
   const box = document.querySelector('#cooldownOptin_didOptForCooldown');
@@ -79,7 +85,9 @@ export const PAGE_STATE = `(() => {
   return JSON.stringify({
     url: location.href,
     failure,
+    challenge,
     key: Boolean(key),
+    keyLabel: key ? label(key) : '',
     submit: Boolean(submit),
     filled: Boolean(password && password.value.length > 0),
     cooldown: box ? box.checked : null,
@@ -196,6 +204,9 @@ export function nativeStep(
   if (state?.failure) {
     return { reason: state.failure };
   }
+  if (state?.challenge) {
+    return { challenge: true };
+  }
   if (!requestedKey && state?.key) {
     return { press: "key", requestedKey: true };
   }
@@ -237,7 +248,9 @@ export async function driveNativeSignIn(
   let requestedKey = false;
   let focused = false;
   let read = 0;
+  let sawChallenge = false;
   while (!signal?.aborted) {
+    const started = Date.now();
     // A locked Mac cannot approve anything; wait instead of pressing blindly.
     deadline += await waitForScreenUnlock({
       signal,
@@ -258,7 +271,20 @@ export async function driveNativeSignIn(
       if (read > Math.ceil(10_000 / pollIntervalMs)) {
         return undefined;
       }
+    } else if (parsed.state?.challenge) {
+      if (!sawChallenge) {
+        sawChallenge = true;
+        log(CHALLENGE_SHOWING);
+        await focusBrowser(app, run);
+      }
+      // A human needs time to pass the check; do not spend the approval
+      // window while the check is showing.
+      deadline += Date.now() - started;
     } else {
+      if (sawChallenge) {
+        sawChallenge = false;
+        log(CHALLENGE_PASSED);
+      }
       const step = nativeStep(parsed.state, {
         submitted,
         requestedKey,
@@ -280,7 +306,7 @@ export async function driveNativeSignIn(
         const pressed = await run(tabScript(app, prefix, PRESS.key));
         if (pressed.stdout === "clicked") {
           log(
-            '  Clicked "Use security key"; approve with Touch ID or your security key.',
+            `  Clicked "${parsed.state?.keyLabel || "Use security key"}"; approve with Touch ID or your security key.`,
           );
         }
       } else if (step.press === "submit") {

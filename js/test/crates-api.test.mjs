@@ -616,3 +616,16 @@ test(
     assert.ok(!output.text.includes(TOKEN), "the token was printed");
   },
 );
+
+test("sign-in discovery skips browsers that are not installed", async () => {
+  const listed = [];
+  await findSignInSources(["npmjs.com"], {
+    installed: ["chrome"],
+    listProfiles: async ({ browser }) => {
+      listed.push(browser);
+      return [];
+    },
+    readCookies: async () => [],
+  });
+  assert.deepEqual(listed, ["chrome"]);
+});

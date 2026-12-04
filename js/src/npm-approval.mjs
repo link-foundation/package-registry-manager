@@ -1,10 +1,19 @@
 import { setTimeout as delay } from "node:timers/promises";
 
 import { APPROVAL_WINDOW_MS } from "./approvals.mjs";
+import {
+  CHALLENGE_PASSED,
+  CHALLENGE_SHOWING,
+  CHALLENGE_SNIPPET,
+} from "./challenge.mjs";
 import { cachedLockReader, waitForScreenUnlock } from "./session-lock.mjs";
 
 const COOLDOWN = "#cooldownOptin_didOptForCooldown";
 const KEY = "[data-prm-npm-security-key]";
+// A security-key click that leaves the button behind may have been swallowed
+// by a re-render; retry once after a pause, but never while the dialog may
+// still be open.
+const RETRY_KEY_MS = 5_000;
 
 export const npmApprovalState = `(() => {
   if (location.protocol === 'chrome-error:') return { failure: 'the approval page could not load' };
@@ -14,16 +23,27 @@ export const npmApprovalState = `(() => {
   if (/\\bexpired\\b|\\binvalid (?:approval|link|session)\\b/i.test(text)) {
     return { failure: 'the approval page reported an expired or invalid link' };
   }
+  ${CHALLENGE_SNIPPET}
   const box = document.querySelector('${COOLDOWN}');
-  const button = Array.from(document.querySelectorAll('button')).find((candidate) =>
-    /^(?:use|authenticate with|continue with)\\s+security key$/i.test(candidate.innerText.trim()) &&
+  const label = (candidate) =>
+    (candidate.innerText || candidate.value || '').trim();
+  const button = Array.from(
+    document.querySelectorAll('button, input[type="submit"], [role="button"]'),
+  ).find((candidate) =>
+    /^(?:use|authenticate with|continue with|sign in with|log in with)\\s+(?:a\\s+|your\\s+|this\\s+)?(?:security key|passkey|touch id|device)$/i.test(label(candidate)) &&
     !candidate.matches(':disabled') && candidate.getClientRects().length
   );
   for (const marked of document.querySelectorAll('${KEY}')) {
     if (marked !== button) marked.removeAttribute('data-prm-npm-security-key');
   }
   button?.setAttribute('data-prm-npm-security-key', '');
-  return { cooldown: box ? box.checked : null, key: Boolean(button) };
+  return {
+    url: location.href,
+    challenge,
+    cooldown: box ? box.checked : null,
+    key: Boolean(button),
+    keyLabel: button ? label(button) : '',
+  };
 })()`;
 
 /** Watch one npm link until its command ends or the page needs a fresh link. */
@@ -46,7 +66,11 @@ export async function watchNpmApproval(
   }
   let deadline = Date.now() + timeoutMs;
   let requestedKey = false;
+  let sawChallenge = false;
+  let clickedAt = 0;
+  let retried = false;
   while (!signal?.aborted) {
+    const started = Date.now();
     // A locked Mac cannot approve anything; wait instead of clicking blindly.
     deadline += await waitForScreenUnlock({
       signal,
@@ -62,19 +86,56 @@ export async function watchNpmApproval(
     if (state?.failure) {
       return state.failure;
     }
+    if (state?.challenge) {
+      if (!sawChallenge) {
+        sawChallenge = true;
+        log(CHALLENGE_SHOWING);
+        await focus?.();
+      }
+      // A human needs time to pass the check; do not spend the approval
+      // window while the check is showing.
+      deadline += Date.now() - started;
+      await delay(pollIntervalMs, undefined, { signal }).catch(() => {});
+      continue;
+    }
+    if (sawChallenge) {
+      sawChallenge = false;
+      log(CHALLENGE_PASSED);
+    }
+    const keyLabel = state?.keyLabel || "Use security key";
     if (!requestedKey && state?.cooldown === false) {
       await page.click(COOLDOWN, { timeout: 1_000 }).catch(() => {});
     } else if (!requestedKey && state?.key) {
       // A click can start navigation before its driver acknowledgement arrives.
-      // Only request the native prompt once for this link.
       requestedKey = true;
+      const clicked = await page.click(KEY, { timeout: 1_000 }).then(
+        () => true,
+        (error) => {
+          log(`  Could not click "${keyLabel}": ${error.message}`);
+          return false;
+        },
+      );
+      if (clicked && !signal?.aborted) {
+        clickedAt = Date.now();
+        log(
+          `  Clicked "${keyLabel}"${state.url ? ` on ${state.url}` : ""}; approve with Touch ID or your security key.`,
+        );
+      }
+    } else if (
+      requestedKey &&
+      state?.key &&
+      !retried &&
+      Date.now() - clickedAt >= RETRY_KEY_MS
+    ) {
+      // Some clicks land before the button is ready; retry once after a pause.
+      retried = true;
       const clicked = await page.click(KEY, { timeout: 1_000 }).then(
         () => true,
         () => false,
       );
-      if (clicked && !signal?.aborted) {
+      if (clicked) {
         log(
-          '  Clicked "Use security key"; approve with Touch ID or your security key.',
+          `  The "${keyLabel}" button is still present after ${RETRY_KEY_MS / 1_000}s; clicked it again.`,
         );
       }
     }
