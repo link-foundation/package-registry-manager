@@ -224,3 +224,89 @@ test("a failed link closes its tab before the retry opens another", async () => 
   assert.equal(result, "the approval page reported Something went wrong");
   assert.equal(closed, 1);
 });
+
+test("the native sign-in tab is closed after a successful sign-in", async () => {
+  const closed = [];
+  const session = {
+    options: { openWith: "Google Chrome" },
+    open: async () => {},
+  };
+  const result = await openLink(
+    session,
+    "https://www.npmjs.com/login?next=/login/cli/ok",
+    "login",
+    undefined,
+    {
+      drive: async () => undefined,
+      closeTab: async (url, { app }) => {
+        closed.push([url, app]);
+        return true;
+      },
+    },
+  );
+  assert.equal(result, undefined);
+  assert.deepEqual(closed, [
+    ["https://www.npmjs.com/login?next=/login/cli/ok", "Google Chrome"],
+  ]);
+});
+
+test("the native sign-in tab is closed when the sign-in fails or throws", async () => {
+  const closed = [];
+  const closeTab = async (url, { app }) => {
+    closed.push([url, app]);
+    return true;
+  };
+  const session = {
+    options: { openWith: "Google Chrome" },
+    open: async () => {},
+  };
+  const failed = await openLink(
+    session,
+    "https://www.npmjs.com/login?next=/login/cli/expired",
+    "login",
+    undefined,
+    {
+      drive: async () => "the approval page reported an expired link",
+      closeTab,
+    },
+  );
+  assert.equal(failed, "the approval page reported an expired link");
+  await assert.rejects(
+    openLink(
+      session,
+      "https://www.npmjs.com/login?next=/login/cli/threw",
+      "login",
+      undefined,
+      {
+        drive: async () => {
+          throw new Error("the browser disappeared");
+        },
+        closeTab,
+      },
+    ),
+    /the browser disappeared/,
+  );
+  assert.equal(closed.length, 2);
+  assert.equal(closed[0][1], "Google Chrome");
+  assert.equal(closed[1][1], "Google Chrome");
+});
+
+test("a tab that is already gone does not fail the sign-in", async () => {
+  const session = {
+    options: { openWith: "Google Chrome" },
+    open: async () => {},
+  };
+  const result = await openLink(
+    session,
+    "https://www.npmjs.com/login?next=/login/cli/closed",
+    "login",
+    undefined,
+    {
+      drive: async () => undefined,
+      closeTab: async () => {
+        throw new Error("no such tab");
+      },
+    },
+  );
+  assert.equal(result, undefined);
+});

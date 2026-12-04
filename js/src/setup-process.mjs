@@ -54,7 +54,13 @@ export async function runProcess(session, step, mirror, extra) {
   return result.trustStored ? { ...result, code: 0 } : result;
 }
 
-export async function openLink(session, url, kind, signal) {
+export async function openLink(
+  session,
+  url,
+  kind,
+  signal,
+  { drive = driveNativeSignIn, closeTab = closeNativeTab } = {},
+) {
   console.log(approvalDeadline(kind));
   if (kind === "approve") {
     console.log(TWO_FACTOR_HINT);
@@ -75,15 +81,13 @@ export async function openLink(session, url, kind, signal) {
     // key button so the only manual step is the Touch ID touch Chrome asks
     // for. An expired link is reported so the run asks npm for a fresh one.
     const app = session.options.openWith || session.browserName;
-    const outcome = await driveNativeSignIn(url, {
-      app,
-      signal,
-      log: console.log,
-    });
-    if (outcome) {
-      await closeNativeTab(url, { app });
+    // Close the tab whether the sign-in succeeded, failed, or threw: the
+    // maintainer's browser must not keep an npm tab from every attempt.
+    try {
+      return await drive(url, { app, signal, log: console.log });
+    } finally {
+      await closeTab(url, { app }).catch(() => {});
     }
-    return outcome;
   }
   if (!session.automation || signal?.aborted) {
     return undefined;

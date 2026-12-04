@@ -1,5 +1,6 @@
 import { validateIdentities } from "./identity-conflicts.mjs";
 import { rm } from "node:fs/promises";
+import { registerCleanup } from "./cleanup.mjs";
 import { protectLegacyProfile } from "./profile.mjs";
 import { SetupSession, prompt } from "./setup.mjs";
 import { offerWorkflow } from "./workflow-proposal.mjs";
@@ -148,6 +149,18 @@ export async function executePlans(plans, options, summary = true) {
   let automation = options.automation ?? null;
   const deferred = new Map();
   const importedProfiles = new Set();
+  // Ctrl-C, a kill, or an unexpected throw must still close the browser this
+  // run launched and remove the temporary profiles it imported.
+  const unregister = registerCleanup(async () => {
+    try {
+      await automation?.close?.();
+    } catch {
+      // A browser that is already gone needs no further cleanup.
+    }
+    for (const profile of importedProfiles) {
+      await rm(profile, { recursive: true, force: true }).catch(() => {});
+    }
+  });
   const outcomes = [];
   const sessions = [];
   let failure;
@@ -248,9 +261,13 @@ export async function executePlans(plans, options, summary = true) {
         }
       }
     }
-    await automation?.close();
+    try {
+      await automation?.close?.();
+    } catch (error) {
+      console.error(`warning: closing the browser failed: ${error.message}`);
+    }
     for (const profile of importedProfiles) {
-      await rm(profile, { recursive: true, force: true });
+      await rm(profile, { recursive: true, force: true }).catch(() => {});
     }
     for (const plan of plans.slice(outcomes.length)) {
       outcomes.push({
@@ -260,6 +277,7 @@ export async function executePlans(plans, options, summary = true) {
       });
     }
     printSummary(outcomes, summary);
+    unregister();
   }
   if (failure) {
     throw failure;

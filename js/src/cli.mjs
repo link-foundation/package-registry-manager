@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import { installSignalCleanup, runCleanup } from "./cleanup.mjs";
 import { isDirectExecution } from "./direct-execution.mjs";
 import { supportsNode, nodeRequirement } from "./node-version.mjs";
 
@@ -21,7 +22,9 @@ if (isDirectExecution(import.meta.url, process.argv[1])) {
     process.stderr.write(`${nodeRequirement(process.versions.node)}\n`);
     process.exitCode = 1;
   } else {
-    main().catch((error) => {
+    installSignalCleanup();
+    main().catch(async (error) => {
+      await runCleanup();
       process.stderr.write(`error: ${error.message}\n`);
       process.exitCode = 1;
     });
