@@ -1,8 +1,10 @@
 # Contributing to package-registry-manager
 
 Thank you for helping improve package registry setup automation. Changes should
-preserve the Rust/JavaScript behavioral contract and the safety rule that the
-tool does not upload package artifacts.
+preserve the Rust/JavaScript behavioral contract and the safety rules of each
+registry flow. Container setup can explicitly build
+and push images with `--execute`; other package uploads retain their existing
+first-publication and release guards.
 
 ## Development Setup
 

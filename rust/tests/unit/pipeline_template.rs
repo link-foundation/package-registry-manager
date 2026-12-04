@@ -3,8 +3,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use package_registry_manager::{
-    build_plans_for, inspect_repository, inspect_repository_with, InspectOptions, Inspection,
-    Package, PlanMode, Registry, SetupPlan, Skipped,
+    build_plans_for, build_plans_with, inspect_repository, inspect_repository_with, InspectOptions,
+    Inspection, Package, PlanMode, PlanOptions, Registry, SetupPlan, Skipped,
 };
 use tempfile::TempDir;
 
@@ -154,17 +154,24 @@ fn argv(plan: &SetupPlan, id: &str) -> Vec<String> {
         .collect()
 }
 
-fn only_plan(inspection: &Inspection, registry: Registry) -> SetupPlan {
-    let mut plans = build_plans_for(inspection, &BTreeSet::from([registry]));
+fn manual_plan(inspection: &Inspection, registry: Registry) -> SetupPlan {
+    let mut plans = build_plans_with(
+        inspection,
+        &BTreeSet::from([registry]),
+        &PlanOptions {
+            manual: true,
+            ..PlanOptions::default()
+        },
+    );
     assert_eq!(plans.len(), 1);
     plans.remove(0)
 }
 
 #[test]
-fn plans_docker_hub_repository_token_variables_and_secret() {
+fn manual_plans_docker_hub_repository_token_variables_and_secret() {
     let (_temporary, root) = fixture();
     let mut inspection = inspect_repository(&root).expect("inspect fixture");
-    let plan = only_plan(&inspection, Registry::DockerHub);
+    let plan = manual_plan(&inspection, Registry::DockerHub);
     assert_eq!(
         plan.steps
             .iter()
@@ -209,7 +216,7 @@ fn plans_docker_hub_repository_token_variables_and_secret() {
             package.exists_on_registry = Some(true);
         }
     }
-    let attach = only_plan(&inspection, Registry::DockerHub);
+    let attach = manual_plan(&inspection, Registry::DockerHub);
     assert_eq!(attach.mode, Some(PlanMode::Attach));
     assert!(attach
         .steps
@@ -218,9 +225,9 @@ fn plans_docker_hub_repository_token_variables_and_secret() {
 }
 
 #[test]
-fn checks_ghcr_packages_write_and_links_the_package_after_the_first_push() {
+fn manual_checks_ghcr_packages_write_and_links_the_package_after_the_first_push() {
     let (_temporary, root) = fixture();
-    let plan = only_plan(
+    let plan = manual_plan(
         &inspect_repository(&root).expect("inspect fixture"),
         Registry::Ghcr,
     );
@@ -244,7 +251,7 @@ fn checks_ghcr_packages_write_and_links_the_package_after_the_first_push() {
         original.replace("packages: write", "packages: read"),
     )
     .expect("write workflow");
-    let without_permission = only_plan(
+    let without_permission = manual_plan(
         &inspect_repository(&root).expect("inspect fixture"),
         Registry::Ghcr,
     );

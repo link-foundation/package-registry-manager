@@ -11,6 +11,7 @@ pub mod browser_catalogue;
 pub mod browser_options;
 pub mod central_packagist;
 pub mod ci_credential_cycle;
+pub mod container_publish;
 pub mod containers;
 pub mod crates_api;
 pub mod crates_tokens;

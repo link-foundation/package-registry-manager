@@ -325,6 +325,17 @@ pub async fn run(args: &Args) -> Result<()> {
             }
         };
         let options = PlanOptions {
+            container: {
+                let mut container = args.container.clone();
+                container.docker_available = (container.path == "auto"
+                    || container.path.is_empty())
+                    && inspection.packages.iter().any(|package| {
+                        package.registry == Registry::DockerHub
+                            && (registry.is_empty() || registry.contains(&Registry::DockerHub))
+                    })
+                    && package_registry_manager::container_publish::probe_docker().await;
+                container
+            },
             migrate: args.migrate,
             delete_token_secrets: args.delete_token_secrets,
             rotate_token: args.rotate_token.clone(),

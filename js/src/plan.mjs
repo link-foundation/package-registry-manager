@@ -1,3 +1,4 @@
+import { containerStep } from "./container-publish.mjs";
 import { cppPlan } from "./cpp-distribution.mjs";
 import { swiftPlan } from "./swift-distribution.mjs";
 import {
@@ -45,6 +46,30 @@ export function buildPlans(inspection, selected = [], options = {}) {
 }
 
 function buildPlan(inspection, packageInfo, options) {
+  if (
+    packageInfo.publishable &&
+    ["docker-hub", "ghcr"].includes(packageInfo.registry) &&
+    !options.manual
+  ) {
+    const plan = basePlan(inspection, packageInfo, [
+      containerStep(packageInfo, options.container),
+    ]);
+    if (options.ref && plan.steps[0].container_path === "local") {
+      throw new Error("Check out --ref before publishing a container locally");
+    }
+    plan.package = {
+      ...packageInfo,
+      workflow: options.workflow ?? packageInfo.workflow,
+    };
+    if (packageInfo.registry === "docker-hub") {
+      plan.credential_policy.description =
+        "docker-hub: stored Docker credential or DOCKERHUB_TOKEN; no OIDC push authentication";
+    }
+    if (packageInfo.exists_on_registry === false) {
+      plan.mode = "bootstrap";
+    }
+    return plan;
+  }
   const versionMode = versionPlanMode(packageInfo);
   if (
     !packageInfo.publishable ||

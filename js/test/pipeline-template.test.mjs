@@ -101,9 +101,9 @@ test("detects Docker Hub and GHCR images from the Dockerfile and release workflo
   );
 });
 
-test("plans Docker Hub repository, token, variables, and secret", async () => {
+test("manual plans Docker Hub repository, token, variables, and secret", async () => {
   const inspection = await inspectRepository(repository);
-  const [plan] = buildPlans(inspection, ["docker-hub"]);
+  const [plan] = buildPlans(inspection, ["docker-hub"], { manual: true });
   assert.deepEqual(
     plan.steps.map((step) => step.id),
     [
@@ -153,7 +153,7 @@ test("plans Docker Hub repository, token, variables, and secret", async () => {
   existing.packages.find(
     (item) => item.registry === "docker-hub",
   ).exists_on_registry = true;
-  const [attach] = buildPlans(existing, ["docker-hub"]);
+  const [attach] = buildPlans(existing, ["docker-hub"], { manual: true });
   assert.equal(attach.mode, "attach");
   assert.equal(
     attach.steps.some((step) => step.id === "create-repository"),
@@ -161,9 +161,9 @@ test("plans Docker Hub repository, token, variables, and secret", async () => {
   );
 });
 
-test("checks GHCR packages: write and links the package after the first push", async () => {
+test("manual checks GHCR packages: write and links the package after the first push", async () => {
   const inspection = await inspectRepository(repository);
-  const [plan] = buildPlans(inspection, ["ghcr"]);
+  const [plan] = buildPlans(inspection, ["ghcr"], { manual: true });
   assert.equal(plan.package.warnings, undefined);
   assert.deepEqual(
     plan.steps.map((step) => step.id),
@@ -184,6 +184,7 @@ test("checks GHCR packages: write and links the package after the first push", a
     const [withoutPermission] = buildPlans(
       await inspectRepository(repository),
       ["ghcr"],
+      { manual: true },
     );
     assert.match(withoutPermission.package.warnings[0], /packages: write/);
     assert.equal(withoutPermission.steps[0].id, "grant-packages-write");
