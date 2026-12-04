@@ -23,10 +23,15 @@ if (isDirectExecution(import.meta.url, process.argv[1])) {
     process.exitCode = 1;
   } else {
     installSignalCleanup();
-    main().catch(async (error) => {
-      await runCleanup();
-      process.stderr.write(`error: ${error.message}\n`);
-      process.exitCode = 1;
-    });
+    main()
+      .then(async (result) => {
+        await runCleanup();
+        return result;
+      })
+      .catch(async (error) => {
+        await runCleanup();
+        process.stderr.write(`error: ${error.message}\n`);
+        process.exitCode = 1;
+      });
   }
 }

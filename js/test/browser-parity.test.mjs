@@ -174,6 +174,7 @@ test(
         const failure = await watchNpmApproval(attached, {
           timeoutMs: 5_000,
           pollIntervalMs: 10,
+          locked: async () => false,
           log: () => {},
         });
         assert.match(failure, /Something went wrong/);

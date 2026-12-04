@@ -125,7 +125,10 @@ export async function watchNpmApproval(
       requestedKey &&
       state?.key &&
       !retried &&
-      Date.now() - clickedAt >= RETRY_KEY_MS
+      Date.now() - clickedAt >= RETRY_KEY_MS &&
+      !(await Promise.resolve()
+        .then(() => locked?.())
+        .catch(() => false))
     ) {
       // Some clicks land before the button is ready; retry once after a pause.
       retried = true;

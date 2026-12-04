@@ -30,9 +30,15 @@ export function parseConsoleLocked(plist) {
 export async function readConsoleLocked({
   runCommand = run,
   platform = process.platform,
+  environment = process.env,
 } = {}) {
   if (platform !== "darwin") {
     return undefined;
+  }
+  // The test suite sets this so the host's lock state does not decide it.
+  // An injected runCommand still exercises the real parsing below.
+  if (runCommand === run && environment.PRM_IGNORE_SCREEN_LOCK === "1") {
+    return false;
   }
   try {
     const { stdout } = await runCommand("ioreg", ["-n", "Root", "-d1", "-a"]);

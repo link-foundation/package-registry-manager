@@ -364,6 +364,7 @@ export async function submitPrefilledSignIn(
     state = {},
     passkeyWaitMs,
     githubWaitMs,
+    locked,
     log = () => {},
   } = {},
 ) {
@@ -389,6 +390,7 @@ export async function submitPrefilledSignIn(
     const lockedFor = await waitForScreenUnlock({
       signal,
       log,
+      locked,
       focus: () => focusApplication({ app, pid }),
     });
     if (lockedFor > 0) {

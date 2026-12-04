@@ -22,6 +22,7 @@ test("waits for autofill, then submits once the site enables its button", async 
   };
   const messages = [];
   const result = await submitPrefilledSignIn(page, {
+    locked: async () => false,
     timeoutMs: 1000,
     pollIntervalMs: 1,
     twoFactorGraceMs: 1,
@@ -58,6 +59,7 @@ test("tries the passkey before submitting a prefilled password form", async () =
     click: async (selector) => clicks.push(selector),
   };
   const result = await submitPrefilledSignIn(page, {
+    locked: async () => false,
     registry: "npm",
     timeoutMs: 25,
     pollIntervalMs: 1,
@@ -85,6 +87,7 @@ test("does not submit until the browser prefills credentials", async () => {
   };
   const messages = [];
   const result = await submitPrefilledSignIn(page, {
+    locked: async () => false,
     timeoutMs: 1000,
     pollIntervalMs: 1,
     twoFactorGraceMs: 1,
@@ -120,6 +123,7 @@ test("fills an empty form from the saved login instead of waiting for autofill",
   };
   const messages = [];
   const result = await submitPrefilledSignIn(page, {
+    locked: async () => false,
     timeoutMs: 1000,
     pollIntervalMs: 1,
     twoFactorGraceMs: 1,
@@ -146,6 +150,7 @@ test("returns quickly when no sign-in form appears", async () => {
   };
   const started = Date.now();
   const result = await submitPrefilledSignIn(page, {
+    locked: async () => false,
     timeoutMs: 1000,
     formGraceMs: 1,
     pollIntervalMs: 1,
@@ -186,6 +191,7 @@ test("retries a failed prefilled sign-in once", async () => {
   };
   const messages = [];
   const result = await submitPrefilledSignIn(page, {
+    locked: async () => false,
     timeoutMs: 1000,
     pollIntervalMs: 1,
     twoFactorGraceMs: 1,
@@ -235,6 +241,7 @@ test("checks remember-device when 2FA appears after sign-in is submitted", async
   };
   const messages = [];
   const result = await submitPrefilledSignIn(page, {
+    locked: async () => false,
     timeoutMs: 1000,
     pollIntervalMs: 1,
     twoFactorGraceMs: 100,
@@ -437,6 +444,7 @@ test("waits out a Cloudflare human check before submitting the form", async () =
   };
   const messages = [];
   const result = await submitPrefilledSignIn(page, {
+    locked: async () => false,
     timeoutMs: 25,
     pollIntervalMs: 1,
     formGraceMs: 1,

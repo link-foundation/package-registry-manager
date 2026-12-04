@@ -629,3 +629,22 @@ test("sign-in discovery skips browsers that are not installed", async () => {
   });
   assert.deepEqual(listed, ["chrome"]);
 });
+
+test("sign-in discovery skips browsers without an executable", async () => {
+  const listed = [];
+  await findSignInSources(["npmjs.com"], {
+    resolveExecutable: async ({ channel }) => {
+      if (channel === "chromium") {
+        throw new Error("missing");
+      }
+      return `/apps/${channel}`;
+    },
+    listProfiles: async ({ browser }) => {
+      listed.push(browser);
+      return [];
+    },
+    readCookies: async () => [],
+  });
+  assert.ok(!listed.includes("chromium"));
+  assert.ok(listed.includes("chrome"));
+});

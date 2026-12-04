@@ -17,6 +17,7 @@ import path from "node:path";
 import { createInterface } from "node:readline/promises";
 import { stdin, stdout, stderr } from "node:process";
 
+import { registerCleanup } from "./cleanup.mjs";
 import { exec } from "./exec.mjs";
 import { dispatchInputArgs } from "./workflow-inputs.mjs";
 
@@ -116,6 +117,32 @@ export class SetupSession {
     if (!this.outcome && this.incomplete?.length) {
       this.outcome = { status: "incomplete", incomplete: this.incomplete };
     }
+  }
+
+  /**
+   * Registers the browser and temporary directories this session created so a
+   * failed or interrupted run releases them. The normal cleanup path also
+   * closes them; this covers Ctrl-C, a closed terminal, and unexpected throws.
+   */
+  ensureCleanupRegistered() {
+    if (this.unregisterCleanup) {
+      return;
+    }
+    this.unregisterCleanup = registerCleanup(async () => {
+      await this.automation?.close().catch(() => {});
+      this.automation = null;
+      for (const directory of [
+        this.temporary,
+        this.shim?.directory,
+        ...(this.importProfiles ?? []),
+      ]) {
+        if (directory) {
+          await rm(directory, { recursive: true, force: true });
+        }
+      }
+      this.shim = null;
+      this.temporary = null;
+    });
   }
 
   /**
@@ -570,6 +597,7 @@ export class SetupSession {
     }
     if (step.id === "prepare-worktree") {
       this.temporary = await mkdtemp(path.join(os.tmpdir(), "prm-release-"));
+      this.ensureCleanupRegistered();
       this.values.worktree = path.join(this.temporary, "worktree");
       this.values.pack_destination = this.temporary;
     }
@@ -864,6 +892,7 @@ export class SetupSession {
         verbose: quiet ? false : this.options.verbose,
         domains,
       });
+      this.ensureCleanupRegistered();
     }
     return this.automation;
   }

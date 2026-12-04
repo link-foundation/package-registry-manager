@@ -9,7 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { detachedRunner } from "./browser.mjs";
 
-import { catalogueName, installedBrowsers } from "./browser-catalogue.mjs";
+import { catalogueName, resolveExecutable } from "./browser-catalogue.mjs";
 import { detectDefaultBrowser } from "./default-browser.mjs";
 
 /** `--browser-import` values that pick the source browser for the user. */
@@ -90,14 +90,22 @@ export async function findSignInSources(domains, options = {}) {
   const list = options.listProfiles ?? commander.listBrowserProfiles;
   const read = options.readCookies ?? commander.readBrowserCookies;
   const preferred = options.defaultSource;
-  // Profile discovery may launch the browser; do not probe browsers that are
-  // not installed (Chromium often is not, while Chrome is).
+  // Profile discovery may launch the browser; do not probe browsers whose
+  // executable is missing (Chromium often is not installed, while Chrome is).
   const candidates = options.sources ?? importSources();
   let installed = options.installed;
   if (!installed && !options.sources) {
-    installed = await Promise.resolve()
-      .then(() => installedBrowsers())
-      .catch(() => undefined);
+    const resolve = options.resolveExecutable ?? resolveExecutable;
+    const resolved = [];
+    for (const browser of candidates) {
+      try {
+        await resolve({ channel: browser }, options.discovery ?? {});
+        resolved.push(browser);
+      } catch {
+        // The catalogue also lists profile roots of browsers not installed.
+      }
+    }
+    installed = resolved.length > 0 ? resolved : undefined;
   }
   const browsers = (
     installed

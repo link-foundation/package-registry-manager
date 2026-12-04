@@ -93,6 +93,7 @@ test(
               };
               return watchNpmApproval(page, {
                 signal,
+                locked: async () => false,
                 pollIntervalMs: 5,
                 log: () => {},
               });
@@ -337,6 +338,7 @@ test("a Cloudflare human check is reported and pauses the deadline", async () =>
   const outcome = await watchNpmApproval(page, {
     timeoutMs: 40,
     pollIntervalMs: 1,
+    locked: async () => false,
     log: (message) => messages.push(message),
   });
   assert.equal(outcome, "the browser approval deadline elapsed");
