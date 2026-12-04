@@ -216,6 +216,10 @@ export class SetupSession {
   }
 
   async runStep(step) {
+    if (step.id === "publish-container") {
+      const { runContainerPublish } = await import("./container-publish.mjs");
+      return runContainerPublish(this, step);
+    }
     if (CENTRAL_PACKAGIST_STEPS.has(step.id)) {
       return runCentralPackagistStep(this, step);
     }

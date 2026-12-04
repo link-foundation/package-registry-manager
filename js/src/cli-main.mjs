@@ -1,3 +1,4 @@
+import { probeDocker } from "./container-publish.mjs";
 import { readFileSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import path from "node:path";
@@ -85,7 +86,11 @@ Setup options:
   --open-with <app>               Open sign-in and approval pages in this
                                   application instead of the default browser,
                                   such as "Google Chrome" (macOS) or firefox
-  --manual                        crates.io: create, use, and revoke the
+  --container-path auto|local|web|oidc  Container publishing route (default: auto)
+  --container-tag TAG              Image tag (default: manifest version or latest)
+  --container-context DIR          Build context relative to repository (default: .)
+  --container-latest               Also push :latest (explicit opt-in)
+  --manual                        Keep legacy registry setup; crates.io: create, use, and revoke the
                                   first-publish token by hand instead of
                                   through the crates.io API
   --sign-out                      Sign out at the end of setup: npm logout
@@ -164,6 +169,10 @@ export async function main(args = process.argv.slice(2)) {
       "open-with": { type: "string" },
       "sign-out": { type: "boolean", default: false },
       "keep-session": { type: "boolean", default: false },
+      "container-path": { type: "string", default: "auto" },
+      "container-tag": { type: "string" },
+      "container-context": { type: "string", default: "." },
+      "container-latest": { type: "boolean", default: false },
       manual: { type: "boolean", default: false },
       browser: { type: "string", default: "default" },
       "browser-channel": { type: "string", default: "chrome" },
@@ -354,6 +363,7 @@ export async function main(args = process.argv.slice(2)) {
         openWith: nonEmpty(values["open-with"], "--open-with"),
         keepSession: !values["sign-out"],
         planOptions: {
+          container: await containerOptions(values),
           workflow: values.workflow,
           publisherEnvironment: values.environment,
           addPublishJob: values["add-publish-job"],
@@ -428,6 +438,14 @@ export async function main(args = process.argv.slice(2)) {
     ),
   });
   const planOptions = {
+    container: await containerOptions(
+      values,
+      inspection.packages.some(
+        (item) =>
+          item.registry === "docker-hub" &&
+          (registries.length === 0 || registries.includes("docker-hub")),
+      ),
+    ),
     rotateToken,
     migrate: values.migrate,
     deleteTokenSecrets: values["delete-token-secrets"],
@@ -748,6 +766,19 @@ function publisherSummary({ workflow, workflow_jobs, environment }) {
   return details.length > 0 ? `${workflow} (${details.join("; ")})` : workflow;
 }
 
+async function containerOptions(values, needed = true) {
+  return {
+    path: values["container-path"],
+    tag: values["container-tag"],
+    context: values["container-context"],
+    latest: values["container-latest"],
+    dockerAvailable:
+      needed && values["container-path"] === "auto"
+        ? await probeDocker()
+        : false,
+  };
+}
+
 function outputPlans(plans, format) {
   if (format === "json") {
     process.stdout.write(`${JSON.stringify(plans, null, 2)}\n`);
@@ -787,6 +818,9 @@ function outputPlans(plans, format) {
     plan.steps.forEach((step, index) => {
       const when = step.when ? ` [when ${step.when}]` : "";
       process.stdout.write(`  ${index + 1}. ${step.title}${when}\n`);
+      if (step.id === "publish-container") {
+        process.stdout.write(`     ${step.description}\n`);
+      }
       if (step.command) {
         const cwd = step.cwd && step.cwd !== "." ? `(in ${step.cwd}) ` : "";
         process.stdout.write(

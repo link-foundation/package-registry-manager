@@ -153,7 +153,8 @@ test("plan reports registry state in JSON", async () => {
   assert.equal(npm.package.trusted_publishing, false);
   const dockerHub = plans.find((plan) => plan.registry === "docker-hub");
   assert.equal(dockerHub.mode, "bootstrap");
-  assert.ok(dockerHub.steps.some((step) => step.id === "create-repository"));
+  assert.equal(dockerHub.steps[0].id, "publish-container");
+  assert.ok(["local", "web"].includes(dockerHub.steps[0].container_path));
 });
 
 test("plan --package keeps only the named package (#16)", async () => {

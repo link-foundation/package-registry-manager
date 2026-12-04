@@ -312,8 +312,8 @@ elsewhere.
 | C# / .NET               | `*.csproj`, `*.fsproj`, `*.vbproj`            | NuGet           | `dotnet pack --configuration Release` | Trusted-publishing credential                                                                   |
 | Java                    | `pom.xml`, `build.gradle`, `build.gradle.kts` | Maven Central   | `mvn --batch-mode verify`             | Central namespace verification                                                                  |
 | PHP                     | `composer.json`                               | Packagist       | `composer validate --strict`          | Repository submission                                                                           |
-| Container image         | `Dockerfile` + Docker Hub release workflow    | Docker Hub      | Registry lookup                       | Repository, scoped token, `DOCKERHUB_*` variables and secret                                    |
-| Container image         | `Dockerfile` + `ghcr.io` workflow             | GHCR            | `packages: write` check               | Link the package to the repository                                                              |
+| Container image         | `Dockerfile` + Docker Hub release workflow    | Docker Hub      | Registry lookup                       | Local build/push and digest verification; recorded browser fallback                             |
+| Container image         | `Dockerfile` + `ghcr.io` workflow             | GHCR            | `packages: write` check               | Job-scoped GitHub Actions publishing; local execution inside Actions                            |
 
 The generated plan links to the registry and preserves the detected manifest,
 package name, version, repository coordinates, and ordered setup steps. A
@@ -450,23 +450,64 @@ See [PyPI trusted publishers](https://docs.pypi.org/trusted-publishers/).
 
 ### Docker Hub
 
-A `Dockerfile` with a release workflow that logs in to Docker Hub is reported
-as a `docker-hub` package. Its name is the image the workflow pushes, or
-`<owner>/<repository>` from the GitHub remote when the workflow reads the name
-from a variable. The plan opens the
-repository creation page when the repository does not exist, then the page for
-a Read & Write access token scoped to that repository. It sets the
-`DOCKERHUB_IMAGE` and `DOCKERHUB_USERNAME` repository variables and stores
-`DOCKERHUB_TOKEN` with `gh secret set`, which reads the value from the
-terminal. The CLI never sees the token.
+A `Dockerfile` or `Containerfile` and a Docker Hub release workflow produce a
+`docker-hub` package using the existing image detection. Both CLIs report the
+selected publishing path per package before execution. `auto` prefers the local
+Docker CLI when `docker info` can reach its daemon:
+
+```bash
+package-registry-manager --repository . setup --registry docker-hub \
+  --container-tag 1.2.3 --container-latest --execute
+```
+
+The local flow confirms publishing, runs `docker login --password-stdin`, builds
+using the detected Dockerfile and repository root as the default context, pushes
+the requested tag, and compares Docker's pushed digest with the remote manifest
+using `docker buildx imagetools inspect`. Install the Docker Buildx plugin for
+verification. `--container-context DIR` changes the repository-relative build
+context. `--container-tag` defaults to the detected version or `latest`;
+`--container-latest` explicitly adds the `latest` alias to a versioned publish.
+No alias is added without that option, so prereleases do not replace it by default.
+Commands and output are shown; the login username is masked in logs, and the
+password or token is redacted and passed through stdin rather than argv.
+The output buffer retains only a bounded tail while streaming command output.
+Check out a branch before publishing it locally; combining local publishing with
+`--ref` is rejected so the CLI cannot build a different checkout by accident.
+
+Docker Hub has no OIDC authentication for pushes. The CLI uses
+`DOCKERHUB_USERNAME` with `DOCKERHUB_TOKEN`, or the existing Docker
+`config.json` auth entry, registry-specific `credHelpers`, or `credsStore`.
+The username is the account that owns the credential, which can differ from
+the image's organization namespace. GitHub secrets cannot be read back and are
+never used as a credential store for local publishing.
+
+`--container-path web`, unavailable Docker access, a declined local publish,
+or absent credentials enters the browser sign-in, repository creation/verification,
+and push-guidance flow. Each acknowledged step is recorded in a reusable,
+credential-free JSON file under the ignored
+`.package-registry-manager/container-flows/` directory. Docker Hub's web UI
+cannot upload an image; it guides publication from another Docker-capable
+machine or CI. These walkthroughs report `incomplete` until a CLI run verifies
+publication. Authentication, build, push, and digest failures are reported
+without switching paths after a potentially partial publication.
+
+Use `--manual` to retain the previous Docker Hub CI-credential setup: repository
+creation, `DOCKERHUB_IMAGE` and `DOCKERHUB_USERNAME` variables, and scoped token
+management through gh-manager. This preserves existing setup workflows.
 
 ### GitHub Container Registry
 
-A `Dockerfile` with a workflow that pushes to `ghcr.io` is reported as a
-`ghcr` package. The plan reports when the workflow lacks the
-`packages: write` permission and links to the package page, where the package
-is connected to the repository after the first push. GHCR needs no stored
-secret because the workflow uses its own `GITHUB_TOKEN`.
+GHCR defaults to `--container-path oidc`, the trusted workflow route. Its
+walkthrough uses `docker/login-action` with `registry: ghcr.io`,
+`username: ${{ github.actor }}`, `password: ${{ secrets.GITHUB_TOKEN }}`, and
+`permissions: packages: write`. `GITHUB_TOKEN` is a job-scoped GitHub credential,
+not an OIDC token exchange; no long-lived registry PAT is provisioned. The flow
+records the workflow guidance and leaves publication unverified until a CLI
+verifies a push. Local GHCR publishing can be explicitly selected with
+`--container-path local` inside GitHub Actions, where `GITHUB_ACTIONS=true`,
+`GITHUB_ACTOR`, and `GITHUB_TOKEN` supply that ephemeral credential. Outside
+Actions it falls back to browser guidance rather than using a persistent PAT.
+`--manual` preserves the previous permission and package-linking walkthrough.
 
 ### Go modules
 

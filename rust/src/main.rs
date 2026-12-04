@@ -96,6 +96,9 @@ struct Args {
     #[arg(long, global = true)]
     offline: bool,
 
+    #[command(flatten)]
+    container: package_registry_manager::container_publish::ContainerOptions,
+
     #[command(subcommand)]
     command: Commands,
 }
@@ -123,7 +126,7 @@ enum Commands {
         #[arg(long)]
         package: Option<String>,
 
-        /// crates.io: create, use, and revoke the first-publish token by hand
+        /// Keep legacy container setup; crates.io: create, use, and revoke the first-publish token by hand
         /// instead of through the crates.io API.
         #[arg(long)]
         manual: bool,
@@ -172,7 +175,7 @@ enum Commands {
         #[arg(long, value_name = "APP", conflicts_with = "no_browser")]
         open_with: Option<String>,
 
-        /// crates.io: create, use, and revoke the first-publish token by hand
+        /// Keep legacy container setup; crates.io: create, use, and revoke the first-publish token by hand
         /// instead of through the crates.io API.
         #[arg(long)]
         manual: bool,
@@ -342,7 +345,7 @@ async fn main() -> Result<()> {
         (args.org, args.user) = default_scope::resolve().await;
     }
     if args.org.is_some() || args.user.is_some() {
-        return organization_cli::run(&args).await;
+        return Box::pin(organization_cli::run(&args)).await;
     }
     let repository = args
         .repository
@@ -408,6 +411,17 @@ async fn main() -> Result<()> {
             ..
         } => {
             let options = PlanOptions {
+                container: {
+                    let mut container = args.container.clone();
+                    container.docker_available = (container.path == "auto"
+                        || container.path.is_empty())
+                        && inspection.packages.iter().any(|package| {
+                            package.registry == Registry::DockerHub
+                                && (selected.is_empty() || selected.contains(&Registry::DockerHub))
+                        })
+                        && package_registry_manager::container_publish::probe_docker().await;
+                    container
+                },
                 migrate: false,
                 delete_token_secrets: args.delete_token_secrets,
                 rotate_token: None,
@@ -481,6 +495,17 @@ async fn main() -> Result<()> {
                 None => PathBuf::new(),
             };
             let options = PlanOptions {
+                container: {
+                    let mut container = args.container.clone();
+                    container.docker_available = (container.path == "auto"
+                        || container.path.is_empty())
+                        && inspection.packages.iter().any(|package| {
+                            package.registry == Registry::DockerHub
+                                && (selected.is_empty() || selected.contains(&Registry::DockerHub))
+                        })
+                        && package_registry_manager::container_publish::probe_docker().await;
+                    container
+                },
                 migrate: args.migrate,
                 delete_token_secrets: args.delete_token_secrets,
                 rotate_token: args.rotate_token.clone(),
@@ -752,6 +777,9 @@ fn output_plans(plans: &[SetupPlan], format: OutputFormat) -> Result<()> {
                         .map(|when| format!(" [when {when}]"))
                         .unwrap_or_default();
                     writeln!(output, "  {}. {}{when}", index + 1, step.title)?;
+                    if step.id == "publish-container" {
+                        writeln!(output, "     {}", step.description)?;
+                    }
                     if let Some(command) = &step.command {
                         let cwd = step
                             .cwd

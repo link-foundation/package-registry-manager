@@ -20,3 +20,6 @@ mod scan_reliability;
 mod scan_sidecars;
 
 mod version_plans;
+
+#[cfg(unix)]
+mod container_publish;

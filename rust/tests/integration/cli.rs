@@ -196,7 +196,8 @@ fn plan_reports_registry_state_in_json() {
         .as_array()
         .expect("steps")
         .iter()
-        .any(|step| step["id"] == "create-repository"));
+        .any(|step| step["id"] == "publish-container"
+            && matches!(step["container_path"].as_str(), Some("local" | "web"))));
 }
 
 #[test]

@@ -16,6 +16,8 @@ use crate::registry_state::Endpoints;
 #[derive(Debug, Clone, Default)]
 #[allow(clippy::struct_excessive_bools)] // Independent CLI choices, rather than exclusive states.
 pub struct PlanOptions {
+    /// Local container publishing and trusted workflow selection.
+    pub container: crate::container_publish::ContainerOptions,
     /// Convert workflow jobs to OIDC with token fallback, then verify publication.
     pub migrate: bool,
     /// Explicitly delete unused token secrets after verified OIDC publication.
@@ -40,8 +42,7 @@ pub struct PlanOptions {
     pub add_publish_job: bool,
     /// GitHub environment of the trusted publisher, overriding the detected one.
     pub publisher_environment: Option<String>,
-    /// crates.io: keep the manual first-publish token checklist instead of
-    /// the crates.io API (`--manual`).
+    /// Keep legacy container setup and crates.io's manual first-publish token checklist.
     pub manual: bool,
     /// Installed Python interpreters, when the CLI has probed them.
     pub python: Option<Vec<crate::python::PythonInterpreter>>,
@@ -97,6 +98,46 @@ fn base_plan(inspection: &Inspection, package: &Package, steps: Vec<SetupStep>) 
 }
 
 fn build_plan(inspection: &Inspection, package: &Package, options: &PlanOptions) -> SetupPlan {
+    if package.publishable
+        && matches!(package.registry, Registry::DockerHub | Registry::Ghcr)
+        && !options.manual
+    {
+        return match crate::container_publish::container_step(package, &options.container) {
+            Ok(step)
+                if options.bootstrap_ref.is_some() && step.details["container_path"] == "local" =>
+            {
+                SetupPlan {
+                    skipped_reason: Some(
+                        "Check out --ref before publishing a container locally".into(),
+                    ),
+                    ..base_plan(inspection, package, Vec::new())
+                }
+            }
+            Ok(step) => SetupPlan {
+                credential_policy: crate::credential_cycle::CredentialPolicy {
+                    description: if package.registry == Registry::DockerHub {
+                        "docker-hub: stored Docker credential or DOCKERHUB_TOKEN; no OIDC push authentication".into()
+                    } else {
+                        crate::credential_cycle::credential_policy(package.registry).description
+                    },
+                    ..crate::credential_cycle::credential_policy(package.registry)
+                },
+                package: Package {
+                    workflow: options
+                        .workflow
+                        .clone()
+                        .or_else(|| package.workflow.clone()),
+                    ..package.clone()
+                },
+                mode: (package.exists_on_registry == Some(false)).then_some(PlanMode::Bootstrap),
+                ..base_plan(inspection, package, vec![step])
+            },
+            Err(error) => SetupPlan {
+                skipped_reason: Some(error.to_string()),
+                ..base_plan(inspection, package, Vec::new())
+            },
+        };
+    }
     let Some(version_mode) = version_plan_mode(package).filter(|_| {
         package.publishable
             && !(package.registry == Registry::CratesIo && options.rotate_token.is_some())

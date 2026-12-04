@@ -29,6 +29,7 @@ mod bootstrap_session;
 mod browser_session;
 mod central_namespace;
 mod central_packagist_session;
+mod container_session;
 mod crates_session;
 mod credential_session;
 mod distribution_channel;
@@ -277,6 +278,9 @@ impl<'a> Session<'a> {
     }
 
     async fn run_step(&mut self, step: &SetupStep) -> Result<()> {
+        if step.id == "publish-container" {
+            return self.publish_container(step).await;
+        }
         if central_packagist_session::handles(step) {
             return self.run_central_packagist_step(step).await;
         }
