@@ -69,6 +69,8 @@ fn local_container_cli_uses_stored_helper_credentials_and_checks_the_digest() {
     );
     assert!(stdout.contains("verified digest sha256:"));
     assert!(!stdout.contains("stored-container-secret"));
+    assert!(stdout.contains("\"--username\" \"[redacted]\""));
+    assert!(!stdout.contains("\"--username\" \"publisher\""));
     let log = fs::read_to_string(root.path().join("container.jsonl")).unwrap();
     let commands: Vec<serde_json::Value> = log
         .lines()
@@ -82,6 +84,7 @@ fn local_container_cli_uses_stored_helper_credentials_and_checks_the_digest() {
         2
     );
     assert!(commands.iter().any(|entry| entry["args"][0] == "login"
+        && entry["args"][3] == "publisher"
         && entry["args"]
             .as_array()
             .unwrap()

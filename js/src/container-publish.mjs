@@ -215,9 +215,11 @@ export async function runContainerPublish(session, step) {
   const host = plan.registry === "ghcr" ? "ghcr.io" : "docker.io";
   const image = `${host}/${plan.package.name}`;
   const ref = `${image}:${step.container_tag}`;
-  const run = async (args, input = "") => {
+  const clean = (text) =>
+    String(text ?? "").replaceAll(credential.secret, "[redacted]");
+  const run = async (args) => {
     log(`$ docker ${args.map((arg) => JSON.stringify(arg)).join(" ")}`);
-    // Login output is captured and redacted. Build/push output streams and only a bounded tail is retained.
+    // Build/push output streams and only a bounded tail is retained.
     let pending = "";
     const output = (chunk, finish = false) => {
       pending += chunk;
@@ -240,14 +242,11 @@ export async function runContainerPublish(session, step) {
       {
         cwd: options.repository,
         env: options.env,
-        input,
-        output: args[0] === "login" ? undefined : output,
+        output,
       },
     );
     output("", true);
-    const clean = (text) =>
-      String(text ?? "").replaceAll(credential.secret, "[redacted]");
-    if (args[0] === "login" || options.containerRun) {
+    if (options.containerRun) {
       log(clean(result.stdout) + clean(result.stderr));
     }
     if (result.code !== 0) {
@@ -256,10 +255,28 @@ export async function runContainerPublish(session, step) {
     return `${result.stdout}${result.stderr}`;
   };
   try {
-    await run(
-      ["login", host, "--username", credential.username, "--password-stdin"],
-      `${credential.secret}\n`,
+    // Authentication arguments never enter the general command logger.
+    log(
+      `$ docker "login" ${JSON.stringify(host)} "--username" "[redacted]" "--password-stdin"`,
     );
+    const login = await (options.containerRun ?? containerRun)(
+      "docker",
+      ["login", host, "--username", credential.username, "--password-stdin"],
+      {
+        cwd: options.repository,
+        env: options.env,
+        input: `${credential.secret}\n`,
+      },
+    );
+    log(
+      (clean(login.stdout) + clean(login.stderr)).replaceAll(
+        credential.username,
+        "[redacted]",
+      ),
+    );
+    if (login.code !== 0) {
+      throw new Error(`docker login exited with status ${login.code}`);
+    }
     await run([
       "build",
       "--file",

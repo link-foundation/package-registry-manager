@@ -468,7 +468,8 @@ verification. `--container-context DIR` changes the repository-relative build
 context. `--container-tag` defaults to the detected version or `latest`;
 `--container-latest` explicitly adds the `latest` alias to a versioned publish.
 No alias is added without that option, so prereleases do not replace it by default.
-Commands and output are shown; credentials are redacted and never placed in argv.
+Commands and output are shown; the login username is masked in logs, and the
+password or token is redacted and passed through stdin rather than argv.
 The output buffer retains only a bounded tail while streaming command output.
 Check out a branch before publishing it locally; combining local publishing with
 `--ref` is rejected so the CLI cannot build a different checkout by accident.

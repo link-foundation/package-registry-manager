@@ -41,7 +41,10 @@ impl Session<'_> {
         let tag = step.details["container_tag"].as_str().unwrap_or("latest");
         let context = step.details["container_context"].as_str().unwrap_or(".");
         let reference = format!("{image}:{tag}");
-        self.docker(
+        // Authentication arguments never enter the general command logger.
+        println!("$ docker \"login\" {host:?} \"--username\" \"[redacted]\" \"--password-stdin\"");
+        let login = container_command(
+            "docker",
             &[
                 "login",
                 host,
@@ -49,10 +52,20 @@ impl Session<'_> {
                 &credential.username,
                 "--password-stdin",
             ],
+            Some(self.options.repository),
             &format!("{}\n", credential.secret),
-            &credential.secret,
+            None,
         )
         .await?;
+        println!(
+            "{}",
+            format!("{}{}", login.stdout, login.stderr)
+                .replace(&credential.secret, "[redacted]")
+                .replace(&credential.username, "[redacted]")
+        );
+        if !login.success {
+            bail!("docker login failed");
+        }
         self.docker(
             &[
                 "build",
@@ -110,19 +123,15 @@ impl Session<'_> {
                 .collect::<Vec<_>>()
                 .join(" ")
         );
-        let login = args[0] == "login";
         let output = container_command(
             "docker",
             args,
             Some(self.options.repository),
             input,
-            if login { None } else { Some(secret) },
+            Some(secret),
         )
         .await?;
         let combined = format!("{}{}", output.stdout, output.stderr);
-        if login {
-            println!("{}", combined.replace(secret, "[redacted]"));
-        }
         if !output.success {
             bail!("docker {} failed", args[0]);
         }

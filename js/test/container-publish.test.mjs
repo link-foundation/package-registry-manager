@@ -89,7 +89,7 @@ test("local publishing logs commands, uses stdin, and compares remote digests fo
       repository: ".",
       yes: true,
       env: {
-        DOCKERHUB_USERNAME: "publisher",
+        DOCKERHUB_USERNAME: "private-login-id",
         DOCKERHUB_TOKEN: "private-value",
       },
       containerRun: async (program, args, options) => {
@@ -101,7 +101,9 @@ test("local publishing logs commands, uses stdin, and compares remote digests fo
               ? `digest: ${digest}\n`
               : args[0] === "buildx"
                 ? digest
-                : "private-value\n",
+                : args[0] === "login"
+                  ? "private-login-id private-value\n"
+                  : "private-value\n",
           stderr: "",
         };
       },
@@ -115,9 +117,12 @@ test("local publishing logs commands, uses stdin, and compares remote digests fo
   );
   const login = calls.find((call) => call.args[0] === "login");
   assert.equal(login.options.input, "private-value\n");
+  assert.equal(login.args[3], "private-login-id");
   assert.ok(login.args.includes("--password-stdin"));
   assert.ok(!JSON.stringify(login.args).includes("private-value"));
   assert.ok(!lines.join("\n").includes("private-value"));
+  assert.ok(!lines.join("\n").includes("private-login-id"));
+  assert.ok(lines.join("\n").includes('"--username" "[redacted]"'));
   assert.equal(session.outcome.status, "published");
   assert.equal(session.outcome.digest, digest);
   assert.deepEqual(calls.find((call) => call.args[0] === "build").args, [

@@ -38,6 +38,11 @@ helper retrieval, both tags, digest mismatch failure, and output redaction acros
 writes. Experiments do not perform live registry uploads. The real browser UI is
 unchanged; existing sign-in/opening machinery handles the recorded URLs.
 
+CodeQL's clear-text logging review identified the Docker login username in
+command logs. Authentication now bypasses the general command logger in both
+ports. Its displayed command masks the username; tests assert that the original
+username still reaches Docker and that the masked command reaches the log.
+
 ## Assumptions
 
 - Use the repository root as build context unless explicitly overridden; a nested
