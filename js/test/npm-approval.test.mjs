@@ -191,7 +191,7 @@ test("a locked screen pauses approval clicks until the Mac is unlocked", async (
   });
   assert.equal(result, "the browser approval deadline elapsed");
   assert.equal(clicks, 1);
-  assert.equal(focused, 1);
+  assert.equal(focused, 2);
   assert.deepEqual(messages, [
     "The screen is locked; waiting for you to unlock it before continuing.",
     "Screen unlocked; continuing.",
@@ -348,4 +348,30 @@ test("a Cloudflare human check is reported and pauses the deadline", async () =>
     "  Human check passed; continuing.",
     '  Clicked "Use security key" on https://www.npmjs.com/auth/cli/x; approve with Touch ID or your security key.',
   ]);
+});
+
+test("clicks the security key again after the Mac is unlocked", async () => {
+  const clicks = [];
+  const locks = [false, true, false];
+  let reads = 0;
+  const page = {
+    evaluate: async () => ({
+      url: "https://www.npmjs.com/auth/cli/x",
+      key: true,
+      keyLabel: "Use security key",
+      cooldown: null,
+    }),
+    click: async (selector) => clicks.push(selector),
+  };
+  const messages = [];
+  const outcome = await watchNpmApproval(page, {
+    pollIntervalMs: 1,
+    timeoutMs: 60,
+    locked: async () => locks[Math.min(reads++, locks.length - 1)] ?? false,
+    focus: async () => {},
+    log: (message) => messages.push(message),
+  });
+  assert.equal(outcome, "the browser approval deadline elapsed");
+  assert.equal(clicks.length, 2);
+  assert.ok(messages.includes("Screen unlocked; continuing."));
 });

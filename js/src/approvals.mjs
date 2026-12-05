@@ -55,9 +55,12 @@ export function expiredApproval(result) {
  */
 export async function withFreshLinks(
   attempt,
-  { attempts = APPROVAL_ATTEMPTS, log = console.log } = {},
+  { attempts = APPROVAL_ATTEMPTS, log = console.log, ready } = {},
 ) {
   for (let number = 1; ; number += 1) {
+    // Do not spend a short-lived link while the Mac is locked and cannot
+    // show the passkey prompt.
+    await ready?.();
     const result = await attempt();
     if (result.code === 0 || result.trustStored) {
       return result;

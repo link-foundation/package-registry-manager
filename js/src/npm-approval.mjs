@@ -72,13 +72,20 @@ export async function watchNpmApproval(
   while (!signal?.aborted) {
     const started = Date.now();
     // A locked Mac cannot approve anything; wait instead of clicking blindly.
-    deadline += await waitForScreenUnlock({
+    const lockedFor = await waitForScreenUnlock({
       signal,
       log,
       pollMs: pollIntervalMs,
       locked,
       focus,
     });
+    deadline += lockedFor;
+    if (lockedFor > 0) {
+      // The unlock may have dismissed the passkey prompt; click it again.
+      requestedKey = false;
+      retried = false;
+      clickedAt = 0;
+    }
     const state = await page.evaluate(npmApprovalState).catch(() => null);
     if (signal?.aborted) {
       break;
@@ -106,6 +113,8 @@ export async function watchNpmApproval(
     if (!requestedKey && state?.cooldown === false) {
       await page.click(COOLDOWN, { timeout: 1_000 }).catch(() => {});
     } else if (!requestedKey && state?.key) {
+      // Raise the browser so the passkey prompt is visible when it opens.
+      await focus?.();
       // A click can start navigation before its driver acknowledgement arrives.
       requestedKey = true;
       const clicked = await page.click(KEY, { timeout: 1_000 }).then(

@@ -223,6 +223,7 @@ test("CDP reuses a working npm tab and closes duplicate npm tabs", async () => {
     await page.goto("https://www.npmjs.com/auth/cli/fresh");
     await page.close();
     assert.deepEqual(calls, [
+      ["close", "https://example.com"],
       ["close", npm],
       ["navigate", npm, "https://www.npmjs.com/auth/cli/fresh"],
       ["detach"],

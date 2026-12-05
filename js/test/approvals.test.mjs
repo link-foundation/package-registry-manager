@@ -180,3 +180,15 @@ test("opens a link in a chosen application without a shell", () => {
     /non-web URL/,
   );
 });
+
+test("waits to unlock before starting each short-lived link", async () => {
+  const ready = [];
+  const results = [{ code: null, legacyLogin: true }, { code: 0 }];
+  let calls = 0;
+  const result = await withFreshLinks(async () => results[calls++], {
+    log: () => {},
+    ready: async () => ready.push(calls),
+  });
+  assert.deepEqual(result, { code: 0 });
+  assert.deepEqual(ready, [0, 1]);
+});

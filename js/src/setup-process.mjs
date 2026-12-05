@@ -11,6 +11,7 @@ import {
 } from "./auth-urls.mjs";
 import { closeNativeTab, driveNativeSignIn } from "./native-browser.mjs";
 import { watchNpmApproval } from "./npm-approval.mjs";
+import { waitForScreenUnlock } from "./session-lock.mjs";
 
 /** A trusted publisher in `npm trust list` output, human-readable or JSON. */
 const LISTED_PUBLISHER = /^\s*(?:id|type|file):\s*\S|"(?:id|type|file)"\s*:/m;
@@ -49,8 +50,17 @@ export async function runProcess(session, step, mirror, extra) {
       trustCreate,
       onUrl: (url, kind, signal) => session.openLink(url, kind, signal),
     });
-  // npm's links expire after about 5 minutes; ask npm for a fresh one.
-  const result = await (npm ? withFreshLinks(run) : run());
+  // npm's links expire after about 5 minutes; ask npm for a fresh one, but
+  // only start the window once the Mac is unlocked and can show the prompt.
+  const result = await (npm
+    ? withFreshLinks(run, {
+        ready: () =>
+          waitForScreenUnlock({
+            log: console.log,
+            focus: () => session.activateBrowser?.(),
+          }),
+      })
+    : run());
   return result.trustStored ? { ...result, code: 0 } : result;
 }
 

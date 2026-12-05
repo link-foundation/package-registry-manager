@@ -252,13 +252,18 @@ export async function driveNativeSignIn(
   while (!signal?.aborted) {
     const started = Date.now();
     // A locked Mac cannot approve anything; wait instead of pressing blindly.
-    deadline += await waitForScreenUnlock({
+    const lockedFor = await waitForScreenUnlock({
       signal,
       log,
       pollMs: pollIntervalMs,
       locked,
       focus: () => focusBrowser(app, run),
     });
+    deadline += lockedFor;
+    if (lockedFor > 0) {
+      // The unlock may have dismissed the security-key prompt; press again.
+      requestedKey = false;
+    }
     const result = await run(tabScript(app, prefix, PAGE_STATE));
     const parsed = readStateResult(result);
     if (parsed.unsupported) {

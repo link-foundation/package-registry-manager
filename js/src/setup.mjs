@@ -868,7 +868,18 @@ export class SetupSession {
       }
       return;
     }
-    await (await this.visiblePage()).goto(url);
+    const page = await this.visiblePage();
+    try {
+      await page.goto(url);
+    } catch (error) {
+      // A browser closed during navigation must not swallow the link.
+      if (!this.automation?.closed?.()) {
+        throw error;
+      }
+      await this.automation.close().catch(() => {});
+      this.automation = null;
+      await (await this.visiblePage()).goto(url);
+    }
   }
 
   /**
@@ -903,6 +914,10 @@ export class SetupSession {
 
   /** Bring authentication and approval work into a visible browser. */
   async visiblePage() {
+    if (this.automation?.closed?.()) {
+      await this.automation.close().catch(() => {});
+      this.automation = null;
+    }
     if (this.automation?.headless) {
       await this.automation.close();
       this.automation = null;

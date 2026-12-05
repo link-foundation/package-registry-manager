@@ -153,11 +153,7 @@ async function reuseNpmPage(foreground) {
   const working = npmPages.includes(foreground)
     ? foreground
     : (npmPages[0] ?? foreground);
-  for (const page of npmPages) {
-    if (page !== working) {
-      await page.close().catch(() => {});
-    }
-  }
+  // The caller closes the other tabs after choosing the one to keep.
   await working.bringToFront?.().catch(() => {});
   return working;
 }
@@ -225,6 +221,8 @@ export async function connectAutomation(
   try {
     if (endpoint) {
       page = await reuseNpmPage(page);
+      // A dedicated profile may keep tabs from an interrupted run; leave one.
+      await closeExtraPages(page);
     } else {
       if (!browser.attach) {
         await rememberEndpoint(profile, connection.remoteDebuggingPort).catch(
@@ -255,6 +253,16 @@ export async function connectAutomation(
     evaluate: (script) => page.evaluate(script),
     url: () => page.url(),
     pages: () => page.context().pages(),
+    closed: () => Boolean(page.isClosed?.()),
+    async closePage() {
+      // Keep the single tab and its browser; blank it so the next sign-in
+      // link reuses the same tab instead of piling up tabs per attempt.
+      if (typeof page.goto !== "function") {
+        return;
+      }
+      await page.goto("about:blank").catch(() => {});
+      await page.bringToFront?.().catch(() => {});
+    },
     close,
     async clearCookies(names) {
       for (const name of names) {
