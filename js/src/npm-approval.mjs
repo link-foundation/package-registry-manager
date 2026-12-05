@@ -5,6 +5,7 @@ import {
   CHALLENGE_PASSED,
   CHALLENGE_SHOWING,
   CHALLENGE_SNIPPET,
+  HUMAN_CHECK_PENDING,
 } from "./challenge.mjs";
 import { cachedLockReader, waitForScreenUnlock } from "./session-lock.mjs";
 
@@ -172,5 +173,7 @@ export async function watchNpmApproval(
     }
     await delay(pollIntervalMs, undefined, { signal }).catch(() => {});
   }
-  return undefined;
+  // The link ended while the check was still up: a fresh link would only add
+  // another request to the same blocked profile.
+  return sawChallenge ? HUMAN_CHECK_PENDING : undefined;
 }

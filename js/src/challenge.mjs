@@ -37,3 +37,11 @@ export const CHALLENGE_SNIPPET = `
 export const CHALLENGE_SHOWING =
   "  Cloudflare human check is showing; complete it in the browser window.";
 export const CHALLENGE_PASSED = "  Human check passed; continuing.";
+
+/**
+ * Returned when the approval link ended while a human check was still showing.
+ * Asking npm for another link then is what turns one check into a block, so
+ * the caller must stop and let the person finish the check first.
+ */
+export const HUMAN_CHECK_PENDING =
+  "the browser is showing a human check; complete it in the browser window and re-run";

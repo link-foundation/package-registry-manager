@@ -105,8 +105,9 @@ currently shares its release version with the Rust implementation.
   instead of failing with `npm exited with status 1` (#9).
 - npm's "Performing security verification" managed challenge is recognized as a
   human check, so the approval loop waits for it instead of letting the link
-  expire and asking npm for another one. Repeated requests from one profile
-  made npm show the check more often.
+  expire. If the link still ends while the check is up, setup stops and asks to
+  finish the check and re-run; it never requests another link from a challenged
+  profile, because those repeated requests made npm show the check more often.
 
 - `plan` no longer emits setup steps or a trusted publisher for unpublishable
   packages; they appear with `"steps": []` and a `skipped_reason`, and `setup`

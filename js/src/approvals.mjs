@@ -3,6 +3,8 @@
  * tool recognizes an expired one, and how often it asks npm for a fresh one.
  */
 
+import { HUMAN_CHECK_PENDING } from "./challenge.mjs";
+
 /** How long npm keeps a web login or approval session open. */
 export const APPROVAL_WINDOW_MS = 5 * 60_000;
 /** How many links the tool requests before it gives up on one step. */
@@ -67,6 +69,11 @@ export async function withFreshLinks(
     }
     const expired = expiredApproval(result);
     const pageFailure = result.approvalPageFailure;
+    if (pageFailure === HUMAN_CHECK_PENDING) {
+      // The profile is already being challenged; another link request is what
+      // makes npm escalate the check. Stop and wait for the person instead.
+      throw new Error(pageFailure);
+    }
     const reason =
       pageFailure ??
       expired ??

@@ -6,7 +6,7 @@ import test from "node:test";
 
 import { withFreshLinks } from "../src/approvals.mjs";
 import { runInteractive } from "../src/auth-urls.mjs";
-import { CHALLENGE_TEXT } from "../src/challenge.mjs";
+import { CHALLENGE_TEXT, HUMAN_CHECK_PENDING } from "../src/challenge.mjs";
 import { npmApprovalState, watchNpmApproval } from "../src/npm-approval.mjs";
 import { openLink } from "../src/setup-process.mjs";
 
@@ -402,4 +402,40 @@ test("the managed security-verification page counts as a human check", () => {
   ]) {
     assert.ok(!CHALLENGE_TEXT.test(text), text);
   }
+});
+
+test("a link that ends during a human check is not replaced with a new one", async () => {
+  const controller = new globalThis.AbortController();
+  const page = {
+    evaluate: async () => ({ challenge: true }),
+    click: async () => {},
+  };
+  setTimeout(() => controller.abort(), 20);
+  const outcome = await watchNpmApproval(page, {
+    signal: controller.signal,
+    pollIntervalMs: 1,
+    locked: async () => false,
+    log: () => {},
+    snapshot: async () => {},
+  });
+  assert.equal(outcome, HUMAN_CHECK_PENDING);
+});
+
+test("a pending human check stops the fresh-link retries", async () => {
+  let attempts = 0;
+  await assert.rejects(
+    withFreshLinks(
+      async () => {
+        attempts += 1;
+        return {
+          code: 1,
+          approvalLink: true,
+          approvalPageFailure: HUMAN_CHECK_PENDING,
+        };
+      },
+      { log: () => {} },
+    ),
+    /human check/,
+  );
+  assert.equal(attempts, 1);
 });
