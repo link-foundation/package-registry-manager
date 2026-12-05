@@ -8,13 +8,20 @@ export const CHALLENGE_SELECTORS = Object.freeze([
   "#challenge-form",
   "#challenge-stage",
   "#cf-challenge-running",
+  "#cf-please-wait",
+  "#challenge-error-text",
   'input[name="cf-turnstile-response"]',
   ".cf-browser-verification",
 ]);
 
-/** Body text Cloudflare shows while it verifies the browser. */
+/**
+ * Body text Cloudflare shows while it verifies the browser. npm uses the
+ * managed challenge whose heading is "Performing security verification" and
+ * whose body says it "verifies you are not a bot"; other sites use the
+ * "Just a moment" or "Checking your browser" interstitials.
+ */
 export const CHALLENGE_TEXT =
-  /verify (?:you are|that you are) human|checking your browser|just a moment|enable javascript and cookies to continue|attention required/i;
+  /performing security verification|verif(?:y|ies|ying) (?:that )?(?:you are|you're) (?:a )?human|verif(?:y|ies|ying) you are not a bot|checking your browser|just a moment|enable javascript and cookies to continue|attention required/i;
 
 /**
  * A snippet for the page-state scripts: defines `challenge` from the selectors

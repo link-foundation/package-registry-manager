@@ -2,8 +2,8 @@
   const text = document.body ? document.body.innerText : '';
   
   const challenge =
-    ["iframe[src*=\"challenges.cloudflare.com\"]","#challenge-form","#challenge-stage","#cf-challenge-running","input[name=\"cf-turnstile-response\"]",".cf-browser-verification"].some((selector) => document.querySelector(selector)) ||
-    /verify (?:you are|that you are) human|checking your browser|just a moment|enable javascript and cookies to continue|attention required/i.test(document.body?.innerText ?? '');
+    ["iframe[src*=\"challenges.cloudflare.com\"]","#challenge-form","#challenge-stage","#cf-challenge-running","#cf-please-wait","#challenge-error-text","input[name=\"cf-turnstile-response\"]",".cf-browser-verification"].some((selector) => document.querySelector(selector)) ||
+    /performing security verification|verif(?:y|ies|ying) (?:that )?(?:you are|you're) (?:a )?human|verif(?:y|ies|ying) you are not a bot|checking your browser|just a moment|enable javascript and cookies to continue|attention required/i.test(document.body?.innerText ?? '');
 
   const failure = /something went wrong/i.test(text)
     ? 'the approval page reported Something went wrong'

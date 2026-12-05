@@ -103,6 +103,10 @@ currently shares its release version with the Rust implementation.
 - When a web login is not completed and npm falls back to its legacy
   `Username:` prompt, setup stops npm and says to re-run for a fresh login link
   instead of failing with `npm exited with status 1` (#9).
+- npm's "Performing security verification" managed challenge is recognized as a
+  human check, so the approval loop waits for it instead of letting the link
+  expire and asking npm for another one. Repeated requests from one profile
+  made npm show the check more often.
 
 - `plan` no longer emits setup steps or a trusted publisher for unpublishable
   packages; they appear with `"steps": []` and a `skipped_reason`, and `setup`

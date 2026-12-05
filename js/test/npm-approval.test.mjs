@@ -6,6 +6,7 @@ import test from "node:test";
 
 import { withFreshLinks } from "../src/approvals.mjs";
 import { runInteractive } from "../src/auth-urls.mjs";
+import { CHALLENGE_TEXT } from "../src/challenge.mjs";
 import { npmApprovalState, watchNpmApproval } from "../src/npm-approval.mjs";
 import { openLink } from "../src/setup-process.mjs";
 
@@ -380,4 +381,25 @@ test("clicks the security key again after the Mac is unlocked", async () => {
   assert.equal(outcome, "the browser approval deadline elapsed");
   assert.equal(clicks.length, 2);
   assert.ok(messages.includes("Screen unlocked; continuing."));
+});
+
+test("the managed security-verification page counts as a human check", () => {
+  for (const text of [
+    "Performing security verification\nThis website uses a security service to protect against bots and malicious attacks. It verifies you are not a bot.",
+    "Verify you are human",
+    "Verifying that you are human",
+    "Checking your browser before accessing npmjs.com",
+    "Just a moment...",
+    "Enable JavaScript and cookies to continue",
+    "Attention Required! | Cloudflare",
+  ]) {
+    assert.ok(CHALLENGE_TEXT.test(text), text);
+  }
+  for (const text of [
+    "Please verify your email address",
+    "Verified publisher",
+    "Verify your two-factor authentication code",
+  ]) {
+    assert.ok(!CHALLENGE_TEXT.test(text), text);
+  }
 });
