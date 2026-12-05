@@ -201,6 +201,7 @@ test("a locked screen pauses approval clicks until the Mac is unlocked", async (
 
 test("a failed link closes its tab before the retry opens another", async () => {
   let closed = 0;
+  const snapshots = [];
   const session = {
     options: {},
     automation: {
@@ -208,6 +209,7 @@ test("a failed link closes its tab before the retry opens another", async () => 
         failure: "the approval page reported Something went wrong",
       }),
       click: async () => true,
+      snapshot: async ({ reason }) => snapshots.push(reason),
     },
     open: async () => {},
     submitPrefilledSignIn: async () => undefined,
@@ -224,6 +226,7 @@ test("a failed link closes its tab before the retry opens another", async () => 
   );
   assert.equal(result, "the approval page reported Something went wrong");
   assert.equal(closed, 1);
+  assert.deepEqual(snapshots, ["failure"]);
 });
 
 test("the native sign-in tab is closed after a successful sign-in", async () => {
@@ -335,14 +338,17 @@ test("a Cloudflare human check is reported and pauses the deadline", async () =>
     click: async (selector) => clicks.push(selector),
   };
   const messages = [];
+  const snapshots = [];
   const outcome = await watchNpmApproval(page, {
     timeoutMs: 40,
     pollIntervalMs: 1,
     locked: async () => false,
     log: (message) => messages.push(message),
+    snapshot: async (reason) => snapshots.push(reason),
   });
   assert.equal(outcome, "the browser approval deadline elapsed");
   assert.deepEqual(clicks, ["[data-prm-npm-security-key]"]);
+  assert.deepEqual(snapshots, ["challenge", "deadline"]);
   assert.deepEqual(messages, [
     "  Cloudflare human check is showing; complete it in the browser window.",
     "  Human check passed; continuing.",

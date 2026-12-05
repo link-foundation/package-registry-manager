@@ -55,6 +55,7 @@ export async function watchNpmApproval(
     pollIntervalMs = 500,
     log = console.log,
     focus,
+    snapshot,
     locked = cachedLockReader(),
   } = {},
 ) {
@@ -69,6 +70,18 @@ export async function watchNpmApproval(
   let sawChallenge = false;
   let clickedAt = 0;
   let retried = false;
+  const captured = new Set();
+  // One text snapshot per reason per attempt; it is the readable record of a
+  // stalled page when the screenshot-free run is reviewed later.
+  const capture = async (reason) => {
+    if (!snapshot || captured.has(reason)) {
+      return;
+    }
+    captured.add(reason);
+    await Promise.resolve()
+      .then(() => snapshot(reason))
+      .catch((error) => log(`  Could not snapshot the page: ${error.message}`));
+  };
   while (!signal?.aborted) {
     const started = Date.now();
     // A locked Mac cannot approve anything; wait instead of clicking blindly.
@@ -91,12 +104,14 @@ export async function watchNpmApproval(
       break;
     }
     if (state?.failure) {
+      await capture("failure");
       return state.failure;
     }
     if (state?.challenge) {
       if (!sawChallenge) {
         sawChallenge = true;
         log(CHALLENGE_SHOWING);
+        await capture("challenge");
         await focus?.();
       }
       // A human needs time to pass the check; do not spend the approval
@@ -152,6 +167,7 @@ export async function watchNpmApproval(
       }
     }
     if (Date.now() >= deadline) {
+      await capture("deadline");
       return "the browser approval deadline elapsed";
     }
     await delay(pollIntervalMs, undefined, { signal }).catch(() => {});

@@ -118,6 +118,9 @@ export async function openLink(
     outcome = await watchNpmApproval(session.automation, {
       signal: active,
       focus: () => session.activateBrowser?.(),
+      snapshot: session.automation.snapshot
+        ? (reason) => session.automation.snapshot({ reason })
+        : undefined,
     });
   } finally {
     link.abort();

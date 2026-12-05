@@ -7,6 +7,11 @@ currently shares its release version with the Rust implementation.
 
 ### Added
 
+- A sign-in page that shows a Cloudflare check, fails, or reaches the approval
+  deadline is saved as a text-only Links Notation snapshot (URL, checkpoint
+  metadata, and visible text without a screenshot) under
+  `package-registry-manager-diagnostics` or `PRM_DIAGNOSTICS_DIR`, so a stalled
+  approval can be read from the log without another browser tab or a screenshot.
 - `status` reports the newest release workflow run (including tag-dispatched
   publishes), its active and failed jobs, the release version, and each
   package's expected and latest registry version. It supports `--run`, `--wait`,

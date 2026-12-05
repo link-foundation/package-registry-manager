@@ -19,6 +19,7 @@ import {
 import { assertDedicatedProfile } from "./browser-catalogue.mjs";
 
 import { snapshotBrowser } from "./browser-options.mjs";
+import { capturePageLinks } from "./page-diagnosis.mjs";
 import { defaultBrowserProfile, ensureProfileIgnored } from "./profile.mjs";
 import { IMPORT_CHOICES, migrationFor } from "./sign-in-import.mjs";
 
@@ -254,6 +255,9 @@ export async function connectAutomation(
     url: () => page.url(),
     pages: () => page.context().pages(),
     closed: () => Boolean(page.isClosed?.()),
+    // A text-only Links Notation snapshot, for diagnosing a page that will not
+    // progress without a screenshot.
+    snapshot: (options) => capturePageLinks(page, options),
     async closePage() {
       // Keep the single tab and its browser; blank it so the next sign-in
       // link reuses the same tab instead of piling up tabs per attempt.
