@@ -95,6 +95,11 @@ currently shares its release version with the Rust implementation.
 
 ### Fixed
 
+- Publisher detection follows npm commands hidden behind an arrow helper such as
+  `const run = (command, args) => spawnSync(command, args)` and a defaulted
+  callback parameter, including an argument vector stored in a local variable,
+  so repositories using that wrapper (such as `claude-profiles`) get their
+  trusted publisher attached instead of a false "no workflow publishes" plan.
 - A browser profile inside a Git work tree gets a `.gitignore` containing `*`
   before the browser starts, and setup refuses to continue if Git still does
   not ignore it or already tracks files in it. A profile left in

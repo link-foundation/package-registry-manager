@@ -149,6 +149,68 @@ test("finds the job that publishes to npm through a script (#16)", async () => {
   );
 });
 
+test("follows an arrow helper that hides the npm command", async () => {
+  const root = await repository({
+    "package.json": '{"name": "tool", "version": "1.0.0"}\n',
+    "scripts/publish-to-npm.mjs": [
+      'import { spawnSync } from "node:child_process";',
+      "const runCommand = (command, args) =>",
+      '  spawnSync(command, args, { encoding: "utf8" });',
+      "function publish({ run = runCommand } = {}) {",
+      '  const args = ["publish", "--access", "public", "--provenance"];',
+      '  return run("npm", args);',
+      "}",
+      "publish();",
+      "",
+    ].join("\n"),
+    ".github/workflows/release.yml": [
+      "on: push",
+      "jobs:",
+      "  release:",
+      "    permissions:",
+      "      contents: write",
+      "      id-token: write",
+      "    steps:",
+      "      - run: node scripts/publish-to-npm.mjs",
+      "",
+    ].join("\n"),
+  });
+  const inspection = await inspectRepository(root);
+  const npm = inspection.packages.find((item) => item.registry === "npm");
+  assert.equal(npm.workflow, "release.yml");
+  assert.deepEqual(npm.workflow_jobs, ["release"]);
+});
+
+test("does not treat a view command as publishing through a helper", async () => {
+  const root = await repository({
+    "package.json": '{"name": "tool", "version": "1.0.0"}\n',
+    "scripts/publish-to-npm.mjs": [
+      'import { spawnSync } from "node:child_process";',
+      "const runCommand = (command, args) => spawnSync(command, args);",
+      "function check({ run = runCommand } = {}) {",
+      '  const args = ["view", "tool", "version"];',
+      '  return run("npm", args);',
+      "}",
+      "check();",
+      "",
+    ].join("\n"),
+    ".github/workflows/release.yml": [
+      "on: push",
+      "jobs:",
+      "  release:",
+      "    permissions:",
+      "      contents: write",
+      "      id-token: write",
+      "    steps:",
+      "      - run: node scripts/publish-to-npm.mjs",
+      "",
+    ].join("\n"),
+  });
+  const inspection = await inspectRepository(root);
+  const npm = inspection.packages.find((item) => item.registry === "npm");
+  assert.equal(npm.workflow, undefined);
+});
+
 test("recognizes default-on crates OIDC with an opt-out token fallback (#797)", async () => {
   const root = await repository({
     "rust/Cargo.toml": '[package]\nname = "tool"\nversion = "1.0.0"\n',
