@@ -17,7 +17,11 @@ function buildPush(lines) {
     if (/^\s*-?\s*uses\s*:\s*['"]?docker\/build-push-action@/.test(line)) {
       building = true;
     }
-    if (building && /^\s*push\s*:\s*true\b/.test(line)) {
+    if (
+      building &&
+      (/^\s*push\s*:\s*true\b/.test(line) ||
+        /\bpush(?:-by-digest)?\s*=\s*true\b/.test(line))
+    ) {
       return true;
     }
   }

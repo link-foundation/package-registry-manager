@@ -7,6 +7,12 @@ currently shares its release version with the Rust implementation.
 
 ### Added
 
+- Docker Hub OIDC connections are detected from `DOCKERHUB_OIDC_CONNECTIONID`
+  and `id-token: write`, reported as `oidc-only` or `oidc-with-token-fallback`,
+  and selectable with `--container-path oidc`. Manual setup guides creating the
+  connection and storing the connection ID; the image name is read from
+  `DOCKERHUB_IMAGE`, and build-push-action `outputs: ...,push=true` counts as a
+  push (such as `router`'s multi-architecture release).
 - A sign-in page that shows a Cloudflare check, fails, or reaches the approval
   deadline is saved as a text-only Links Notation snapshot (URL, checkpoint
   metadata, and visible text without a screenshot) under
@@ -95,6 +101,9 @@ currently shares its release version with the Rust implementation.
 
 ### Fixed
 
+- Workflow scoping counts only publishable manifests, so a crate published by a
+  root-level script is still detected when the repository also has a
+  non-publishable sibling crate (`publish = false`), as in `router`.
 - Publisher detection follows npm commands hidden behind an arrow helper such as
   `const run = (command, args) => spawnSync(command, args)` and a defaulted
   callback parameter, including an argument vector stored in a local variable,

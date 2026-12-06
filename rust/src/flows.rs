@@ -748,10 +748,48 @@ pub fn docker_hub_flow(package: &Package, context: &FlowContext<'_>) -> Vec<Setu
         )
         .cwd("."),
     ];
-    steps.extend(crate::credential_cycle::credential_steps(
-        Registry::DockerHub,
-        "DOCKERHUB_TOKEN",
-    ));
+    let oidc = package
+        .publishing_policy
+        .as_deref()
+        .is_some_and(|policy| policy.starts_with("oidc"));
+    if oidc {
+        let slug = context.slug.as_deref().unwrap_or("this repository");
+        steps.push(
+            step(
+                "create-dockerhub-oidc",
+                "Create a Docker Hub OIDC connection",
+                StepKind::Manual,
+                format!(
+                    "In Docker Home, open the {namespace} organization, then Identity & auth, OIDC connections, and create a connection whose ruleset allows {slug} to publish to {name}. Copy the connection ID."
+                ),
+            )
+            .url("https://docs.docker.com/security/authentication/oidc-connections/create-manage/"),
+        );
+        steps.push(
+            step(
+                "set-dockerhub-oidc-variable",
+                "Set DOCKERHUB_OIDC_CONNECTIONID",
+                StepKind::Manual,
+                format!(
+                    "Store the connection ID as a repository variable: gh variable set DOCKERHUB_OIDC_CONNECTIONID --body <connection-id>{}. The workflow exchanges it for a short-lived Docker Hub token; DOCKERHUB_TOKEN stays only as fallback.",
+                    context
+                        .slug
+                        .as_deref()
+                        .map_or_else(String::new, |slug| format!(" --repo {slug}"))
+                ),
+            )
+            .url(format!(
+                "https://github.com/{}/settings/variables/actions",
+                context.slug.as_deref().unwrap_or("<owner>/<repository>")
+            )),
+        );
+    }
+    if !oidc || !package.token_secrets.is_empty() {
+        steps.extend(crate::credential_cycle::credential_steps(
+            Registry::DockerHub,
+            "DOCKERHUB_TOKEN",
+        ));
+    }
     steps
 }
 

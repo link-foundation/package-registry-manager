@@ -127,17 +127,19 @@ pub(crate) fn policy(text: &str, registry: Registry, grant: bool) -> &'static st
         && match registry {
             Registry::CratesIo => rx(r"(?m)^[ \t]*- ").split(text).any(|step| {
                 step.contains("crates-io-auth-action@")
-                    && !rx(r"(?s)\bif:.*\bvars\.").is_match(step)
+                    && !rx(r"(?s)\bif:\s*(?:\$\{\{\s*)?false\b").is_match(step)
+                    && !rx(r#"(?s)\bif:.*\bvars\.\w+\s*==\s*['"]true['"]"#).is_match(step)
             }),
             Registry::PyPi => text.contains("pypa/gh-action-pypi-publish@"),
             _ => rx(r"npm publish|npm run|node .*(?:publish|release)").is_match(text),
         };
-    let fallback = rx(r"continue-on-error:\s*true").is_match(text)
-        && if registry == Registry::CratesIo {
-            rx(r"outputs\.token\s*\|\|\s*secrets\.").is_match(text)
-        } else {
-            text.contains("outcome == 'failure'")
-        };
+    let fallback = if registry == Registry::CratesIo {
+        rx(r"outputs\.token\s*\|\|\s*secrets\.").is_match(text)
+            && (rx(r"continue-on-error:\s*true").is_match(text)
+                || rx(r#"vars\.\w+\s*!=\s*['"]true['"]"#).is_match(text))
+    } else {
+        rx(r"continue-on-error:\s*true").is_match(text) && text.contains("outcome == 'failure'")
+    };
     let facts = authentication_facts(text, registry);
     if facts.password_always_token {
         // `vars.FLAG == 'true' && '' || secrets.TOKEN` always yields the token:

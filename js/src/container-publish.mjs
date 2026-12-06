@@ -75,18 +75,15 @@ export function containerStep(pkg, options = {}) {
   if (!/^[\w][\w.-]{0,127}$/.test(tag)) {
     throw new Error("invalid container tag");
   }
-  if (requested === "oidc" && pkg.registry === "docker-hub") {
-    throw new Error(
-      "Docker Hub does not support OIDC for pushes; choose auto, local, or web",
-    );
-  }
   const selected =
     requested === "auto"
       ? pkg.registry === "ghcr"
         ? "oidc"
         : options.dockerAvailable
           ? "local"
-          : "web"
+          : pkg.trusted_publishing && /^oidc/.test(pkg.publishing_policy ?? "")
+            ? "oidc"
+            : "web"
       : requested;
   const context = options.context ?? ".";
   if (
@@ -99,11 +96,17 @@ export function containerStep(pkg, options = {}) {
       "container context must be a repository-relative directory",
     );
   }
+  const description =
+    pkg.registry === "ghcr"
+      ? "Prefer GitHub Actions docker/login-action with GITHUB_TOKEN and packages: write; never create a registry PAT."
+      : /^oidc/.test(pkg.publishing_policy ?? "")
+        ? "Docker Hub supports OIDC connections: docker/login-action exchanges the job identity when DOCKERHUB_OIDC_CONNECTIONID is set, and keeps a token only as fallback."
+        : "Docker Hub has no OIDC connection configured; add DOCKERHUB_OIDC_CONNECTIONID or use a stored Docker credential or DOCKERHUB_TOKEN. Local unavailability or refusal uses the recorded browser flow.";
   return {
     id: "publish-container",
     kind: "api",
     title: `Publish container via ${selected}`,
-    description: `Selected path: ${selected}. ${pkg.registry === "ghcr" ? "Prefer GitHub Actions docker/login-action with GITHUB_TOKEN and packages: write; never create a registry PAT." : "Docker Hub has no OIDC push authentication; use a stored Docker credential or DOCKERHUB_TOKEN. Local unavailability or refusal uses the recorded browser flow."}`,
+    description: `Selected path: ${selected}. ${description}`,
     container_path: selected,
     container_tag: tag,
     container_context: context,
@@ -336,7 +339,10 @@ async function browserFlow(session, step, selected) {
           {
             id: "workflow",
             url,
-            description: `Use ${plan.package.workflow ?? "a reviewed publishing workflow"}: permissions: packages: write; docker/login-action with registry: ghcr.io, username: $\{{ github.actor }}, password: $\{{ secrets.GITHUB_TOKEN }}. Build and push ghcr.io/${name}:${step.container_tag}; inspect the resulting registry digest. GITHUB_TOKEN is job-scoped authentication, not an OIDC exchange.`,
+            description:
+              plan.registry === "docker-hub"
+                ? `Use ${plan.package.workflow ?? "a reviewed publishing workflow"}: permissions: id-token: write; docker/login-action version 4.5.0 or newer with username: $\{{ vars.DOCKERHUB_USERNAME }} and env DOCKERHUB_OIDC_CONNECTIONID: $\{{ vars.DOCKERHUB_OIDC_CONNECTIONID }}; keep DOCKERHUB_TOKEN only as fallback. Build and push ${name}:${step.container_tag}; inspect the resulting registry digest.`
+                : `Use ${plan.package.workflow ?? "a reviewed publishing workflow"}: permissions: packages: write; docker/login-action with registry: ghcr.io, username: $\{{ github.actor }}, password: $\{{ secrets.GITHUB_TOKEN }}. Build and push ghcr.io/${name}:${step.container_tag}; inspect the resulting registry digest. GITHUB_TOKEN is job-scoped authentication, not an OIDC exchange.`,
           },
         ]
       : [

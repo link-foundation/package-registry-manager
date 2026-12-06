@@ -67,7 +67,24 @@ test("container plans prefer local Docker Hub and ephemeral GHCR authentication"
   assert.doesNotThrow(() =>
     containerStep({ ...pkg, name: "acme/my__app--server" }),
   );
-  assert.throws(() => containerStep(pkg, { path: "oidc" }), /Docker Hub.*OIDC/);
+  assert.equal(containerStep(pkg, { path: "oidc" }).container_path, "oidc");
+  assert.match(
+    containerStep(pkg, { path: "oidc" }).description,
+    /Docker Hub has no OIDC connection configured/,
+  );
+  const oidcPackage = {
+    ...pkg,
+    trusted_publishing: true,
+    publishing_policy: "oidc-with-token-fallback",
+  };
+  assert.equal(
+    containerStep(oidcPackage, { dockerAvailable: false }).container_path,
+    "oidc",
+  );
+  assert.match(
+    containerStep(oidcPackage, { dockerAvailable: false }).description,
+    /Docker Hub supports OIDC connections/,
+  );
   assert.throws(() => containerStep(pkg, { tag: "--evil" }), /tag/);
   assert.throws(
     () => containerStep({ ...pkg, name: "acme/app;echo secret" }),

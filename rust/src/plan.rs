@@ -116,7 +116,7 @@ fn build_plan(inspection: &Inspection, package: &Package, options: &PlanOptions)
             Ok(step) => SetupPlan {
                 credential_policy: crate::credential_cycle::CredentialPolicy {
                     description: if package.registry == Registry::DockerHub {
-                        "docker-hub: stored Docker credential or DOCKERHUB_TOKEN; no OIDC push authentication".into()
+                        "docker-hub: OIDC connection or DOCKERHUB_TOKEN; Docker credential as fallback".into()
                     } else {
                         crate::credential_cycle::credential_policy(package.registry).description
                     },

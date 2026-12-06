@@ -1,6 +1,8 @@
 use package_registry_manager::container_publish::{
     container_step, inline_credential, verify_digest, ContainerOptions,
 };
+use package_registry_manager::containers::{container_packages, docker_hub_authentication};
+use package_registry_manager::workflows::Workflow;
 use package_registry_manager::{Package, Registry};
 use serde_json::json;
 
@@ -34,7 +36,7 @@ fn plans_local_hub_and_ephemeral_ghcr_by_default() {
 }
 
 #[test]
-fn rejects_invalid_inputs_and_unsupported_oidc() {
+fn rejects_invalid_inputs_and_allows_docker_hub_oidc() {
     let mut package = Package::new(
         Registry::DockerHub,
         "acme/app".into(),
@@ -42,10 +44,6 @@ fn rejects_invalid_inputs_and_unsupported_oidc() {
         "Dockerfile".into(),
     );
     for options in [
-        ContainerOptions {
-            path: "oidc".into(),
-            ..ContainerOptions::default()
-        },
         ContainerOptions {
             tag: Some("--evil".into()),
             ..ContainerOptions::default()
@@ -59,6 +57,84 @@ fn rejects_invalid_inputs_and_unsupported_oidc() {
     }
     package.name = "acme/app;echo secret".into();
     assert!(container_step(&package, &ContainerOptions::default()).is_err());
+    package.name = "acme/app".into();
+    assert_eq!(
+        container_step(
+            &package,
+            &ContainerOptions {
+                path: "oidc".into(),
+                ..ContainerOptions::default()
+            }
+        )
+        .unwrap()
+        .details["container_path"],
+        "oidc"
+    );
+    package.trusted_publishing = Some(true);
+    package.publishing_policy = Some("oidc-with-token-fallback".into());
+    assert_eq!(
+        container_step(&package, &ContainerOptions::default())
+            .unwrap()
+            .details["container_path"],
+        "oidc"
+    );
+}
+
+#[test]
+fn detects_docker_hub_oidc_and_image_variable() {
+    let workflow = Workflow {
+        name: "release.yml".into(),
+        contents: r"
+permissions:
+  id-token: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      DOCKERHUB_IMAGE: acme/router
+      DOCKERHUB_OIDC_CONNECTIONID: ${{ vars.DOCKERHUB_OIDC_CONNECTIONID }}
+    steps:
+      - uses: docker/login-action@v4
+        with:
+          username: ${{ vars.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          outputs: type=image,name=${{ env.DOCKERHUB_IMAGE }},push=true
+"
+        .into(),
+    };
+    let packages = container_packages(
+        &["Dockerfile".into()],
+        &[workflow],
+        Some("acme"),
+        Some("router"),
+    );
+    let hub = packages
+        .iter()
+        .find(|package| package.registry == Registry::DockerHub)
+        .unwrap();
+    assert_eq!(hub.name, "acme/router");
+    assert_eq!(hub.trusted_publishing, Some(true));
+    assert_eq!(
+        hub.publishing_policy.as_deref(),
+        Some("oidc-with-token-fallback")
+    );
+    assert!(hub
+        .token_secrets
+        .iter()
+        .any(|secret| secret == "DOCKERHUB_TOKEN"));
+    assert_eq!(hub.warnings.len(), 0);
+}
+
+#[test]
+fn warns_when_docker_hub_oidc_lacks_id_token_permission() {
+    let authentication = docker_hub_authentication(
+        "DOCKERHUB_OIDC_CONNECTIONID: ${{ vars.DOCKERHUB_OIDC_CONNECTIONID }}",
+    )
+    .unwrap();
+    assert!(!authentication.trusted);
+    assert_eq!(authentication.policy, "authentication-unverified");
 }
 
 #[test]

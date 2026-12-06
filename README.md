@@ -453,7 +453,8 @@ See [PyPI trusted publishers](https://docs.pypi.org/trusted-publishers/).
 A `Dockerfile` or `Containerfile` and a Docker Hub release workflow produce a
 `docker-hub` package using the existing image detection. Both CLIs report the
 selected publishing path per package before execution. `auto` prefers the local
-Docker CLI when `docker info` can reach its daemon:
+Docker CLI when `docker info` can reach its daemon, then the workflow's Docker
+Hub OIDC connection when one is declared, and finally the browser flow:
 
 ```bash
 package-registry-manager --repository . setup --registry docker-hub \
@@ -474,7 +475,15 @@ The output buffer retains only a bounded tail while streaming command output.
 Check out a branch before publishing it locally; combining local publishing with
 `--ref` is rejected so the CLI cannot build a different checkout by accident.
 
-Docker Hub has no OIDC authentication for pushes. The CLI uses
+Docker Hub supports GitHub OIDC connections for pushes. When the publish job
+sets `DOCKERHUB_OIDC_CONNECTIONID` and grants `id-token: write`,
+`docker/login-action` 4.5.0 or newer exchanges the job identity for a
+short-lived Docker Hub token and uses `DOCKERHUB_USERNAME` as the organization
+namespace. The CLI detects the connection, reports
+`oidc-with-token-fallback` when a token secret remains, and allows
+`--container-path oidc` on Docker Hub. A Docker Hub OIDC connection requires a
+Docker organization on a supported plan; personal accounts and unsupported
+plans still need the token fallback. Local publishing uses
 `DOCKERHUB_USERNAME` with `DOCKERHUB_TOKEN`, or the existing Docker
 `config.json` auth entry, registry-specific `credHelpers`, or `credsStore`.
 The username is the account that owns the credential, which can differ from
@@ -493,7 +502,9 @@ without switching paths after a potentially partial publication.
 
 Use `--manual` to retain the previous Docker Hub CI-credential setup: repository
 creation, `DOCKERHUB_IMAGE` and `DOCKERHUB_USERNAME` variables, and scoped token
-management through gh-manager. This preserves existing setup workflows.
+management through gh-manager. When the workflow declares an OIDC connection,
+the plan first guides creating the connection and storing
+`DOCKERHUB_OIDC_CONNECTIONID`, then keeps the token only as fallback.
 
 ### GitHub Container Registry
 

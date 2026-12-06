@@ -36,6 +36,7 @@ fn build_push(lines: &[String]) -> bool {
     let action = Regex::new(r#"^\s*-?\s*uses\s*:\s*['"]?docker/build-push-action@"#)
         .expect("static pattern");
     let push = Regex::new(r"^\s*push\s*:\s*true\b").expect("static pattern");
+    let push_inline = Regex::new(r"\bpush(?:-by-digest)?\s*=\s*true\b").expect("static pattern");
     let mut building = false;
     for line in lines {
         if Some(line.len() - line.trim_start().len()) == step_indent && step.is_match(line) {
@@ -44,7 +45,7 @@ fn build_push(lines: &[String]) -> bool {
         if action.is_match(line) {
             building = true;
         }
-        if building && push.is_match(line) {
+        if building && (push.is_match(line) || push_inline.is_match(line)) {
             return true;
         }
     }

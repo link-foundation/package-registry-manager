@@ -213,10 +213,7 @@ export async function inspectRepository(repository, options = {}) {
     .filter((item) => !ignored(item) && kept(item, true));
   const counts = new Map();
   for (const item of parsed.filter(Boolean)) {
-    if (
-      !testDirectory(item.manifest) &&
-      (item.registry !== "npm" || item.publishable)
-    ) {
+    if (!testDirectory(item.manifest) && item.publishable) {
       counts.set(item.registry, (counts.get(item.registry) ?? 0) + 1);
     }
   }

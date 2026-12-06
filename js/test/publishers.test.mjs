@@ -211,6 +211,81 @@ test("does not treat a view command as publishing through a helper", async () =>
   assert.equal(npm.workflow, undefined);
 });
 
+test("finds a root crate publisher when a sibling crate is not publishable", async () => {
+  const root = await repository({
+    "rust/Cargo.toml": '[package]\nname = "router"\nversion = "1.0.0"\n',
+    "fuzz/Cargo.toml":
+      '[package]\nname = "router-fuzz"\nversion = "0.0.0"\npublish = false\n',
+    "scripts/publish-crate.rs": [
+      'let mut cmd = Command::new("cargo");',
+      'cmd.arg("publish").arg("--allow-dirty");',
+      "",
+    ].join("\n"),
+    ".github/workflows/release.yml": [
+      "on: push",
+      "jobs:",
+      "  finalize-release:",
+      "    permissions:",
+      "      contents: write",
+      "      id-token: write",
+      "    steps:",
+      "      - uses: rust-lang/crates-io-auth-action@v1.0.6",
+      "      - run: rust-script scripts/publish-crate.rs",
+      "",
+    ].join("\n"),
+  });
+  const inspection = await inspectRepository(root);
+  const crate = inspection.packages.find(
+    (item) => item.registry === "crates-io" && item.name === "router",
+  );
+  assert.equal(crate.workflow, "release.yml");
+  assert.deepEqual(crate.workflow_jobs, ["finalize-release"]);
+  assert.equal(
+    (crate.warnings ?? []).some((warning) =>
+      /no workflow publishes/.test(warning),
+    ),
+    false,
+  );
+});
+
+test("detects Docker Hub OIDC connections and an image variable", async () => {
+  const root = await repository({
+    Dockerfile: "FROM scratch\n",
+    ".github/workflows/release.yml": [
+      "on: push",
+      "jobs:",
+      "  docker:",
+      "    env:",
+      "      DOCKERHUB_IMAGE: acme/app",
+      "    permissions:",
+      "      contents: read",
+      "      id-token: write",
+      "    steps:",
+      "      - uses: docker/login-action@v4",
+      "        with:",
+      "          username: ${{ vars.DOCKERHUB_USERNAME }}",
+      "        env:",
+      "          DOCKERHUB_OIDC_CONNECTIONID: ${{ vars.DOCKERHUB_OIDC_CONNECTIONID }}",
+      "          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}",
+      "      - uses: docker/build-push-action@v6",
+      "        with:",
+      '          outputs: type=image,"name=acme/app",push=true',
+      "",
+    ].join("\n"),
+    "package.json":
+      '{"name": "app", "version": "1.0.0", "repository": {"url": "https://github.com/acme/app"}}\n',
+  });
+  const inspection = await inspectRepository(root);
+  const docker = inspection.packages.find(
+    (item) => item.registry === "docker-hub",
+  );
+  assert.equal(docker.name, "acme/app");
+  assert.equal(docker.workflow, "release.yml");
+  assert.equal(docker.trusted_publishing, true);
+  assert.equal(docker.publishing_policy, "oidc-with-token-fallback");
+  assert.deepEqual(docker.token_secrets, ["DOCKERHUB_TOKEN"]);
+});
+
 test("recognizes default-on crates OIDC with an opt-out token fallback (#797)", async () => {
   const root = await repository({
     "rust/Cargo.toml": '[package]\nname = "tool"\nversion = "1.0.0"\n',

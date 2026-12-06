@@ -153,10 +153,7 @@ pub fn inspect_repository_recovering(
         // JS skip records carry no registry, except Packagist development copies.
         let uncounted =
             item.audit.contains_key("discovery_skip") && item.registry != Registry::Packagist;
-        if test_directory(&item.manifest).is_none()
-            && !uncounted
-            && (item.registry != Registry::Npm || item.publishable)
-        {
+        if test_directory(&item.manifest).is_none() && !uncounted && item.publishable {
             *counts.entry(item.registry).or_insert(0_usize) += 1;
         }
     }

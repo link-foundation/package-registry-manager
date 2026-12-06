@@ -573,3 +573,40 @@ fn follows_shell_publishers_under_the_step_working_directory() {
         assert_eq!(package.workflow.as_deref(), workflow);
     }
 }
+
+#[test]
+fn finds_a_root_crate_publisher_when_a_sibling_crate_is_not_publishable() {
+    let temporary = repository(&[
+        (
+            "rust/Cargo.toml",
+            "[package]\nname = \"router\"\nversion = \"1.0.0\"\n",
+        ),
+        (
+            "fuzz/Cargo.toml",
+            "[package]\nname = \"router-fuzz\"\nversion = \"0.0.0\"\npublish = false\n",
+        ),
+        (
+            "scripts/publish-crate.rs",
+            "let mut cmd = Command::new(\"cargo\");\ncmd.arg(\"publish\").arg(\"--allow-dirty\");\n",
+        ),
+        (
+            ".github/workflows/release.yml",
+            "on: push\njobs:\n  finalize-release:\n    permissions:\n      contents: write\n      id-token: write\n    steps:\n      - if: vars.CRATES_IO_TOKEN_FALLBACK != 'true'\n        uses: rust-lang/crates-io-auth-action@v1.0.6\n      - run: rust-script scripts/publish-crate.rs\n        env:\n          CARGO_REGISTRY_TOKEN: ${{ steps.crates-io-auth.outputs.token || secrets.CARGO_REGISTRY_TOKEN }}\n",
+        ),
+    ]);
+    let inspection = inspect_repository(temporary.path()).expect("inspect repository");
+    let package = inspection
+        .packages
+        .iter()
+        .find(|package| package.registry == Registry::CratesIo && package.name == "router")
+        .expect("router crate");
+    assert_eq!(package.workflow.as_deref(), Some("release.yml"));
+    assert_eq!(
+        package.publishing_policy.as_deref(),
+        Some("oidc-with-token-fallback")
+    );
+    assert!(!package
+        .warnings
+        .iter()
+        .any(|warning| warning.contains("no workflow publishes")));
+}

@@ -57,12 +57,18 @@ pub fn container_step(package: &Package, options: &ContainerOptions) -> Result<S
     if !Regex::new(r"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$")?.is_match(tag) {
         bail!("invalid container tag");
     }
-    if requested == "oidc" && package.registry == Registry::DockerHub {
-        bail!("Docker Hub does not support OIDC for pushes; choose auto, local, or web");
-    }
     let selected = match requested {
         "auto" if package.registry == Registry::Ghcr => "oidc",
         "auto" if options.docker_available => "local",
+        "auto"
+            if package.trusted_publishing == Some(true)
+                && package
+                    .publishing_policy
+                    .as_deref()
+                    .is_some_and(|policy| policy.starts_with("oidc")) =>
+        {
+            "oidc"
+        }
         "auto" => "web",
         other => other,
     };
@@ -79,8 +85,14 @@ pub fn container_step(package: &Package, options: &ContainerOptions) -> Result<S
     }
     let policy = if package.registry == Registry::Ghcr {
         "Prefer GitHub Actions docker/login-action with GITHUB_TOKEN and packages: write; never create a registry PAT."
+    } else if package
+        .publishing_policy
+        .as_deref()
+        .is_some_and(|policy| policy.starts_with("oidc"))
+    {
+        "Docker Hub supports OIDC connections: docker/login-action exchanges the job identity when DOCKERHUB_OIDC_CONNECTIONID is set, and keeps a token only as fallback."
     } else {
-        "Docker Hub has no OIDC push authentication; use a stored Docker credential or DOCKERHUB_TOKEN. Local unavailability or refusal uses the recorded browser flow."
+        "Docker Hub has no OIDC connection configured; add DOCKERHUB_OIDC_CONNECTIONID or use a stored Docker credential or DOCKERHUB_TOKEN. Local unavailability or refusal uses the recorded browser flow."
     };
     Ok(SetupStep::new(
         "publish-container",

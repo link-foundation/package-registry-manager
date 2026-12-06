@@ -743,7 +743,8 @@ export function pypiFlow(packageInfo, context) {
 export function dockerHubFlow(packageInfo, context) {
   const [namespace] = packageInfo.name.split("/");
   const repo = repoArgs(context);
-  return [
+  const oidc = /^oidc/.test(packageInfo.publishing_policy ?? "");
+  const steps = [
     checkRegistryStep("Docker Hub", registryStateUrl(packageInfo)),
     step(
       "create-repository",
@@ -796,8 +797,33 @@ export function dockerHubFlow(packageInfo, context) {
         cwd: ".",
       },
     ),
-    ...credentialSteps("docker-hub", "DOCKERHUB_TOKEN"),
   ];
+  if (oidc) {
+    steps.push(
+      step(
+        "create-dockerhub-oidc",
+        "Create a Docker Hub OIDC connection",
+        "manual",
+        `In Docker Home, open the ${namespace} organization, then Identity & auth, OIDC connections, and create a connection whose ruleset allows ${context.slug ?? "this repository"} to publish to ${packageInfo.name}. Copy the connection ID.`,
+        {
+          url: "https://docs.docker.com/security/authentication/oidc-connections/create-manage/",
+        },
+      ),
+      step(
+        "set-dockerhub-oidc-variable",
+        "Set DOCKERHUB_OIDC_CONNECTIONID",
+        "manual",
+        `Store the connection ID as a repository variable: gh variable set DOCKERHUB_OIDC_CONNECTIONID --body <connection-id>${context.slug ? ` --repo ${context.slug}` : ""}. The workflow exchanges it for a short-lived Docker Hub token; DOCKERHUB_TOKEN stays only as fallback.`,
+        {
+          url: `https://github.com/${context.slug ?? "<owner>/<repository>"}/settings/variables/actions`,
+        },
+      ),
+    );
+  }
+  if (!oidc || packageInfo.token_secrets?.length) {
+    steps.push(...credentialSteps("docker-hub", "DOCKERHUB_TOKEN"));
+  }
+  return steps;
 }
 
 export function ghcrFlow(packageInfo, context) {
