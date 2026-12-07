@@ -78,6 +78,7 @@ export async function activateSignInStrategy(
     now = Date.now,
     passkeyWaitMs = 8_000,
     githubWaitMs = 5_000,
+    waitForUnlock,
   } = {},
 ) {
   if (typeof page?.evaluate !== "function") {
@@ -141,6 +142,7 @@ export async function activateSignInStrategy(
         log(messages[strategy]);
       }
       try {
+        await waitForUnlock?.();
         await select(selector);
         return { strategy, selector, clicked: true };
       } catch (error) {

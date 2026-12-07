@@ -64,6 +64,27 @@ test("tries the passkey before GitHub and the password form", async () => {
   assert.equal(result.clicked, false);
 });
 
+test("waits for the screen to unlock before clicking a strategy", async () => {
+  const page = fakePage({
+    url: "https://registry.example/login",
+    passkey: '[data-prm-sign-in-strategy="passkey"]',
+    github: null,
+    form: true,
+  });
+  let unlocked = false;
+  const result = await activateSignInStrategy(page, {
+    registry: "npm",
+    state: {},
+    log: () => {},
+    waitForUnlock: async () => {
+      unlocked = true;
+    },
+  });
+  assert.equal(result.strategy, "passkey");
+  assert.equal(unlocked, true);
+  assert.deepEqual(page.clicks, ['[data-prm-sign-in-strategy="passkey"]']);
+});
+
 test("resets the strategy order after a GitHub or registry page change", async () => {
   const page = fakePage({
     url: "https://github.com/login",

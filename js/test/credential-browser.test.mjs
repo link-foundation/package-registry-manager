@@ -7,9 +7,12 @@ import {
   revokedScript,
 } from "../src/credential-browser.mjs";
 
-function evaluate(script, fields) {
+function evaluate(script, fields, bodyText = "") {
   return vm.runInNewContext(script, {
-    document: { querySelector: (selector) => fields[selector] },
+    document: {
+      querySelector: (selector) => fields[selector],
+      body: { innerText: bodyText },
+    },
     Event: class {
       constructor(type) {
         this.type = type;
@@ -67,6 +70,16 @@ test("one-time token values carry verified identity and normalized expiry", () =
   assert.equal(result.value, "one-time-value");
   assert.equal(result.id, "new");
   assert.equal(result.expires_at, "2026-11-07T00:00:00Z");
+});
+
+test("reads a Docker Hub token displayed as plain text", () => {
+  const token = "dckr_pat_abcdefghijklmnopqrstuvwxyz012345";
+  const result = evaluate(
+    READ_TOKEN,
+    {},
+    `Copy access token\n${token}\nBack to access tokens`,
+  );
+  assert.equal(result.value, token);
 });
 
 test("a missing token list cannot prove revocation", () => {

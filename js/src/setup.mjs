@@ -831,6 +831,16 @@ export class SetupSession {
     return false;
   }
 
+  /** Blocks until macOS is unlocked, then refocuses the automated browser. */
+  async waitForScreenUnlock(options = {}) {
+    const { waitForScreenUnlock } = await import("./session-lock.mjs");
+    return waitForScreenUnlock({
+      focus: () => this.activateBrowser(),
+      log: (message) => console.log(message),
+      ...options,
+    });
+  }
+
   /** Brings the automated browser to the front after the screen unlocks. */
   async activateBrowser() {
     if (!this.automation) {
@@ -892,6 +902,7 @@ export class SetupSession {
     headless = false,
   ) {
     quiet ||= this.options.quietBrowser;
+    await this.waitForScreenUnlock();
     if (!this.automation) {
       const domains = this.options.domains ?? signInDomains(this.plan.registry);
       this.automation = await (

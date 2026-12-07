@@ -414,6 +414,12 @@ export async function submitPrefilledSignIn(
           signal,
           passkeyWaitMs,
           githubWaitMs,
+          waitForUnlock: () =>
+            waitForScreenUnlock({
+              signal,
+              log,
+              focus: () => focusApplication({ app, pid }),
+            }),
         })
       : { strategy: "password", clicked: false };
     if (signal?.aborted) {

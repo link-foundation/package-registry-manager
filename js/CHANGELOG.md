@@ -101,6 +101,12 @@ currently shares its release version with the Rust implementation.
 
 ### Fixed
 
+- Sign-in strategy clicks for passkeys and GitHub wait for the macOS screen to
+  unlock, and the automated browser waits before launching, so a locked Mac
+  resumes the same retry automatically instead of failing or timing out.
+- Docker Hub one-time tokens shown as plain text are read from the page, and
+  credential form fills use the native input value setter so React forms enable
+  their submit button.
 - Workflow scoping counts only publishable manifests, so a crate published by a
   root-level script is still detected when the repository also has a
   non-publishable sibling crate (`publish = false`), as in `router`.

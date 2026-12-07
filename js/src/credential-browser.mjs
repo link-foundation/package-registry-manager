@@ -45,7 +45,14 @@ export function tokenFormScript(provider, name, expiresAt) {
         const option = [...field.options].find(option => option.textContent.trim() === values[key] || option.value === values[key]);
         if (!option) continue;
         field.value = option.value;
-      } else field.value = values[key];
+      } else {
+        const setter = Object.getOwnPropertyDescriptor(
+          Object.getPrototypeOf(field),
+          'value',
+        )?.set;
+        if (setter) setter.call(field, values[key]);
+        else field.value = values[key];
+      }
       field.dispatchEvent(new Event('input', { bubbles: true }));
       field.dispatchEvent(new Event('change', { bubbles: true }));
       filled.push(key);
@@ -57,12 +64,15 @@ export function tokenFormScript(provider, name, expiresAt) {
 /** Read the one-time value without returning it in any displayed diagnostic. */
 export const READ_TOKEN = `(() => {
   const read = selectors => selectors.map(selector => document.querySelector(selector)).find(Boolean);
-  const value = read(['input[data-testid="token-value"]', 'input[name="token"]', 'textarea[name="token"]', '[data-testid="generated-token"]', 'input[name="refresh_token"]']);
+  const field = read(['input[data-testid="token-value"]', 'input[name="token"]', 'textarea[name="token"]', '[data-testid="generated-token"]', 'input[name="refresh_token"]']);
+  const shown = document.body?.innerText || '';
+  const textToken = shown.match(/\\bdckr_pat_[A-Za-z0-9_-]{20,}\\b/)?.[0];
+  const value = field?.value || field?.textContent?.trim() || textToken;
   const id = read(['[data-token-id]', 'input[name="token_id"]']);
   const expires = read(['input[name="expires_at"]', '[data-expires-at]']);
   const rawExpiry = expires?.value || expires?.dataset?.expiresAt;
   const expiry = rawExpiry && /^\\d{4}-\\d{2}-\\d{2}$/.test(rawExpiry) ? rawExpiry + 'T00:00:00Z' : rawExpiry;
-  return { value: value?.value || value?.textContent?.trim(), id: id?.dataset?.tokenId || id?.value, expires_at: expiry };
+  return { value, id: id?.dataset?.tokenId || id?.value, expires_at: expiry };
 })()`;
 
 /** Verify absence only when the token list itself is visible and identifies rows. */
