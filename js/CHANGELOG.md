@@ -7,6 +7,12 @@ currently shares its release version with the Rust implementation.
 
 ### Added
 
+- `setup --registry docker-hub --execute --yes` drives the Docker Hub token
+  form, generates a `repo:write` token with a finite 30/60/90-day expiry, reads
+  it once, stores it as an organization secret visible to all repositories, and
+  revokes older managed tokens with the same repository/secret prefix.
+- Browser snapshots are cached per page, reason, and directory for one hour in
+  the browser profile, so repeated diagnostics do not re-collect the same page.
 - Docker Hub OIDC connections are detected from `DOCKERHUB_OIDC_CONNECTIONID`
   and `id-token: write`, reported as `oidc-only` or `oidc-with-token-fallback`,
   and selectable with `--container-path oidc`. Manual setup guides creating the

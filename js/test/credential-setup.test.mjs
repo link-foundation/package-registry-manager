@@ -23,7 +23,13 @@ function session(root, github) {
       package: {},
       repository: { github_owner: "acme", github_repository: "tool" },
     },
-    options: { repository: root, github, yes: true, browserOptions: {} },
+    options: {
+      repository: root,
+      github,
+      yes: true,
+      tokenAutomation: false,
+      browserOptions: {},
+    },
     prompt: async () => "",
     automatedPage: async (options, quiet) => {
       assert.equal(quiet, true);
@@ -69,8 +75,8 @@ test("library ensure receives token only in acquisition callback and reports org
             assert.equal(scope.repo, "acme/tool");
           } else {
             assert.equal(scope.org, "acme");
-            assert.equal(settings.visibility, "selected");
-            assert.deepEqual(settings.repos, ["acme/tool"]);
+            assert.equal(settings.visibility, "all");
+            assert.equal(settings.repos, undefined);
           }
           calls.push("ensure");
           return {
@@ -370,6 +376,7 @@ test("repository fallback and its reason appear in the printed setup summary (#4
       {
         execute: true,
         yes: true,
+        tokenAutomation: false,
         repository: root,
         github: {
           health: {
@@ -403,6 +410,69 @@ test("repository fallback and its reason appear in the printed setup summary (#4
       ),
     );
     assert.ok(!output.join("\n").includes("private-value"));
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("--yes automates Docker Hub creation and revokes old managed tokens (#43)", async () => {
+  const root = await fixture();
+  const clicks = [];
+  let oldTokens = 1;
+  try {
+    const run = session(root, {
+      health: {
+        health: async () => ({ status: "auth-failing" }),
+        test: async () => ({ status: "ok" }),
+      },
+      secrets: (scope) => ({
+        getMetadata: async () =>
+          scope.repo ? null : { name: "DOCKERHUB_TOKEN", token_id: "old" },
+        ensure: async (name, settings) => {
+          assert.equal(name, "DOCKERHUB_TOKEN");
+          assert.equal(settings.visibility, "all");
+          assert.equal(settings.repos, undefined);
+          assert.equal((await settings.acquire()).value, "sensitive-value");
+          return { path: "organization", valueChanged: true };
+        },
+      }),
+    });
+    delete run.options.tokenAutomation;
+    run.automatedPage = async () => ({
+      goto: async () => {},
+      evaluate: async (script) => {
+        if (script === READ_TOKEN) {
+          return {
+            id: "token-id",
+            value: "sensitive-value",
+            expires_at: new Date(Date.now() + 30 * 86400000).toISOString(),
+          };
+        }
+        if (script.includes("pat-menu-button-")) {
+          return oldTokens > 0;
+        }
+        return true;
+      },
+      click: async (selector) => {
+        clicks.push(selector);
+        if (selector === '[data-prm-step="delete-confirm"]') {
+          oldTokens -= 1;
+        }
+      },
+    });
+    run.prompt = async (message) => {
+      assert.fail(`automation must not prompt: ${message}`);
+    };
+    await setupCredential(run);
+    assert.ok(clicks.includes('[data-prm-step="generate"]'));
+    assert.equal(
+      clicks.filter(
+        (selector) => selector === '[data-prm-step="delete-confirm"]',
+      ).length,
+      1,
+    );
+    assert.equal(run.outcome.status, "configured");
+    assert.equal(run.outcome.secret_scope, "organization");
   } finally {
     await rm(root, { recursive: true, force: true });
   }

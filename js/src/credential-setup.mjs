@@ -15,6 +15,10 @@ import {
   READ_TOKEN,
   revokedScript,
 } from "./credential-browser.mjs";
+import {
+  createDockerHubToken,
+  revokeDockerHubTokens,
+} from "./docker-hub-token.mjs";
 
 /** Provision only when GitHub CI reports a missing or broken credential. */
 export async function setupCredential(session) {
@@ -23,6 +27,10 @@ export async function setupCredential(session) {
   if (!provider) {
     throw new Error(`no token provider for ${plan.registry}`);
   }
+  const automateToken =
+    provider.automation === "docker-hub" &&
+    options.yes &&
+    options.tokenAutomation !== false;
   const contents = await readFile(
     path.join(options.repository, ".package-registry-manager.json"),
     "utf8",
@@ -52,6 +60,12 @@ export async function setupCredential(session) {
   }
   const github = options.github ?? githubServices(options);
   const scope = { repo: slug };
+  const visibility = settings.visibility ?? provider.visibility ?? "selected";
+  if (!["all", "private", "selected"].includes(visibility)) {
+    throw new Error(
+      "token secret visibility must be all, private, or selected",
+    );
+  }
   const healthOptions = {
     scope,
     failurePatterns: AUTH_FAILURE_PATTERNS[plan.registry] ?? [],
@@ -71,6 +85,8 @@ export async function setupCredential(session) {
   let page;
   let approved = false;
   let repositorySecretPresent = false;
+  let automatedTokenName;
+  let automatedRevoked = false;
   const result = await cycleCredential({
     health: () => github.health.health(secret, healthOptions),
     metadata: async () => {
@@ -149,11 +165,18 @@ export async function setupCredential(session) {
         },
         true,
       );
+      const name = `prm-${repository}-${secret}-${Date.now()}`;
       await page.goto(provider.url);
+      if (automateToken) {
+        await session.submitPrefilledSignIn?.({ formGraceMs: 5_000 });
+        const credential = await createDockerHubToken(page, { name, days });
+        automatedTokenName = name;
+        return credential;
+      }
       await page.evaluate(
         tokenFormScript(
           provider,
-          `prm-${repository}-${secret}`,
+          name,
           new Date(Date.now() + days * 86_400_000).toISOString(),
         ),
       );
@@ -170,7 +193,9 @@ export async function setupCredential(session) {
         .ensure(secret, {
           ...(settings.level === "repo"
             ? {}
-            : { repos, visibility: "selected" }),
+            : visibility === "selected"
+              ? { repos, visibility }
+              : { visibility }),
           health,
           rotateBeforeMs: 0,
           failurePatterns: healthOptions.failurePatterns,
@@ -179,7 +204,10 @@ export async function setupCredential(session) {
             expiresAt: credential.expires_at,
           }),
         });
-      if (stored.path === "organization") {
+      if (
+        settings.level !== "repo" &&
+        (stored.path === "organization" || visibility !== "selected")
+      ) {
         for (const repo of repos) {
           const override =
             repo === slug
@@ -237,13 +265,29 @@ export async function setupCredential(session) {
       };
     },
     revoke: async (id) => {
+      if (automateToken && automatedTokenName) {
+        await revokeDockerHubTokens(page, {
+          createUrl: provider.url,
+          prefix: [
+            `prm-${repository}-${secret}`,
+            `prm-${repository}-${plan.registry}`,
+            `prm-${repository}-${plan.registry.replaceAll("-", "")}`,
+          ],
+          keepName: automatedTokenName,
+          prepare: () =>
+            session.submitPrefilledSignIn?.({ formGraceMs: 5_000 }),
+        });
+        automatedRevoked = true;
+        return;
+      }
       await page.goto(provider.url.replace(/\/create$/, ""));
       await session.submitPrefilledSignIn?.({ formGraceMs: 5_000 });
       await session.prompt(
         `Revoke registry token ${id} in this browser, then press Enter...`,
       );
     },
-    revoked: (id) => page.evaluate(revokedScript(id)),
+    revoked: (id) =>
+      automatedRevoked ? true : page.evaluate(revokedScript(id)),
   });
   if (stateFile && result.changed) {
     completeRotation(state, targets, secret, result.token_id);

@@ -5,6 +5,8 @@ export const TOKEN_PROVIDERS = Object.freeze({
     secret: "DOCKERHUB_TOKEN",
     scope: "Read & Write",
     domains: ["docker.com", "docker.io"],
+    automation: "docker-hub",
+    visibility: "all",
   },
   "maven-central": {
     url: "https://central.sonatype.com/usertoken",

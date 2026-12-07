@@ -161,10 +161,18 @@ Sign in with `gh auth login` first. Configuration is optional:
 }
 ```
 
-The default scope is organization-level, with selected repository grants and a
-repository-secret fallback when GitHub refuses organization storage. The summary
-shows the actual scope and fallback reason. Existing repository secrets override
-organization secrets, so a broken repository override is replaced too.
+The default scope is organization-level. Docker Hub defaults to organization
+visibility `all`; other registries default to selected repository grants. Set
+`"visibility": "selected"` or `"private"` to override Docker Hub. A
+repository-secret fallback is used when GitHub refuses organization storage. The
+summary shows the actual scope and fallback reason. Existing repository secrets
+override organization secrets, so a broken repository override is replaced too.
+
+With `--execute --yes`, Docker Hub setup drives the token form, generates a
+`repo:write` token with a finite 30/60/90-day expiry, reads it once, stores it,
+and revokes older managed `prm-<repository>-...` tokens after CI verification.
+`expiry_days` must be between 1 and 90; the Docker Hub form uses the smallest
+supported option at or above the requested value.
 
 Use `--secret-name '{REGISTRY}_TOKEN'` for a shared name, or
 `--secret-name '{REGISTRY}_TOKEN_{REPO}'` for a repository-specific name.

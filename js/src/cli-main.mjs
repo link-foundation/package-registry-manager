@@ -81,7 +81,9 @@ Setup options:
   --dry-run                       Print the flow without running it (default)
   --execute                       Run the flow and open a visible browser
   --yes                           Confirm publishing, secret changes, and
-                                  form submission in advance
+                                  form submission in advance; Docker Hub
+                                  tokens are generated and old managed tokens
+                                  revoked automatically
   --no-browser                    Print the setup URL instead
   --open-with <app>               Open sign-in and approval pages in this
                                   application instead of the default browser,

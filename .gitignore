@@ -62,3 +62,6 @@ ci-logs/
 # JavaScript dependencies and generated browser profiles
 node_modules/
 .package-registry-manager/
+
+# Local source-capture cache and service accessibility data
+/data/

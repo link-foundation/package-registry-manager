@@ -20,6 +20,7 @@ import { assertDedicatedProfile } from "./browser-catalogue.mjs";
 
 import { snapshotBrowser } from "./browser-options.mjs";
 import { capturePageLinks } from "./page-diagnosis.mjs";
+import { cachedPageResult } from "./page-cache.mjs";
 import { defaultBrowserProfile, ensureProfileIgnored } from "./profile.mjs";
 import { IMPORT_CHOICES, migrationFor } from "./sign-in-import.mjs";
 
@@ -257,7 +258,20 @@ export async function connectAutomation(
     closed: () => Boolean(page.isClosed?.()),
     // A text-only Links Notation snapshot, for diagnosing a page that will not
     // progress without a screenshot.
-    snapshot: (options) => capturePageLinks(page, options),
+    snapshot: (options = {}) => {
+      const cacheFile = profile
+        ? path.join(profile, "prm-page-cache.json")
+        : undefined;
+      const key = [
+        page.url?.() ?? "",
+        options.reason ?? "page",
+        options.directory ?? "",
+      ].join("|");
+      return cachedPageResult(
+        { file: cacheFile, key, ttlMs: options.ttlMs },
+        () => capturePageLinks(page, options),
+      );
+    },
     async closePage() {
       // Keep the single tab and its browser; blank it so the next sign-in
       // link reuses the same tab instead of piling up tabs per attempt.
