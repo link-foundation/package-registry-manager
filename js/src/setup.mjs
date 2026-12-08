@@ -46,7 +46,11 @@ import { pagesSettingsUrl, pagesState } from "./pages.mjs";
 import { packageDirectory } from "./plan.mjs";
 import { twoFactorMode } from "./prerequisites.mjs";
 import { getJson, probePackage } from "./registry-state.mjs";
-import { launchBrowser, signInDomains } from "./sign-in-import.mjs";
+import {
+  identityProviderDomains,
+  launchBrowser,
+  signInDomains,
+} from "./sign-in-import.mjs";
 import { PUBLISH_REJECTED, selectReleaseRun } from "./release-runs.mjs";
 import { runRepositoryRepair } from "./repository-repair.mjs";
 import { buildPythonDistribution } from "./python.mjs";
@@ -768,11 +772,60 @@ export class SetupSession {
     await fillPublisherForm(this, pending);
   }
 
+  /**
+   * Reuses a sign-in the person already completed in their own browser for a
+   * registry that delegates to an identity provider, such as Docker Hub's
+   * "Continue with GitHub". This runs before the form is submitted so the
+   * provider sees the existing session instead of asking for a password or
+   * passkey in the automated profile.
+   */
+  async importIdentityProviderCookies() {
+    if (
+      this.options.importIdentityProviderCookies === false ||
+      this.importedIdentityProviderCookies ||
+      identityProviderDomains(this.plan.registry).length === 0 ||
+      typeof this.automation?.addCookies !== "function"
+    ) {
+      return undefined;
+    }
+    const { importSignInCookies } = await import("./sign-in-import.mjs");
+    const source =
+      this.options.signInCookieSource ??
+      (process.platform === "darwin" ? { browser: "safari" } : undefined);
+    if (!source) {
+      return undefined;
+    }
+    try {
+      const result = await importSignInCookies(
+        this.automation,
+        this.plan.registry,
+        {
+          source,
+          ...this.options.importSignInOptions,
+          warn: (message) => console.error(`warning: ${message}`),
+        },
+      );
+      if (result.imported > 0) {
+        this.importedIdentityProviderCookies = true;
+        console.log(
+          `  Imported ${result.imported} ${result.domains.join(" / ")} sign-in cookies from ${result.source.browser}.`,
+        );
+      }
+      return result;
+    } catch (error) {
+      console.error(
+        `warning: could not import identity-provider cookies: ${error.message}`,
+      );
+      return undefined;
+    }
+  }
+
   /** Submit a login form the browser prefilled, without reading its values. */
   async submitPrefilledSignIn(options = {}) {
     if (!this.automation) {
       return undefined;
     }
+    await this.importIdentityProviderCookies();
     const { browserApplication, submitPrefilledSignIn } =
       await import("./publisher-form.mjs");
     return submitPrefilledSignIn(this.automation, {

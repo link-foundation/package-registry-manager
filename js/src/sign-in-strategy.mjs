@@ -2,6 +2,7 @@ export const GITHUB_SIGN_IN_REGISTRIES = Object.freeze([
   "npm",
   "pypi",
   "crates-io",
+  "docker-hub",
   "packagist",
   "rubygems",
   "jsr",

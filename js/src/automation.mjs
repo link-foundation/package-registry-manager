@@ -282,6 +282,12 @@ export async function connectAutomation(
       await page.bringToFront?.().catch(() => {});
     },
     close,
+    async addCookies(cookies) {
+      if (cookies.length === 0) {
+        return;
+      }
+      await page.context().addCookies(cookies);
+    },
     async clearCookies(names) {
       for (const name of names) {
         const escaped = name.replaceAll(".", "\\.");

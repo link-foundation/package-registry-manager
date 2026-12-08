@@ -180,7 +180,7 @@ test("gates GitHub login by registry and NuGet sign-in route", () => {
   assert.equal(supportsGithubSignIn("nuget", "github"), true);
   assert.equal(supportsGithubSignIn("nuget", "work"), false);
   assert.equal(supportsGithubSignIn("nuget", "personal"), false);
-  assert.equal(supportsGithubSignIn("docker-hub"), false);
+  assert.equal(supportsGithubSignIn("docker-hub"), true);
   assert.equal(supportsGithubSignIn("maven-central"), false);
   assert.equal(supportsGithubSignIn(undefined), false);
 });

@@ -22,6 +22,73 @@ export function dockerHubTokenListUrl(createUrl) {
   return String(createUrl).replace(/\/create$/, "");
 }
 
+function jwtPayload(value) {
+  const [, payload] = String(value).split(".");
+  if (!payload) {
+    return null;
+  }
+  try {
+    return JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Verifies a Docker Hub credential against the registry token service. The
+ * returned status is `ok` only when the credential can push to `repository`;
+ * `auth-failing` means the credential was rejected or lacks push access;
+ * `unknown` means the network or response could not be interpreted.
+ */
+export async function dockerHubCredentialStatus({
+  username,
+  token,
+  repository,
+  fetchImpl = fetch,
+} = {}) {
+  if (!username || !token || !repository) {
+    return "unknown";
+  }
+  let response;
+  try {
+    response = await fetchImpl(
+      `https://auth.docker.io/token?service=registry.docker.io&scope=${encodeURIComponent(
+        `repository:${repository}:pull,push`,
+      )}`,
+      {
+        headers: {
+          Authorization: `Basic ${Buffer.from(`${username}:${token}`).toString("base64")}`,
+        },
+      },
+    );
+  } catch {
+    return "unknown";
+  }
+  if (response.status === 401 || response.status === 403) {
+    return "auth-failing";
+  }
+  if (!response.ok) {
+    return "unknown";
+  }
+  let body;
+  try {
+    body = await response.json();
+  } catch {
+    return "unknown";
+  }
+  if (!body?.token) {
+    return "auth-failing";
+  }
+  const access = jwtPayload(body.token)?.access;
+  if (!Array.isArray(access)) {
+    return "unknown";
+  }
+  const granted = access.find(
+    (entry) => entry?.type === "repository" && entry?.name === repository,
+  );
+  return granted?.actions?.includes("push") ? "ok" : "auth-failing";
+}
+
 export function fillDockerHubDescription(name) {
   return `(() => {
     const field = document.querySelector('input[name="description"]');

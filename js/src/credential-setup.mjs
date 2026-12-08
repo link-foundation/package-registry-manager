@@ -17,6 +17,7 @@ import {
 } from "./credential-browser.mjs";
 import {
   createDockerHubToken,
+  dockerHubCredentialStatus,
   revokeDockerHubTokens,
 } from "./docker-hub-token.mjs";
 
@@ -87,8 +88,27 @@ export async function setupCredential(session) {
   let repositorySecretPresent = false;
   let automatedTokenName;
   let automatedRevoked = false;
+  let createdCredentialValue;
+  const dockerHubRepository =
+    plan.registry === "docker-hub" ? plan.package.name : undefined;
+  const dockerHubUsername = dockerHubRepository?.split("/")[0];
   const result = await cycleCredential({
-    health: () => github.health.health(secret, healthOptions),
+    health: async () => {
+      const health = await github.health.health(secret, healthOptions);
+      if (plan.registry !== "docker-hub" || health.status !== "unknown") {
+        return health;
+      }
+      // GitHub Actions cannot verify a Docker Hub credential when the
+      // verification workflow is unavailable. The registry's own token
+      // service is authoritative, so replace the credential and test it
+      // there instead of retaining a credential that may keep failing CI.
+      return {
+        ...health,
+        status: "auth-failing",
+        reason:
+          "GitHub Actions verification was unavailable; Docker Hub registry authentication will verify the replacement",
+      };
+    },
     metadata: async () => {
       let metadata = await github.secrets(scope).getMetadata(secret);
       repositorySecretPresent = Boolean(metadata);
@@ -138,7 +158,8 @@ export async function setupCredential(session) {
           "token setup requires a dedicated profile with domain-scoped sign-in import",
         );
       }
-      const days = settings.expiry_days ?? 30;
+      const days =
+        settings.expiry_days ?? (plan.registry === "docker-hub" ? 90 : 30);
       if (!Number.isInteger(days) || days < 1 || days > 90) {
         throw new Error("token expiry_days must be between 1 and 90");
       }
@@ -171,6 +192,7 @@ export async function setupCredential(session) {
         await session.submitPrefilledSignIn?.({ formGraceMs: 5_000 });
         const credential = await createDockerHubToken(page, { name, days });
         automatedTokenName = name;
+        createdCredentialValue = credential.value;
         return credential;
       }
       await page.evaluate(
@@ -250,6 +272,24 @@ export async function setupCredential(session) {
       return stored;
     },
     test: async (stored) => {
+      if (
+        plan.registry === "docker-hub" &&
+        createdCredentialValue &&
+        dockerHubUsername &&
+        dockerHubRepository
+      ) {
+        try {
+          return {
+            status: await dockerHubCredentialStatus({
+              username: dockerHubUsername,
+              token: createdCredentialValue,
+              repository: dockerHubRepository,
+            }),
+          };
+        } finally {
+          createdCredentialValue = "";
+        }
+      }
       const repos = stored ? targets : [slug];
       const results = await Promise.all(
         repos.map((repo) =>

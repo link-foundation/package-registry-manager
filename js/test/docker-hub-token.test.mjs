@@ -2,12 +2,19 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   createDockerHubToken,
+  dockerHubCredentialStatus,
   dockerHubExpiry,
   dockerHubTokenListUrl,
   findDockerHubToken,
   revokeDockerHubTokens,
 } from "../src/docker-hub-token.mjs";
 import { READ_TOKEN } from "../src/credential-browser.mjs";
+
+function registryToken(access) {
+  const encode = (value) =>
+    Buffer.from(JSON.stringify(value)).toString("base64url");
+  return `${encode({ alg: "none" })}.${encode({ access })}.signature`;
+}
 
 test("Docker Hub expiry maps to the smallest supported finite option", () => {
   assert.deepEqual(dockerHubExpiry(30), { days: 30, value: "30days" });
@@ -106,4 +113,66 @@ test("revokes every old Docker Hub token with the managed prefix", async () => {
     ),
     false,
   );
+});
+
+test("verifies Docker Hub push access through the registry token service", async () => {
+  const calls = [];
+  const status = await dockerHubCredentialStatus({
+    username: "konard",
+    token: "dckr_pat_secret",
+    repository: "konard/hive-mind",
+    fetchImpl: async (url, options) => {
+      calls.push({ url, options });
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          token: registryToken([
+            {
+              type: "repository",
+              name: "konard/hive-mind",
+              actions: ["pull", "push"],
+            },
+          ]),
+        }),
+      };
+    },
+  });
+  assert.equal(status, "ok");
+  assert.match(calls[0].url, /repository%3Akonard%2Fhive-mind%3Apull%2Cpush/);
+  assert.match(calls[0].options.headers.Authorization, /^Basic /);
+});
+
+test("rejects a Docker Hub credential without repository push access", async () => {
+  const status = await dockerHubCredentialStatus({
+    username: "konard",
+    token: "dckr_pat_secret",
+    repository: "konard/hive-mind",
+    fetchImpl: async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        token: registryToken([
+          {
+            type: "repository",
+            name: "konard/hive-mind",
+            actions: ["pull"],
+          },
+        ]),
+      }),
+    }),
+  });
+  assert.equal(status, "auth-failing");
+});
+
+test("reports Docker Hub verification as unknown when the network fails", async () => {
+  const status = await dockerHubCredentialStatus({
+    username: "konard",
+    token: "dckr_pat_secret",
+    repository: "konard/hive-mind",
+    fetchImpl: async () => {
+      throw new Error("offline");
+    },
+  });
+  assert.equal(status, "unknown");
 });

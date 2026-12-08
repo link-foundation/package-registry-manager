@@ -53,6 +53,20 @@ export function signInDomains(registry, route = "work") {
   return SIGN_IN_DOMAINS[registry] ?? [];
 }
 
+/**
+ * Registries whose login page can delegate to an identity provider. Reusing
+ * that provider's existing browser session avoids a second password or 2FA
+ * prompt for the registry itself.
+ */
+export const IDENTITY_PROVIDER_DOMAINS = Object.freeze({
+  "docker-hub": ["github.com"],
+});
+
+/** The identity-provider domains a registry may delegate sign-in to. */
+export function identityProviderDomains(registry) {
+  return IDENTITY_PROVIDER_DOMAINS[registry] ?? [];
+}
+
 /** The display name of a source browser. */
 export function sourceName(browser) {
   return catalogueName(browser);
@@ -79,6 +93,98 @@ export function migrationFor(source, scope, domains) {
     migration.domains = domains;
   }
   return migration;
+}
+
+function cookieDomainMatches(domain, domains) {
+  const normalized = String(domain ?? "")
+    .replace(/^\./, "")
+    .toLowerCase();
+  return domains.some(
+    (candidate) =>
+      normalized === candidate || normalized.endsWith(`.${candidate}`),
+  );
+}
+
+function playwrightCookie(cookie) {
+  const sameSite = String(cookie.sameSite ?? "").toLowerCase();
+  return {
+    name: cookie.name,
+    value: cookie.value,
+    domain: cookie.domain,
+    path: cookie.path || "/",
+    secure: Boolean(cookie.secure),
+    httpOnly: Boolean(cookie.httpOnly),
+    ...(sameSite === "lax" || sameSite === "strict" || sameSite === "none"
+      ? { sameSite: sameSite[0].toUpperCase() + sameSite.slice(1) }
+      : {}),
+    ...(Number(cookie.expires) > 0 ? { expires: Number(cookie.expires) } : {}),
+  };
+}
+
+/**
+ * Copies a registry's existing sign-in cookies, including the cookies of an
+ * identity provider it delegates to (Docker Hub uses GitHub), into the
+ * automated browser. This reuses a browser session the person already
+ * authenticated, so a password or passkey prompt is not repeated in the
+ * automated profile. Only cookies for the requested domains are copied.
+ */
+export async function importSignInCookies(session, registry, options = {}) {
+  const source = options.source ?? { browser: "safari" };
+  const read = options.readCookies ?? commander.readBrowserCookies;
+  const list = options.listProfiles ?? commander.listBrowserProfiles;
+  const domains = [
+    ...new Set([
+      ...identityProviderDomains(registry),
+      ...signInDomains(registry),
+    ]),
+  ];
+  if (domains.length === 0) {
+    return { imported: 0, source, domains };
+  }
+  let profile = source.profile;
+  if (!profile && list) {
+    const profiles = await list({ browser: source.browser }).catch(() => []);
+    profile =
+      profiles.find((candidate) => /^default$/i.test(candidate.name))?.name ??
+      profiles[0]?.name;
+  }
+  const seen = new Set();
+  const cookies = [];
+  for (const domain of domains) {
+    let readCookies;
+    try {
+      readCookies = await read({
+        browser: source.browser,
+        ...(profile ? { profile } : {}),
+        domainFilter: domain,
+        cache: false,
+      });
+    } catch (error) {
+      options.warn?.(
+        `could not read ${domain} cookies from ${source.browser}${profile ? ` (${profile})` : ""}: ${error.message}`,
+      );
+      continue;
+    }
+    for (const cookie of readCookies ?? []) {
+      if (!cookieDomainMatches(cookie.domain, domains)) {
+        continue;
+      }
+      const key = JSON.stringify([cookie.domain, cookie.path, cookie.name]);
+      if (seen.has(key)) {
+        continue;
+      }
+      seen.add(key);
+      cookies.push(playwrightCookie(cookie));
+    }
+  }
+  if (cookies.length > 0) {
+    await session.addCookies(cookies);
+  }
+  return {
+    imported: cookies.length,
+    source: { ...source, ...(profile ? { profile } : {}) },
+    domains,
+  };
 }
 
 /**

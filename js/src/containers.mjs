@@ -109,19 +109,21 @@ function literalImage(contents, host) {
   return match ? match[1].toLowerCase() : null;
 }
 
+const DOCKER_HUB_IMAGE =
+  /^\s*(?:DOCKERHUB_IMAGE|IMAGE_NAME)\s*:\s*["']?(?:docker\.io\/)?([a-z0-9][a-z0-9._-]*\/[a-z0-9][a-z0-9._-]*)["']?\s*$/im;
+
 /**
- * Docker Hub workflows usually keep the image in DOCKERHUB_IMAGE instead of a
- * docker.io literal, as in `env: { DOCKERHUB_IMAGE: acme/app }`.
+ * Docker Hub workflows keep the image in DOCKERHUB_IMAGE, or in IMAGE_NAME
+ * alongside a docker.io registry, as in `IMAGE_NAME: acme/app`. Ignore
+ * fully-qualified other registries so a GHCR image is not mistaken for one.
  */
 function dockerHubImage(contents) {
-  const match =
-    /^\s*DOCKERHUB_IMAGE\s*:\s*["']?([a-z0-9][a-z0-9._/-]*)["']?\s*$/im.exec(
-      contents,
-    );
+  const match = DOCKER_HUB_IMAGE.exec(contents);
   const image = match?.[1];
-  return image && /^[a-z0-9][a-z0-9._-]*\/[a-z0-9][a-z0-9._-]*$/.test(image)
-    ? image.toLowerCase()
-    : null;
+  if (!image || /^(?:ghcr\.io|quay\.io|mcr\.microsoft\.com)\//i.test(image)) {
+    return null;
+  }
+  return image.toLowerCase();
 }
 
 function defaultImage({ github_owner, github_repository }) {
