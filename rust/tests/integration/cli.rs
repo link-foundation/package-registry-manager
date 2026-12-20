@@ -310,3 +310,29 @@ fn migrate_selects_every_crate_without_package_argument() {
     assert!(stdout.contains("crates-io: second-crate"), "{stdout}");
     assert!(stdout.contains("Dry run only"));
 }
+
+#[test]
+fn setup_json_emits_only_the_dry_run_plans() {
+    let registry = MockRegistry::start(|_| None);
+    let output = run(
+        &[
+            "--repository",
+            &polyglot(),
+            "--format",
+            "json",
+            "setup",
+            "--all",
+            "--registry",
+            "maven-central",
+            "--workflow",
+            "publish.yml",
+        ],
+        Some(&registry),
+    );
+    let plans: Vec<serde_json::Value> = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(plans[0]["mode"], "bootstrap");
+    assert_eq!(
+        plans[0]["package"]["version_state"],
+        "manifest-version-absent"
+    );
+}

@@ -16,7 +16,7 @@ use package_registry_manager::prerequisites::{
     probe_environment, render_prerequisites, BrowserDisplay, BrowserSummary,
 };
 use package_registry_manager::registry_state::{Endpoints, RegistryClient};
-use package_registry_manager::setup::{execute_plans_with, BrowserMode, ExecuteOptions};
+use package_registry_manager::setup::{execute_plans_with_output, BrowserMode, ExecuteOptions};
 use package_registry_manager::sign_in_import::import_sources;
 use package_registry_manager::{
     inspect_repository_with, InspectOptions, Inspection, Package, PlanMode, Registry, SetupPlan,
@@ -530,7 +530,7 @@ async fn main() -> Result<()> {
                 vec![select_plan(&plans, package.as_deref())?.clone()]
             };
             output_plans(&selected_plans, args.format)?;
-            execute_plans_with(
+            execute_plans_with_output(
                 &selected_plans,
                 &ExecuteOptions {
                     repository: &repository,
@@ -558,6 +558,7 @@ async fn main() -> Result<()> {
                 options.workflow.as_deref(),
                 options.publisher_environment.as_deref(),
                 all || args.migrate,
+                matches!(args.format, OutputFormat::Json),
             )
             .await
         }
@@ -747,7 +748,7 @@ fn output_plans(plans: &[SetupPlan], format: OutputFormat) -> Result<()> {
                     plan.credential_policy.description
                 )?;
                 if plan.mode == Some(PlanMode::Complete) {
-                    writeln!(output, "  trusted publishing is already in use")?;
+                    writeln!(output, "  trusted publishing is configured")?;
                 }
                 if let Some(reason) = &plan.skipped_reason {
                     writeln!(output, "  skipped: {reason}")?;

@@ -68,6 +68,10 @@ impl MockRegistry {
             ("CRATES_IO_API", "crates"),
             ("PYPI_API", "pypi"),
             ("DOCKER_HUB_API", "docker"),
+            ("MAVEN_API", "maven"),
+            ("GO_PROXY", "go"),
+            ("NUGET_API", "nuget"),
+            ("PACKAGIST_API", "packagist"),
         ]
         .into_iter()
         .map(|(variable, prefix)| {

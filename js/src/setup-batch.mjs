@@ -71,10 +71,14 @@ export async function executePlans(plans, options, summary = true) {
     }
     throw blocked;
   }
+  const quiet = !options.execute && options.format === "json";
   for (const plan of plans) {
-    if (plan.mode === "complete") {
+    if (!quiet && plan.mode === "complete") {
+      const status = plan.package.trusted_publishing
+        ? "already publishes through trusted publishing"
+        : "already has the requested trusted publisher";
       console.log(
-        `${plan.package.name} already publishes through trusted publishing; ${plan.steps.length ? "only the repository checks remain." : "nothing to do."}`,
+        `${plan.package.name} ${status}; ${plan.steps.length ? "only the repository checks remain." : "nothing to do."}`,
       );
     }
   }
@@ -86,13 +90,15 @@ export async function executePlans(plans, options, summary = true) {
       package: plan.package.name,
       status: "complete",
     }));
-    printSummary(outcomes, summary);
+    printSummary(outcomes, summary && !quiet);
     return outcomes;
   }
   if (!options.execute) {
-    console.log(
-      "Dry run only. Re-run with --execute to run these steps and open the registry.",
-    );
+    if (!quiet) {
+      console.log(
+        "Dry run only. Re-run with --execute to run these steps and open the registry.",
+      );
+    }
     return [];
   }
   const missing = plans.filter(proposesWorkflow);

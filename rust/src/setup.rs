@@ -45,7 +45,7 @@ mod publisher_session;
 mod release_session;
 mod repository_session;
 mod token_inventory;
-pub use batch::{execute_plan, execute_plans, execute_plans_with};
+pub use batch::{execute_plan, execute_plans, execute_plans_with, execute_plans_with_output};
 pub use nuget_ci::{required_jobs, unmet_jobs};
 pub use token_inventory::read_account_token_inventory;
 
