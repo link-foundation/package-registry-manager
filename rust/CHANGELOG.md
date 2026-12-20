@@ -88,6 +88,119 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 
 
+
+## [0.28.0] - 2026-12-20
+
+### Fixed
+
+- Plan a release through CI or repository tags when an existing package lacks
+  the exact manifest version. Flag stale source versions for review and failed
+  exact-version lookups for rechecking.
+
+### Fixed
+
+- Discover Kotlin Multiplatform Maven publications with custom target names
+  such as `jvm("desktop")`, and recognize `js(IR)` as the default JS target.
+
+### Fixed
+
+- Retry transient registry JSON request and response-body failures during
+  scans, and preserve npm exact-version 404s as evidence of absence.
+
+### Fixed
+
+- Discover npm and crates.io workflow publishers behind release scripts,
+  including helper calls and npm publishes of versioned package tarballs.
+- Use the `migrate-publishing-workflow` plan step for converting an existing
+  token publisher to OIDC.
+
+### Fixed
+
+- Reattach to the dedicated Chromium profile, keep a single npm approval tab,
+  and use that tab for fresh links.
+- Verify npm's cooldown checkbox after a trusted browser click, then request
+  the security key once per link. Retry failed approvals and stop on success.
+
+### Added
+
+- Resume account inspection from completed repository checkpoints with
+  `--scan-checkpoint`. Show progress, rate-limit waits, and skipped archives.
+- Drive npm approval in the explicitly selected Chromium browser on macOS and
+  pause browser interactions while the console is locked.
+
+### Fixed
+
+- Retry unreadable GitHub trees and index truncated trees with a shallow partial
+  fetch. Keep discovered packages and report incomplete repository reads.
+
+### Added
+
+- Publish detected Docker Hub images locally using Docker credentials, explicit
+  tag/context options, optional latest aliases, and remote digest verification.
+- Record reusable browser fallback flows when Docker access or consent is absent.
+  Prefer job-scoped GitHub Actions authentication for GHCR and retain the legacy
+  container setup walkthroughs with `--manual` in both CLIs.
+
+### Changed
+
+- Refresh Browser Commander and Command Stream requirements and lockfiles to
+  satisfy the upstream dependency gate.
+
+### Fixed
+
+- npm's "Performing security verification" managed challenge is recognized as a
+  human check, so the approval loop waits for it instead of letting the link
+  expire. If the link still ends while the check is up, setup stops and asks to
+  finish the check and re-run instead of requesting another link from the
+  challenged profile.
+
+### Added
+
+- Detect Docker Hub OIDC connections from `DOCKERHUB_OIDC_CONNECTIONID` and
+  `id-token: write`, report `oidc-only` or `oidc-with-token-fallback`, and
+  allow `--container-path oidc` for Docker Hub. Read the image name from
+  `DOCKERHUB_IMAGE`, and count build-push-action
+  `outputs: ...,push=true` / `push-by-digest=true` as a push.
+
+### Fixed
+
+- Workflow scoping counts only publishable manifests, so a root crate published
+  by a script is detected when a sibling crate sets `publish = false`.
+- A crates.io OIDC step guarded by `vars.CRATES_IO_TOKEN_FALLBACK != 'true'`
+  is recognized as OIDC with token fallback instead of token-only, matching the
+  JavaScript implementation.
+
+### Fixed
+
+- Detect release scripts with optional Cargo dry runs, root Changesets
+  publishers for npm workspaces, and continued Gradle publication commands.
+- Bind npm tarball uploads to their source package and avoid spurious npm
+  conflicts with VS Code extensions that have no npm publisher.
+- Return an empty JavaScript release status when runs or job details are unavailable.
+
+### Fixed
+
+- Preserve the workspace Cargo.lock when crates.io setup validates a crate,
+  including when Cargo updates a stale package version during the dry run.
+
+### Fixed
+
+- Retry transient Maven Central metadata and POM reads, report lookup failures, and plan bootstrap when both endpoints return 404.
+
+### Fixed
+
+- Verify npm trusted publishers against the requested workflow and environment so matching configurations avoid repair or duplicate attachment, including after a token-first release.
+- Keep setup dry-run JSON parseable by omitting the text summary and dry-run reminder in JSON mode.
+
+### Changed
+
+- Declare Rust 1.100, the minimum already required by the locked browser-commander dependency.
+- Rust callers now pass `time::Time` and `time::OffsetDateTime` for approval deadlines, token issuance and rotation. Registry timestamps retain their wire format.
+
+### Fixed
+
+- Verify dependency advisories against the locked feature graph and run release checks across the full set of changed files.
+
 ## [0.27.2] - 2026-11-06
 
 ### Fixed
