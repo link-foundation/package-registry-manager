@@ -16,6 +16,10 @@ import { pagesSteps } from "./pages.mjs";
 import { planPrerequisites } from "./prerequisites.mjs";
 import { TRUSTED_REGISTRIES } from "./publishers.mjs";
 import { applyPython } from "./python.mjs";
+import {
+  applyPublisherTarget,
+  verifyPublisherSettings,
+} from "./repository-identity.mjs";
 import { repairSteps } from "./repository-repair.mjs";
 
 const FLOWS = new Map([
@@ -358,6 +362,17 @@ function flowPlan(inspection, packageInfo, options) {
       skipped_reason: `no workflow publishes ${packageInfo.name} to ${packageInfo.registry}; CI releases will not reach it; add a publishing job or pass --workflow <file> before attaching a trusted publisher`,
     };
   }
+  // Account scans and library callers can choose a target after probing.
+  if (trusted && (options.workflow || options.publisherEnvironment)) {
+    packageInfo = { ...packageInfo };
+    applyPublisherTarget(packageInfo, options);
+    if (
+      packageInfo.publisher_settings_verified !== undefined ||
+      packageInfo.configured_publishers
+    ) {
+      verifyPublisherSettings(packageInfo, inspection.repository);
+    }
+  }
   const context = {
     directory: packageDirectory(packageInfo.manifest),
     slug,
@@ -489,7 +504,10 @@ function setupMode(packageInfo) {
   if (packageInfo.exists_on_registry !== true) {
     return null;
   }
-  return packageInfo.trusted_publishing === true ? "complete" : "attach";
+  return packageInfo.trusted_publishing === true ||
+    packageInfo.publisher_settings_verified === true
+    ? "complete"
+    : "attach";
 }
 
 export function skippedReason(packageInfo) {

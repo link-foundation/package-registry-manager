@@ -5,12 +5,13 @@ import {
 } from "./publication-state.mjs";
 import { getJson } from "./request-policy.mjs";
 import {
+  applyPublisherTarget,
   compareRepositories,
   identityCommand,
   inspectManifestRepositories,
   provenanceRepositories,
   publisherIdentities,
-  publisherMatches,
+  verifyPublisherSettings,
   resolveRepository,
 } from "./repository-identity.mjs";
 
@@ -179,25 +180,11 @@ export async function probeRegistryState(inspection, options = {}) {
         }
         compareRepositories(packageInfo, probed.repository, evidence);
         if (
-          state.trusted &&
+          state.exists &&
           ["npm", "crates-io", "pypi"].includes(packageInfo.registry)
         ) {
-          const expected = {
-            organization: probed.repository.github_owner,
-            repository: probed.repository.github_repository,
-            workflow: packageInfo.workflow,
-            environment: packageInfo.environment,
-          };
-          packageInfo.publisher_settings_verified = Boolean(
-            evidence.configured_publishers?.some((publisher) =>
-              publisherMatches(publisher, expected),
-            ),
-          );
-          if (!packageInfo.publisher_settings_verified) {
-            (packageInfo.warnings ??= []).push(
-              "configured trusted publisher could not be verified; setup must check the repository, workflow and environment in registry settings",
-            );
-          }
+          applyPublisherTarget(packageInfo, options);
+          verifyPublisherSettings(packageInfo, probed.repository);
         }
       } catch (error) {
         if (!options.onError) {

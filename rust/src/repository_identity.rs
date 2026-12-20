@@ -7,7 +7,7 @@ use base64::Engine as _;
 use serde_json::Value;
 
 use crate::model::{
-    Inspection, Package, PublisherIdentity, RepositoryInfo, RepositoryMismatch,
+    Inspection, Package, PublisherIdentity, Registry, RepositoryInfo, RepositoryMismatch,
     TrustedPublisherPrefill,
 };
 
@@ -305,6 +305,42 @@ pub fn publisher_matches(
         expected.organization, expected.repository
     )) && publisher.workflow.as_deref() == Some(&expected.workflow)
         && publisher.environment == expected.environment
+}
+
+/// Compare current settings independently of the latest release's provenance.
+pub(crate) fn verify_publisher_settings(package: &mut Package, repository: &RepositoryInfo) {
+    const WARNING: &str = "configured trusted publisher could not be verified; setup must check the repository, workflow and environment in registry settings";
+    let trusted = package.trusted_publishing == Some(true);
+    if !matches!(
+        package.registry,
+        Registry::Npm | Registry::CratesIo | Registry::PyPi
+    ) || (!trusted && package.registry != Registry::Npm)
+    {
+        return;
+    }
+    let expected = TrustedPublisherPrefill {
+        provider: "github-actions".into(),
+        organization: repository.github_owner.clone().unwrap_or_default(),
+        repository: repository.github_repository.clone().unwrap_or_default(),
+        workflow: package.workflow.clone().unwrap_or_default(),
+        environment: package.environment.clone(),
+        project: None,
+    };
+    let verified = !expected.workflow.is_empty()
+        && package
+            .configured_publishers
+            .as_ref()
+            .is_some_and(|publishers| {
+                publishers
+                    .iter()
+                    .any(|publisher| publisher_matches(publisher, &expected))
+            });
+    // A token-first npm release may already have the requested trust attached.
+    package.publisher_settings_verified = (trusted || verified).then_some(verified);
+    package.warnings.retain(|warning| warning != WARNING);
+    if trusted && !verified {
+        package.warnings.push(WARNING.into());
+    }
 }
 
 /// Extract npm SLSA and `PyPI` publisher repository identities from provenance.

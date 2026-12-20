@@ -6,10 +6,10 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use crate::model::{Inspection, Package, PublisherIdentity, Registry, TrustedPublisherPrefill};
+use crate::model::{Inspection, Package, PublisherIdentity, Registry};
 use crate::repository_identity::{
     compare_repositories, identity_command, inspect_manifest_repositories, npm_publishers,
-    provenance_repositories, publisher_identities, publisher_matches, resolve_repository,
+    provenance_repositories, publisher_identities, resolve_repository, verify_publisher_settings,
 };
 use crate::tokens::{token_state, TokenState};
 
@@ -691,36 +691,8 @@ impl RegistryClient {
             }
             let urls = package.manifest_urls.clone();
             compare_repositories(package, &probed.repository, &urls);
-            if state.trusted == Some(true)
-                && matches!(
-                    package.registry,
-                    Registry::Npm | Registry::CratesIo | Registry::PyPi
-                )
-            {
-                let expected = TrustedPublisherPrefill {
-                    provider: "github-actions".into(),
-                    organization: probed.repository.github_owner.clone().unwrap_or_default(),
-                    repository: probed
-                        .repository
-                        .github_repository
-                        .clone()
-                        .unwrap_or_default(),
-                    workflow: package.workflow.clone().unwrap_or_default(),
-                    environment: package.environment.clone(),
-                    project: None,
-                };
-                let verified = package
-                    .configured_publishers
-                    .as_ref()
-                    .is_some_and(|publishers| {
-                        publishers
-                            .iter()
-                            .any(|publisher| publisher_matches(publisher, &expected))
-                    });
-                package.publisher_settings_verified = Some(verified);
-                if !verified {
-                    package.warnings.push("configured trusted publisher could not be verified; setup must check the repository, workflow and environment in registry settings".into());
-                }
+            if state.exists == Some(true) {
+                verify_publisher_settings(package, &probed.repository);
             }
         }
         probed

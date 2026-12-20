@@ -158,3 +158,41 @@ fn transferred_repository_requires_ordered_repairs() {
     assert!(index("fix-manifest-repository") < index("rerun-release"));
     assert!(!ids.contains(&"first-publish"));
 }
+
+#[test]
+fn workflow_override_verifies_the_requested_npm_publisher() {
+    use package_registry_manager::{build_plans_with, PlanMode, PlanOptions};
+
+    let mut inspection = fixture();
+    let package = &mut inspection.packages[0];
+    package.repository_mismatches.clear();
+    package.workflow = None;
+    package.configured_publishers = Some(publisher_identities(&evidence()["publishers"][1]));
+    package.publisher_settings_verified = Some(false);
+    package.warnings.push("configured trusted publisher could not be verified; setup must check the repository, workflow and environment in registry settings".into());
+    let mut options = PlanOptions {
+        workflow: Some("release.yml".into()),
+        ..PlanOptions::default()
+    };
+    for trusted in [true, false] {
+        inspection.packages[0].trusted_publishing = Some(trusted);
+        let plan =
+            build_plans_with(&inspection, &std::collections::BTreeSet::new(), &options).remove(0);
+        assert_eq!(plan.mode, Some(PlanMode::Complete));
+        assert_eq!(plan.package.publisher_settings_verified, Some(true));
+        assert_eq!(plan.package.trusted_publishing, Some(trusted));
+        assert_eq!(plan.package.workflow, options.workflow);
+        assert_eq!(plan.package.warnings, Vec::<String>::new());
+        assert_eq!(
+            plan.steps,
+            Vec::<package_registry_manager::SetupStep>::new()
+        );
+        assert!(inspection.packages[0].workflow.is_none());
+    }
+    inspection.packages[0].trusted_publishing = Some(true);
+    options.publisher_environment = Some("production".into());
+    let mismatch =
+        build_plans_with(&inspection, &std::collections::BTreeSet::new(), &options).remove(0);
+    assert_eq!(mismatch.mode, Some(PlanMode::Repair));
+    assert_eq!(mismatch.package.publisher_settings_verified, Some(false));
+}

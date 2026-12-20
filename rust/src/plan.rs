@@ -386,6 +386,26 @@ fn flow_plan(inspection: &Inspection, package: &Package, options: &PlanOptions) 
             ).confirmed()])
         };
     }
+    // Account scans and library callers can choose a target after probing.
+    let mut overridden;
+    let package =
+        if trusted && (options.workflow.is_some() || options.publisher_environment.is_some()) {
+            overridden = package.clone();
+            if workflow != package.workflow {
+                overridden.workflow_jobs.clear();
+                overridden.workflow_callees.clear();
+            }
+            overridden.workflow.clone_from(&workflow);
+            overridden.environment.clone_from(&environment);
+            if overridden.publisher_settings_verified.is_some()
+                || overridden.configured_publishers.is_some()
+            {
+                crate::repository_identity::verify_publisher_settings(&mut overridden, repository);
+            }
+            &overridden
+        } else {
+            package
+        };
     let context = FlowContext {
         directory: package_directory(&package.manifest),
         slug: owner_repo.map(|(owner, name)| format!("{owner}/{name}")),
@@ -530,6 +550,9 @@ fn setup_mode(package: &Package) -> Option<PlanMode> {
     }
     match (package.exists_on_registry, package.trusted_publishing) {
         (Some(false), _) => Some(PlanMode::Bootstrap),
+        (Some(true), _) if package.publisher_settings_verified == Some(true) => {
+            Some(PlanMode::Complete)
+        }
         (Some(true), Some(true)) => Some(PlanMode::Complete),
         (Some(true), _) => Some(PlanMode::Attach),
         (None, _) => None,
