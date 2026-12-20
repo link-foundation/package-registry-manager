@@ -1,0 +1,9 @@
+on: workflow_dispatch
+permissions: {id-token: write}
+jobs:
+  release:
+    steps:
+      - run: bash scripts/wrapper.sh 1800 "npm publish and verify" node scripts/publish-to-npm.mjs
+  instant-release:
+    steps:
+      - run: npm run changeset:publish

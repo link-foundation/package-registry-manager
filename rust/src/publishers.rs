@@ -597,92 +597,9 @@ pub fn token_secret_warning(registry: Registry, secret: &TokenSecret) -> String 
     )
 }
 
-/// Detect publication in one job, including referenced scripts.
-#[must_use]
-pub fn job_publishes(root: &Path, parsed: &ParsedWorkflow, job: &Job, registry: Registry) -> bool {
-    let executable = executable_lines(&job.lines);
-    // SwiftPM consumers resolve Git tags: a tag or release that names the
-    // Swift package is the publication.
-    if registry == Registry::Swiftpm {
-        return crate::swift_distribution::swift_release_evidence(&executable.join("\n"));
-    }
-    if let Some(evidence) = release_evidence(registry) {
-        return evidence.is_match(&executable.join("\n"));
-    }
-    let Some(pattern) = job_pattern(registry) else {
-        return false;
-    };
-    if publishing_line(&executable, pattern) {
-        return true;
-    }
-    let directories = working_directories(parsed.header.iter().chain(&job.lines));
-    let mut scripts = Vec::new();
-    let mut followed = BTreeMap::new();
-    let mut follows_publisher = |commands: &[String], script_lines: &mut Vec<String>| {
-        for line in commands {
-            for script in script_references(std::slice::from_ref(line)) {
-                let Some(contents) = followed
-                    .entry(script.clone())
-                    .or_insert_with(|| read_inside(root, &directories, &script))
-                else {
-                    continue;
-                };
-                if script_wrappers::checks_script(line, &script, contents) {
-                    continue;
-                }
-                let lines = code_lines(contents, &script);
-                if script_publishes(&lines, registry, &script) {
-                    return true;
-                }
-                script_lines.extend(lines);
-            }
-        }
-        false
-    };
-    if follows_publisher(&executable, &mut scripts) {
-        return true;
-    }
-    let commands = if job
-        .lines
-        .iter()
-        .any(|line| line.contains("changesets/action@"))
-    {
-        job.lines
-            .iter()
-            .filter_map(|line| CHANGESETS_PUBLISH.captures(line))
-            .map(|captures| unquote(&captures[1]).to_owned())
-            .collect()
-    } else {
-        Vec::new()
-    };
-    if publishing_line(&commands, pattern) || follows_publisher(&commands, &mut scripts) {
-        return true;
-    }
-    // A package script may run from the job, its changesets command, or a
-    // script, as in `$`npm run changeset:publish``.
-    for line in executable.iter().chain(&commands).chain(&scripts) {
-        for captures in RUN_SCRIPT.captures_iter(line) {
-            if !command_position(&line[..captures.get(0).expect("match").start()]) {
-                continue;
-            }
-            let name = captures
-                .get(1)
-                .or_else(|| captures.get(2))
-                .map_or("", |name| name.as_str());
-            let command = read_inside(root, &directories, "package.json")
-                .and_then(|manifest| package_script(&manifest, name));
-            if let Some(command) = command {
-                let command = [command];
-                if publishing_line(&command, pattern)
-                    || follows_publisher(&command, &mut Vec::new())
-                {
-                    return true;
-                }
-            }
-        }
-    }
-    false
-}
+mod job;
+pub use job::job_publishes;
+pub(crate) use job::workspace_publisher;
 
 pub(crate) fn only_called(header: &[String]) -> bool {
     let Some(block) = child_block(header, 0, r#"["']?on["']?"#) else {
@@ -731,15 +648,24 @@ fn publishing_line(lines: &[String], pattern: &Regex) -> bool {
 /// Extract executable run blocks and action references; names and env values are inert.
 #[must_use]
 pub fn executable_lines(lines: &[String]) -> Vec<String> {
-    let mut result = Vec::new();
+    let mut result: Vec<String> = Vec::new();
     let mut block_indent = None;
+    let mut continued = false;
     for line in lines {
         let indent = indent_of(line);
         if block_indent.is_some_and(|level| line.trim().is_empty() || indent > level) {
-            result.push(line.clone());
+            if continued {
+                let previous = result.last_mut().expect("continued command");
+                previous.pop();
+                previous.push_str(line);
+            } else {
+                result.push(line.clone());
+            }
+            continued = line.bytes().rev().take_while(|byte| *byte == b'\\').count() % 2 == 1;
             continue;
         }
         block_indent = None;
+        continued = false;
         if USES_LINE.is_match(line) {
             result.push(line.clone());
         }
@@ -847,7 +773,7 @@ fn working_directories<'a>(lines: impl Iterator<Item = &'a String>) -> Vec<Strin
     directories
 }
 
-fn read_inside(root: &Path, directories: &[String], file: &str) -> Option<String> {
+pub(crate) fn read_inside(root: &Path, directories: &[String], file: &str) -> Option<String> {
     let canonical_root = root.canonicalize().ok()?;
     let lexical_root = normalize(root);
     directories.iter().find_map(|directory| {

@@ -80,9 +80,16 @@ fn rust_publishes(source: &str) -> bool {
         .captures_iter(source)
         .any(|binding| {
             let tail = &source[binding.get(0).expect("command binding").end()..];
+            // Only a standalone flag in an if-block is optional. A branch
+            // that also constructs or executes the publish remains guarded.
+            let optional = regex(&format!(
+                r#"\bif\s+[^{{}};]+\{{\s*{}\s*\.\s*args?\s*\(\s*\[?\s*"--dry-run"\s*,?\s*\]?\s*\)\s*;\s*\}}"#,
+                &binding[1]
+            ));
+            let tail = optional.replace_all(tail, "");
             let args = regex(&format!(r"\b{}\s*\.\s*args?\s*\([^;]*", &binding[1]));
             let publish = regex(&format!("^{}{PUBLISH}", &binding[1]));
-            let statements: Vec<_> = args.find_iter(tail).map(|item| item.as_str()).collect();
+            let statements: Vec<_> = args.find_iter(&tail).map(|item| item.as_str()).collect();
             statements
                 .iter()
                 .any(|statement| publish.is_match(statement))

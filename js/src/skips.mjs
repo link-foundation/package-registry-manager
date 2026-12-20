@@ -101,7 +101,7 @@ export function ignoreReason(pattern) {
   return `ignored by "${pattern}" in ${CONFIG_FILE}`;
 }
 
-function globExpression(pattern) {
+export function globExpression(pattern) {
   const normalized = pattern
     .trim()
     .replace(/^\.?\/+/, "")

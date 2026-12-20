@@ -8,7 +8,11 @@ import { readFile, readdir, realpath } from "node:fs/promises";
 import path from "node:path";
 
 import { CONTAINER_FILES, containerPackages } from "./containers.mjs";
-import { packageWorkflows, auditWrappers } from "./package-coverage.mjs";
+import {
+  packageWorkflows,
+  auditWrappers,
+  npmCoverage,
+} from "./package-coverage.mjs";
 import { REGISTRIES } from "./model.mjs";
 import { inspectManifestRepositories } from "./repository-identity.mjs";
 import {
@@ -183,6 +187,7 @@ export async function inspectRepository(repository, options = {}) {
     }
   }
   applyAuditConfig(parsed, config, workflows);
+  const extensions = new Set();
   // Extension packages can publish to both marketplaces independently.
   for (const item of [...parsed].filter(Boolean)) {
     if (item.registry !== "npm") {
@@ -190,6 +195,7 @@ export async function inspectRepository(repository, options = {}) {
     }
     const data = JSON.parse(await readManifest(path.join(root, item.manifest)));
     if (data.publisher && data.engines?.vscode) {
+      extensions.add(item.manifest);
       for (const registry of ["vscode-marketplace", "open-vsx"]) {
         const publisher = await detectPublisher(root, workflows, registry);
         if (publisher.workflow) {
@@ -232,6 +238,7 @@ export async function inspectRepository(repository, options = {}) {
         ),
       ]
     : [];
+  const npm = await npmCoverage(root, workflows, parsed);
   const packages = (
     await Promise.all(
       parsed
@@ -253,7 +260,7 @@ export async function inspectRepository(repository, options = {}) {
                     item.registry,
                     await detectPublisher(
                       root,
-                      packageWorkflows(workflows, item, matchDirectories),
+                      packageWorkflows(workflows, item, matchDirectories, npm),
                       item.registry,
                     ),
                   ],
@@ -283,11 +290,11 @@ export async function inspectRepository(repository, options = {}) {
   )
     .filter(
       (item) =>
-        !internalWorkload(item) ||
+        !internalWorkload(item, extensions) ||
         config.publish?.includes(item.manifest) ||
         skip(
           item.manifest,
-          `internal ${internalWorkload(item)} workload: no workflow publishes it and no source decision lists it under "publish"`,
+          `internal ${internalWorkload(item, extensions)} workload: no workflow publishes it and no source decision lists it under "publish"`,
         ),
     )
     .concat(
@@ -352,9 +359,12 @@ const SCOPED_REGISTRIES = [
 ];
 
 /** Benchmark/fixture manifests are internal unless a workflow releases them. */
-function internalWorkload(item) {
+function internalWorkload(item, extensions) {
   if (item.workflow) {
     return null;
+  }
+  if (item.registry === "npm" && extensions.has(item.manifest)) {
+    return "VS Code extension";
   }
   const segment = item.manifest
     .split("/")

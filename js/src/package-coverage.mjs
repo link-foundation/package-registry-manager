@@ -2,10 +2,66 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import {
   executableLines,
+  workspacePublisher,
+  readInside,
   parseWorkflow,
   scriptReferences,
 } from "./publishers.mjs";
+import { globExpression } from "./skips.mjs";
 import { commandPosition } from "./source-code.mjs";
+
+/** Resolve repository-wide publishers once, before filtering individual manifests. */
+export async function npmCoverage(root, workflows, packages) {
+  const members = new Set();
+  const sources = new Map();
+  const commands = new Set();
+  let workspaces;
+  try {
+    const manifest = await readInside(root, [""], "package.json");
+    workspaces = JSON.parse(
+      manifest?.replace(/^\uFEFF/, "") ?? "{}",
+    ).workspaces;
+  } catch {
+    // Discovery reports malformed manifests separately.
+  }
+  const patterns = workspaces?.packages ?? workspaces;
+  const globs = Array.isArray(patterns)
+    ? patterns
+        .filter((pattern) => typeof pattern === "string")
+        .map((pattern) => ({
+          exclude: pattern.startsWith("!"),
+          match: globExpression(pattern.replace(/^!/, "")),
+        }))
+    : [];
+  for (const pkg of packages) {
+    if (pkg?.registry !== "npm" || !pkg.publishable) {
+      continue;
+    }
+    const dir = path.posix.dirname(pkg.manifest);
+    const key = npmStem(pkg.name);
+    const dirs = sources.get(key) ?? new Set();
+    dirs.add(dir);
+    sources.set(key, dirs);
+    if (globs.findLast(({ match }) => match.test(dir))?.exclude === false) {
+      members.add(dir);
+    }
+  }
+  if (members.size) {
+    const lines = workflows.flatMap(({ contents }) =>
+      parseWorkflow(contents).jobs.flatMap((job) => executableLines(job.lines)),
+    );
+    for (const line of new Set(lines)) {
+      if (await workspacePublisher(root, line)) {
+        commands.add(line);
+      }
+    }
+  }
+  return { members, commands, sources };
+}
+
+function npmStem(name) {
+  return name.replace(/^@/, "").replace("/", "-");
+}
 
 function npmTarballTargets(commands) {
   const targets = [];
@@ -19,17 +75,28 @@ function npmTarballTargets(commands) {
         file.endsWith(".tgz") &&
         commandPosition(text.slice(0, match.index))
       ) {
-        targets.push(path.posix.basename(file).slice(0, -4));
+        targets.push(file);
       }
     }
   }
   return targets;
 }
 
-function matchesNpmTarball(name, stem) {
+function matchesNpmTarball(name, file, cwd, directory, sources) {
+  const stem = path.posix.basename(file, ".tgz");
   // npm pack flattens @scope/name to scope-name. Require a version-like
   // suffix so e.g. foo-extra-1.0.0.tgz does not cover foo.
-  const expected = name.replace(/^@/, "").replace("/", "-");
+  const expected = npmStem(name);
+  // A concrete path or package cwd outranks the basename. A staged
+  // artifact at the root needs an unambiguous source.
+  const dirs = sources?.get(expected);
+  const target = path.posix.dirname(path.posix.join(cwd, file));
+  const source = dirs?.has(target) && target !== "." ? target : cwd;
+  if (source !== "." || dirs?.size > 1) {
+    if (source !== directory) {
+      return false;
+    }
+  }
   return (
     stem === expected ||
     (stem.startsWith(`${expected}-`) &&
@@ -42,6 +109,7 @@ export function packageWorkflows(
   workflows,
   packageInfo,
   matchDirectories = true,
+  npm,
 ) {
   const directory = path.posix.dirname(packageInfo.manifest);
   const working = (lines) =>
@@ -100,27 +168,7 @@ export function packageWorkflows(
         if (!commands.length) {
           return false;
         }
-        if (packageInfo.registry === "npm") {
-          const targets = npmTarballTargets(commands);
-          if (targets.length > 0) {
-            return targets.some((stem) =>
-              matchesNpmTarball(packageInfo.name, stem),
-            );
-          }
-        }
-        if (!matchDirectories) {
-          return true;
-        }
         const text = commands.join("\n");
-        if (/--workspaces|--recursive|\bpublish\s+--all\b/.test(text)) {
-          return true;
-        }
-        if (
-          text.includes(`--workspace=${packageInfo.name}`) ||
-          text.includes(`--workspace ${packageInfo.name}`)
-        ) {
-          return true;
-        }
         const cd = /\bcd\s+['"]?([\w./-]+)/.exec(text)?.[1];
         const scripts = scriptReferences(commands);
         const inferred = scripts.find(
@@ -132,6 +180,39 @@ export function packageWorkflows(
           (working(block) ?? cd ?? inferred ?? fallback)
             .replace(/^\.\//, "")
             .replace(/\/$/, "") || ".";
+        if (packageInfo.registry === "npm") {
+          const targets = npmTarballTargets(commands);
+          if (targets.length > 0) {
+            return targets.some((file) =>
+              matchesNpmTarball(
+                packageInfo.name,
+                file,
+                cwd,
+                directory,
+                npm?.sources,
+              ),
+            );
+          }
+          if (
+            cwd === "." &&
+            npm?.members.size &&
+            commands.some((line) => npm.commands.has(line))
+          ) {
+            return npm.members.has(directory);
+          }
+        }
+        if (!matchDirectories) {
+          return true;
+        }
+        if (/--workspaces|--recursive|\bpublish\s+--all\b/.test(text)) {
+          return true;
+        }
+        if (
+          text.includes(`--workspace=${packageInfo.name}`) ||
+          text.includes(`--workspace ${packageInfo.name}`)
+        ) {
+          return true;
+        }
         return (
           cwd === directory ||
           (ancestor(cwd, directory) && namesPackage(text, cwd))

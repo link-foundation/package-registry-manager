@@ -146,7 +146,17 @@ function rustPublishes(source) {
     "g",
   );
   return [...source.matchAll(bindings)].some((binding) => {
-    const tail = source.slice(binding.index + binding[0].length);
+    // Ignore an optional flag added in its own branch. Keep dry-run
+    // guards that also construct or execute the publish command.
+    const tail = source
+      .slice(binding.index + binding[0].length)
+      .replace(
+        new RegExp(
+          String.raw`\bif\s+[^{};]+\{\s*${binding[1]}\s*\.\s*args?\s*\(\s*\[?\s*"--dry-run"\s*,?\s*\]?\s*\)\s*;\s*\}`,
+          "g",
+        ),
+        "",
+      );
     const args = [
       ...tail.matchAll(
         new RegExp(

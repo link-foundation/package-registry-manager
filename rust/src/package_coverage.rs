@@ -4,6 +4,75 @@ use crate::plan::package_directory;
 use crate::publishers::{executable_lines, parse_workflow, script_references};
 use crate::source_code::command_position;
 use crate::workflows::Workflow;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+#[derive(Default)]
+pub(crate) struct NpmCoverage {
+    members: BTreeSet<String>,
+    commands: BTreeSet<String>,
+    sources: BTreeMap<String, BTreeSet<String>>,
+}
+
+fn npm_stem(name: &str) -> String {
+    name.trim_start_matches('@').replace('/', "-")
+}
+
+impl NpmCoverage {
+    pub(crate) fn new(root: &Path, workflows: &[Workflow], packages: &[Package]) -> Self {
+        let mut coverage = Self::default();
+        let manifest = crate::publishers::read_inside(root, &[String::new()], "package.json")
+            .and_then(|text| {
+                serde_json::from_str::<serde_json::Value>(text.trim_start_matches('\u{feff}')).ok()
+            })
+            .unwrap_or_default();
+        let workspaces = &manifest["workspaces"];
+        let globs = workspaces
+            .get("packages")
+            .unwrap_or(workspaces)
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(serde_json::Value::as_str)
+            .map(|pattern| {
+                (
+                    pattern.starts_with('!'),
+                    crate::skips::glob_expression(pattern.trim_start_matches('!')),
+                )
+            })
+            .collect::<Vec<_>>();
+        for package in packages
+            .iter()
+            .filter(|p| p.registry == Registry::Npm && p.publishable)
+        {
+            let dir = package_directory(&package.manifest);
+            coverage
+                .sources
+                .entry(npm_stem(&package.name))
+                .or_default()
+                .insert(dir.to_owned());
+            if globs
+                .iter()
+                .rev()
+                .find(|(_, pattern)| pattern.is_match(dir))
+                .is_some_and(|(exclude, _)| !exclude)
+            {
+                coverage.members.insert(dir.to_owned());
+            }
+        }
+        if !coverage.members.is_empty() {
+            for workflow in workflows {
+                for job in parse_workflow(&workflow.contents).jobs {
+                    coverage.commands.extend(executable_lines(&job.lines));
+                }
+            }
+            coverage
+                .commands
+                .retain(|line| crate::publishers::workspace_publisher(root, line));
+        }
+        coverage
+    }
+}
 
 fn working(lines: &[String]) -> Option<String> {
     let pattern =
@@ -43,11 +112,17 @@ fn names_package(package: &Package, text: &str, cwd: &str) -> bool {
         })
 }
 
-fn tarball_match(package: &Package, commands: &[String]) -> Option<bool> {
+fn tarball_match(
+    package: &Package,
+    commands: &[String],
+    cwd: &str,
+    npm: &NpmCoverage,
+) -> Option<bool> {
     let expression = crate::publishers::regex(r"\$\{\{[^}]+\}\}");
     let publish = crate::publishers::regex(r#"\bnpm\s+publish\s+("[^"]*"|'[^']*'|[^\s;&|]+)"#);
     let version = crate::publishers::regex(r"^(?:v?\d|\$)");
-    let expected = package.name.trim_start_matches('@').replace('/', "-");
+    let expected = npm_stem(&package.name);
+    let dirs = npm.sources.get(&expected);
     let mut matched = None;
     for line in commands {
         let text = expression.replace_all(line, "$$VERSION");
@@ -72,7 +147,23 @@ fn tarball_match(package: &Package, commands: &[String]) -> Option<bool> {
                     .and_then(|value| value.strip_prefix('-'))
                     .is_some_and(|suffix| version.is_match(suffix))
             {
-                return Some(true);
+                let file = target[1].trim_matches(['"', '\'']);
+                let dir = package_directory(file).trim_start_matches("./");
+                let path = if cwd == "." {
+                    dir.to_owned()
+                } else {
+                    format!("{cwd}/{dir}")
+                };
+                let source = if dirs.is_some_and(|dirs| dirs.contains(&path)) {
+                    &path
+                } else {
+                    cwd
+                };
+                if source == package_directory(&package.manifest)
+                    || (source == "." && dirs.is_none_or(|dirs| dirs.len() <= 1))
+                {
+                    return Some(true);
+                }
             }
             matched = Some(false);
         }
@@ -83,13 +174,14 @@ fn tarball_match(package: &Package, commands: &[String]) -> Option<bool> {
 /// Keep executable steps for this manifest, preserving the job's OIDC identity.
 #[must_use]
 pub fn package_workflows(workflows: &[Workflow], package: &Package) -> Vec<Workflow> {
-    scoped_workflows(workflows, package, true)
+    scoped_workflows(workflows, package, true, &NpmCoverage::default())
 }
 
 pub(crate) fn scoped_workflows(
     workflows: &[Workflow],
     package: &Package,
     match_directories: bool,
+    npm: &NpmCoverage,
 ) -> Vec<Workflow> {
     let directory = package_directory(&package.manifest);
     let step = crate::publishers::regex(r"^\s*-\s+[\w-]+\s*:");
@@ -140,23 +232,7 @@ pub(crate) fn scoped_workflows(
                             if commands.is_empty() {
                                 return false;
                             }
-                            if package.registry == Registry::Npm {
-                                if let Some(matched) = tarball_match(package, &commands) {
-                                    return matched;
-                                }
-                            }
-                            if !match_directories {
-                                return true;
-                            }
                             let text = commands.join("\n");
-                            if text.contains("--workspaces")
-                                || text.contains("--recursive")
-                                || text.contains("publish --all")
-                                || text.contains(&format!("--workspace={}", package.name))
-                                || text.contains(&format!("--workspace {}", package.name))
-                            {
-                                return true;
-                            }
                             let script = script_references(&commands)
                                 .iter()
                                 .any(|script| {
@@ -169,6 +245,28 @@ pub(crate) fn scoped_workflows(
                                 .unwrap_or_else(|| fallback.clone());
                             let cwd = cwd.trim_start_matches("./").trim_end_matches('/');
                             let cwd = if cwd.is_empty() { "." } else { cwd };
+                            if package.registry == Registry::Npm {
+                                if let Some(matched) = tarball_match(package, &commands, cwd, npm) {
+                                    return matched;
+                                }
+                                if cwd == "."
+                                    && !npm.members.is_empty()
+                                    && commands.iter().any(|line| npm.commands.contains(line))
+                                {
+                                    return npm.members.contains(directory);
+                                }
+                            }
+                            if !match_directories {
+                                return true;
+                            }
+                            if text.contains("--workspaces")
+                                || text.contains("--recursive")
+                                || text.contains("publish --all")
+                                || text.contains(&format!("--workspace={}", package.name))
+                                || text.contains(&format!("--workspace {}", package.name))
+                            {
+                                return true;
+                            }
                             cwd == directory
                                 || (ancestor(cwd, directory) && names_package(package, &text, cwd))
                         })
