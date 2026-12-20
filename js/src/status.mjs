@@ -208,7 +208,7 @@ async function readRun({ slug, runId, capture }) {
   }
 }
 
-function releaseRecord({ workflow, branch, run, jobs, error }) {
+function releaseRecord({ workflow, branch, run, jobs = [], error }) {
   const summarized = summarizedJobs(jobs);
   return {
     workflow,
