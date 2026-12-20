@@ -358,13 +358,12 @@ pub fn failure_patterns(registry: Option<crate::Registry>) -> Vec<String> {
     if let Some(registry) = registry {
         return document[registry.to_string()]
             .as_array()
-            .map(|items| {
+            .map_or_default(|items| {
                 items
                     .iter()
                     .filter_map(|item| item.as_str().map(str::to_owned))
                     .collect()
-            })
-            .unwrap_or_default();
+            });
     }
     document
         .as_object()

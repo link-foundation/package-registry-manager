@@ -177,7 +177,7 @@ pub enum TokenState {
 pub fn token_state(status: u16, body: &Value) -> Option<TokenState> {
     let detail = body["errors"]
         .as_array()
-        .map(|errors| {
+        .map_or_default(|errors| {
             errors
                 .iter()
                 .map(|error| match &error["detail"] {
@@ -188,7 +188,6 @@ pub fn token_state(status: u16, body: &Value) -> Option<TokenState> {
                 .collect::<Vec<_>>()
                 .join(" ")
         })
-        .unwrap_or_default()
         .to_lowercase();
     if matches!(status, 401 | 403)
         && (detail.contains("authentication failed")

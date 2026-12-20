@@ -502,7 +502,7 @@ pub async fn run(args: &Args) -> Result<()> {
                 )?),
                 endpoints,
                 poll_interval: Duration::from_secs(5),
-                wait_timeout: Duration::from_secs(20 * 60),
+                wait_timeout: Duration::from_mins(20),
             },
             None,
             publisher.workflow.as_deref(),

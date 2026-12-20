@@ -32,7 +32,7 @@ pub(crate) fn trust_stored(output: &str) -> bool {
 }
 
 /// How long npm keeps a web login or approval session open.
-pub const APPROVAL_WINDOW: Duration = Duration::from_secs(5 * 60);
+pub const APPROVAL_WINDOW: Duration = Duration::from_mins(5);
 /// How many links the tool requests before it gives up on one step.
 pub const APPROVAL_ATTEMPTS: usize = 3;
 /// npm's error once its approval session expired while it polled for the result.
