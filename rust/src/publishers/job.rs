@@ -46,7 +46,7 @@ pub fn job_publishes(root: &Path, parsed: &ParsedWorkflow, job: &Job, registry: 
     )
 }
 
-pub(crate) fn workspace_publisher(root: &Path, line: &str) -> bool {
+pub fn workspace_publisher(root: &Path, line: &str) -> bool {
     static WORKSPACE: LazyLock<Regex> = LazyLock::new(|| {
         regex(
             r"\bchangeset\s+publish\b|\bnpm\s+publish\s+[^;&|]*--workspaces\b|\bpnpm\s+(?:-r|--recursive)\s+publish\b",
@@ -82,11 +82,10 @@ fn commands_publish(
                     continue;
                 }
                 let lines = code_lines(contents, &script);
-                let publishes = if let Some(registry) = registry {
-                    script_publishes(&lines, registry, &script)
-                } else {
-                    publishing_line(&lines, pattern)
-                };
+                let publishes = registry.map_or_else(
+                    || publishing_line(&lines, pattern),
+                    |registry| script_publishes(&lines, registry, &script),
+                );
                 if publishes {
                     return true;
                 }

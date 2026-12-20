@@ -32,6 +32,7 @@ fn restore_lock(path: &Path, original: Option<&[u8]>) -> Result<()> {
     Ok(())
 }
 
+#[allow(clippy::future_not_send)] // The browser session held across setup steps is not Sync.
 impl Session<'_> {
     pub(super) async fn validate_crate(&self, step: &SetupStep) -> Result<CommandOutput> {
         let locate = SetupStep::new(
