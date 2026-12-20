@@ -58,12 +58,13 @@ fn the_pedantic_pass_enforces_the_hash_pin_policy_on_images() {
         );
 
     for required in [
-        &format!("pipx run zizmor=={ZIZMOR_VERSION}"),
-        "GH_TOKEN: ${{ github.token }}",
-        "--persona pedantic",
-        "--min-severity high",
-        "--min-confidence high",
-        ".github/workflows",
+        &format!("version: {ZIZMOR_VERSION}"),
+        "uses: zizmorcore/zizmor-action@",
+        "online-audits: true",
+        "persona: pedantic",
+        "min-severity: high",
+        "min-confidence: high",
+        "inputs: .github/workflows .github/actions",
     ] {
         assert!(
             pedantic.contains(required),

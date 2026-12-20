@@ -104,15 +104,17 @@ jobs:
       # reintroduces a mutable image reference.
       - name: Audit for pedantic-only high-severity findings
         timeout-minutes: 10
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PIPX_HOME: ${{ runner.temp }}/zizmor-pipx
-          PIPX_SHARED_LIBS: ${{ runner.temp }}/zizmor-pipx/shared
-          PIPX_BIN_DIR: ${{ runner.temp }}/zizmor-pipx/bin
-        run: |
-          pipx run zizmor==1.32.0 --config .github/zizmor.yml \
-            --persona pedantic --min-severity high --min-confidence high \
-            .github/workflows .github/actions
+        uses: zizmorcore/zizmor-action@v0.8.1
+        with:
+          inputs: .github/workflows .github/actions
+          advanced-security: false
+          annotations: true
+          online-audits: true
+          config: .github/zizmor.yml
+          version: 1.32.0
+          persona: pedantic
+          min-severity: high
+          min-confidence: high
 
   # Terminal status gate (issue #156): GitHub reports jobs killed by
   # timeout-minutes as cancelled. Observe every other job so a timeout on main
