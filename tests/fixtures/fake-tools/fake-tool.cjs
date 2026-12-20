@@ -185,6 +185,15 @@ if (tool === "npm") {
   }
 }
 if (tool === "cargo") {
+  if (args[0] === "locate-project") console.log(path.resolve("Cargo.toml"));
+  if (args.includes("--dry-run") && fs.existsSync("Cargo.lock")) {
+    const lock = fs.readFileSync("Cargo.lock", "utf8");
+    const manifest = fs.readFileSync("Cargo.toml", "utf8");
+    if (lock.includes('version = "0.0.1"') && manifest.includes('version = "0.1.0"')) {
+      fs.writeFileSync("Cargo.lock", lock.replace("0.0.1", "0.1.0"));
+      if (!args.includes("--allow-dirty")) process.exit(101);
+    }
+  }
   // cargo login stores the token it reads from the terminal in CARGO_HOME.
   const credentials = path.join(process.env.CARGO_HOME, "credentials.toml");
   if (args[0] === "login")

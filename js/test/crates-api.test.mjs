@@ -480,6 +480,9 @@ async function bootstrap({ publishFails = false, keepSession = false } = {}) {
     path.join(repository, "Cargo.toml"),
     '[package]\nname = "demo"\nversion = "0.1.0"\n',
   );
+  const stale = '[[package]]\nname = "demo"\nversion = "0.0.1"\n';
+  const lock = path.join(repository, "Cargo.lock");
+  await writeFile(lock, stale);
   const [plan] = buildPlans(
     {
       repository: { github_owner: "acme", github_repository: "demo" },
@@ -556,6 +559,7 @@ async function bootstrap({ publishFails = false, keepSession = false } = {}) {
   } finally {
     process.env = saved;
   }
+  assert.equal(await readFile(lock, "utf8"), stale);
   return { state, cargo, page, seen, prompts, output };
 }
 
@@ -571,7 +575,8 @@ test(
     assert.deepEqual(
       cargoRuns.map((entry) => [entry.argv.join(" "), entry.registryToken]),
       [
-        ["cargo publish --dry-run", null],
+        ["cargo locate-project --workspace --message-format plain", null],
+        ["cargo publish --dry-run --allow-dirty", null],
         ["cargo publish", TOKEN],
       ],
     );

@@ -332,7 +332,8 @@ test(
     assert.deepEqual(
       commands.filter((item) => !item.startsWith("git")),
       [
-        "cargo publish --dry-run",
+        "cargo locate-project --workspace --message-format plain",
+        "cargo publish --dry-run --allow-dirty",
         "cargo login",
         "cargo publish",
         "gh secret list --repo acme/demo --json name",

@@ -468,9 +468,9 @@ fn api_crates_flow(package: &Package, context: &FlowContext<'_>) -> Vec<SetupSte
             "validate-package",
             "Validate the crate",
             StepKind::Check,
-            "Package the crate without uploading it.",
+            "Package the crate without uploading it and restore the workspace Cargo.lock afterwards.",
         )
-        .command("cargo", &["publish", "--dry-run"]),
+        .command("cargo", &["publish", "--dry-run", "--allow-dirty"]),
         check_registry_step("crates.io", api.clone()),
     ];
     steps.extend(worktree_steps());
@@ -537,9 +537,9 @@ fn manual_crates_flow(package: &Package, context: &FlowContext<'_>) -> Vec<Setup
             "validate-package",
             "Validate the crate",
             StepKind::Check,
-            "Package the crate without uploading it.",
+            "Package the crate without uploading it and restore the workspace Cargo.lock afterwards.",
         )
-        .command("cargo", &["publish", "--dry-run"]),
+        .command("cargo", &["publish", "--dry-run", "--allow-dirty"]),
         check_registry_step("crates.io", api.clone()),
     ];
     steps.extend(worktree_steps());
