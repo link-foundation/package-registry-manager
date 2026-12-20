@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { test } from "node:test";
+import { parse } from "yaml";
 import { collectAdvisories } from "../scripts/npm-advisories.mjs";
 
 test("the gh-manager browser can use SQLite without an install script", () => {
@@ -29,5 +31,25 @@ test("npm audit resolves indirect advisories and rejects incomplete reports", ()
       () => collectAdvisories({ indirect, direct }),
       /npm advisory/,
     );
+  }
+});
+
+test("CI installs on a Node range meeting the locked browser engine", () => {
+  const read = (file) => readFileSync(new URL(file, import.meta.url), "utf8");
+  const { packages } = JSON.parse(read("../package-lock.json"));
+  const minimum = packages["node_modules/browser-commander"].engines.node;
+  assert.match(minimum, /^>=\d+\.\d+\.\d+$/);
+  const { jobs } = parse(read("../../.github/workflows/release.yml"));
+  const installs = Object.values(jobs).filter(({ steps }) =>
+    steps.some(({ run }) =>
+      /npm ci .*--prefix js|simulate-fresh-merge\.sh/.test(run),
+    ),
+  );
+  assert.ok(installs.length > 0);
+  for (const { steps } of installs) {
+    const setup = steps.find(({ uses }) =>
+      uses?.startsWith("actions/setup-node@"),
+    );
+    assert.equal(setup.with["node-version"], minimum.replace(">=", "^"));
   }
 });

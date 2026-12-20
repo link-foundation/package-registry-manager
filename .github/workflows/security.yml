@@ -55,7 +55,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
-          node-version: 26
+          node-version: '^26.14.0'
           package-manager-cache: false
       - run: npm run audit --prefix js
       - run: npm audit --prefix .github/secretlint --package-lock-only --audit-level=low

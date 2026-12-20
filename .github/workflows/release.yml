@@ -277,7 +277,7 @@ jobs:
 
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
-          node-version: 26
+          node-version: '^26.14.0'
           package-manager-cache: false
       - name: Install locked secretlint
         run: npm ci --prefix .github/secretlint --ignore-scripts --engine-strict
@@ -326,7 +326,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
-          node-version: 26
+          node-version: '^26.14.0'
           cache: npm
           cache-dependency-path: js/package-lock.json
 
@@ -635,7 +635,7 @@ jobs:
 
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
-          node-version: 26
+          node-version: '^26.14.0'
           cache: npm
           cache-dependency-path: js/package-lock.json
 
@@ -710,7 +710,7 @@ jobs:
 
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
-          node-version: 26
+          node-version: '^26.14.0'
           cache: npm
           cache-dependency-path: js/package-lock.json
 
@@ -1371,7 +1371,7 @@ jobs:
       - name: Setup Node.js for npm trusted publishing
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
-          node-version: 26
+          node-version: '^26.14.0'
           registry-url: https://registry.npmjs.org
           cache: npm
           cache-dependency-path: js/package-lock.json
