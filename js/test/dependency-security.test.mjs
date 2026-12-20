@@ -53,3 +53,32 @@ test("CI installs on a Node range meeting the locked browser engine", () => {
     assert.equal(setup.with["node-version"], minimum.replace(">=", "^"));
   }
 });
+
+test("Dependabot leaves transitive security updates eligible in both lockfiles", () => {
+  const { updates } = parse(
+    readFileSync(
+      new URL("../../.github/dependabot.yml", import.meta.url),
+      "utf8",
+    ),
+  );
+  for (const [ecosystem, directory] of [
+    ["cargo", "/rust"],
+    ["npm", "/js"],
+  ]) {
+    const rule = updates.find(
+      (entry) =>
+        entry["package-ecosystem"] === ecosystem &&
+        entry.directory === directory &&
+        !entry["target-branch"],
+    );
+    assert.ok(rule, `missing default-branch updates for ${directory}`);
+    // Name filters belong on groups. An allowlist here blocked the indirect
+    // cookie update before Dependabot even checked the WebDriver constraint.
+    assert.equal(rule.allow, undefined, `${ecosystem} limits security updates`);
+    assert.equal(
+      rule.ignore,
+      undefined,
+      `${ecosystem} ignores security updates`,
+    );
+  }
+});
