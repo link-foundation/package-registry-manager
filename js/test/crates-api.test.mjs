@@ -21,6 +21,7 @@ import {
   signIn,
   tokenRequest,
 } from "../src/crates-api.mjs";
+import { validateCrate } from "../src/crate-validation.mjs";
 import { cratesFlow } from "../src/flows.mjs";
 import { buildPlans } from "../src/plan.mjs";
 import { executePlan } from "../src/setup.mjs";
@@ -467,6 +468,35 @@ async function fakeTools(state) {
   }
   return bin;
 }
+
+test("failed validation preserves an edited or absent workspace lock", async () => {
+  const repository = await mkdtemp(path.join(temporary, "workspace-"));
+  const manifest = path.join(repository, "Cargo.toml");
+  const lock = path.join(repository, "Cargo.lock");
+  await writeFile(manifest, '[workspace]\nmembers = ["rust"]\n');
+  const step = {
+    command: {
+      program: "cargo",
+      args: ["publish", "--dry-run", "--allow-dirty"],
+    },
+  };
+  const session = {
+    options: { repository },
+    async capture({ command }) {
+      if (command.args[0] === "locate-project") {
+        return { code: 0, stdout: manifest + "\n" };
+      }
+      await writeFile(lock, "version = 4\n");
+      throw new Error("validation interrupted");
+    },
+  };
+  await assert.rejects(validateCrate(session, step), /validation interrupted/);
+  await assert.rejects(readFile(lock), { code: "ENOENT" });
+  const edited = "# local edits\r\nversion = 3\r\n";
+  await writeFile(lock, edited);
+  await assert.rejects(validateCrate(session, step), /validation interrupted/);
+  assert.equal(await readFile(lock, "utf8"), edited);
+});
 
 /**
  * Runs the crates.io setup end to end with fake cargo, git, and gh, a stubbed
