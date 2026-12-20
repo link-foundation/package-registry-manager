@@ -552,7 +552,7 @@ async fn main() -> Result<()> {
                         .any(|plan| plan.credential_policy.mode == "token"),
                     endpoints: options.endpoints.clone(),
                     poll_interval: Duration::from_secs(5),
-                    wait_timeout: Duration::from_secs(20 * 60),
+                    wait_timeout: Duration::from_mins(20),
                 },
                 Some(&inspection),
                 options.workflow.as_deref(),
@@ -737,10 +737,7 @@ fn output_plans(plans: &[SetupPlan], format: OutputFormat) -> Result<()> {
         OutputFormat::Text => {
             let mut output = String::new();
             for plan in plans {
-                let mode = plan
-                    .mode
-                    .map(|mode| format!(" ({mode})"))
-                    .unwrap_or_default();
+                let mode = plan.mode.map_or_default(|mode| format!(" ({mode})"));
                 writeln!(output, "{}: {}{mode}", plan.registry, plan.package.name)?;
                 writeln!(
                     output,
@@ -775,8 +772,7 @@ fn output_plans(plans: &[SetupPlan], format: OutputFormat) -> Result<()> {
                     let when = step
                         .when
                         .as_ref()
-                        .map(|when| format!(" [when {when}]"))
-                        .unwrap_or_default();
+                        .map_or_default(|when| format!(" [when {when}]"));
                     writeln!(output, "  {}. {}{when}", index + 1, step.title)?;
                     if step.id == "publish-container" {
                         writeln!(output, "     {}", step.description)?;
@@ -786,8 +782,7 @@ fn output_plans(plans: &[SetupPlan], format: OutputFormat) -> Result<()> {
                             .cwd
                             .as_ref()
                             .filter(|cwd| cwd.as_str() != ".")
-                            .map(|cwd| format!("(in {cwd}) "))
-                            .unwrap_or_default();
+                            .map_or_default(|cwd| format!("(in {cwd}) "));
                         writeln!(
                             output,
                             "     $ {cwd}{} {}",

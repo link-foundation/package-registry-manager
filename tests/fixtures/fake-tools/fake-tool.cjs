@@ -203,7 +203,7 @@ if (tool === "cargo") {
     command === "publish" &&
     process.env.FAKE_CARGO_PUBLISH === "fail"
   ) {
-    console.error("error: failed to publish to registry");
+    console.error("[fake cargo] Simulating a registry publish failure");
     process.exit(101);
   }
 }

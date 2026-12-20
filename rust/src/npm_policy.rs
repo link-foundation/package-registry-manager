@@ -57,7 +57,7 @@ pub async fn check_name_policy_with_scope(
             .get(format!(
                 "{base}/{}?_={}",
                 npm_name(&variant),
-                chrono::Utc::now().timestamp_millis()
+                time::OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000
             ))
             .header("Cache-Control", "no-cache, no-store")
             .send()

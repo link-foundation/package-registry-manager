@@ -13,9 +13,9 @@ use crate::{
     github::{failure_patterns, GhManager, GithubGateway},
 };
 use anyhow::{anyhow, bail, Result};
-use chrono::{Duration as Days, Utc};
 use serde_json::{json, Value};
 use std::path::PathBuf;
+use time::{Duration as Days, OffsetDateTime};
 
 struct TokenHost<'s, 'a> {
     session: &'s mut Session<'a>,
@@ -70,7 +70,10 @@ impl TokenHost<'_, '_> {
         if operation == "test" && self.settings["verification_workflow"].is_string() {
             args.extend([
                 "--input".into(),
-                format!("prm_nonce=prm-{}", Utc::now().timestamp_millis()),
+                format!(
+                    "prm_nonce=prm-{}",
+                    OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000
+                ),
             ]);
         }
         args
@@ -248,7 +251,7 @@ impl CiCredentialAdapter for TokenHost<'_, '_> {
             let body = crate::crates_tokens::replacement_token_request(
                 &self.crates_previous,
                 days,
-                Utc::now(),
+                OffsetDateTime::now_utc(),
             )?;
             let answer = self
                 .session
@@ -313,7 +316,8 @@ impl CiCredentialAdapter for TokenHost<'_, '_> {
         let script = token_form_script(
             &self.provider,
             &name,
-            &(Utc::now() + Days::days(days)).to_rfc3339(),
+            &(OffsetDateTime::now_utc() + Days::days(days))
+                .format(&time::format_description::well_known::Rfc3339)?,
         );
         self.session.automated().await?.evaluate(&script).await?;
         prompt(&format!("Review the publishing scope ({}) and expiry, create the token in this browser, then press Enter (never paste its value)...",self.provider.scope))?;

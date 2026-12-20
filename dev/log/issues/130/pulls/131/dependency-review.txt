@@ -1,0 +1,1 @@
+Dependency Review	Run actions/dependency-review-action@v5	2026-12-20T18:45:35.0048053Z ##[warning]npm/debug has an OpenSSF Scorecard of 2.8, which is less than this repository's threshold of 3.

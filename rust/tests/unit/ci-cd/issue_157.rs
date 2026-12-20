@@ -135,7 +135,7 @@ fn find_git() -> String {
 /// branch, then run the script from the clone with the shim's bin dir first on
 /// PATH. `FRESH_MERGE_CHECKS=true` keeps the merged-tree checks to a no-op.
 #[cfg(not(windows))]
-fn run_script_with_flaky_git(fail_times: u32) -> std::process::Output {
+fn run_script_with_flaky_git(fail_times: u32, checks: &str) -> std::process::Output {
     let root = temp_root("issue-157");
     let origin = root.join("origin");
     let clone = root.join("clone");
@@ -165,7 +165,7 @@ fn run_script_with_flaky_git(fail_times: u32) -> std::process::Output {
     let output = Command::new("bash")
         .arg(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../scripts/simulate-fresh-merge.sh"))
         .env("GITHUB_BASE_REF", "main")
-        .env("FRESH_MERGE_CHECKS", "true")
+        .env("FRESH_MERGE_CHECKS", checks)
         // Short backoff so the retry loop does not dominate the test run.
         .env("FRESH_MERGE_RETRY_DELAY_SECONDS", "1")
         .env("FRESH_MERGE_FETCH_ATTEMPTS", "5")
@@ -188,7 +188,7 @@ fn run_script_with_flaky_git(fail_times: u32) -> std::process::Output {
 #[test]
 #[cfg(not(windows))]
 fn a_transient_fetch_failure_is_retried_and_the_simulation_succeeds() {
-    let output = run_script_with_flaky_git(2);
+    let output = run_script_with_flaky_git(2, "true");
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
 
@@ -205,7 +205,7 @@ fn a_transient_fetch_failure_is_retried_and_the_simulation_succeeds() {
 #[test]
 #[cfg(not(windows))]
 fn a_permanently_failing_fetch_fails_loudly_after_the_maximum_attempts() {
-    let output = run_script_with_flaky_git(999);
+    let output = run_script_with_flaky_git(999, "true");
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
 
@@ -246,4 +246,17 @@ fn a_malformed_retry_knob_is_a_usage_error() {
         stderr.contains("FRESH_MERGE_FETCH_ATTEMPTS"),
         "the usage error should name the rejected knob, got: {stderr}"
     );
+}
+
+#[test]
+#[cfg(not(windows))]
+fn merge_checks_preserve_arguments_and_report_only_observed_failures() {
+    let output = run_script_with_flaky_git(0, "test -f feature.txt\ntest -f README.md");
+    assert!(output.status.success(), "{output:?}");
+    let failed = run_script_with_flaky_git(0, "false | true\necho checked");
+    let stdout = String::from_utf8_lossy(&failed.stdout);
+    assert_eq!(failed.status.code(), Some(1));
+    assert!(stdout.contains("\nchecked\n"));
+    assert!(stdout.contains("::error::Checks failed"));
+    assert!(!stdout.contains("pass on the pull request head"));
 }

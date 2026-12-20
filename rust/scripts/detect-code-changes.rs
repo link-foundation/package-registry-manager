@@ -1,16 +1,12 @@
 #!/usr/bin/env rust-script
 //! Detect code changes for CI/CD pipeline
 //!
-//! This script detects what types of files have changed in the latest commit
+//! This script detects what types of files have changed across a comparison range
 //! and outputs the results for use in GitHub Actions workflow conditions.
 //!
 //! Key behavior:
-//! - For PRs: detects GitHub Actions' synthetic merge commit and uses
-//!   HEAD^2^..HEAD^2 to get the per-commit diff of the actual PR head,
-//!   so a commit touching only non-code files correctly skips CI jobs
-//!   even when earlier commits in the same PR touched code files.
-//! - For pushes: compares HEAD against its first parent, including real merge
-//!   commits pushed to main
+//! - For PRs, inspect the entire synthetic merge relative to its base.
+//! - On main, compare with the last green ancestor or check the full tree.
 //! - Excludes certain folders and file types from "code changes" detection
 //!
 //! Excluded from code changes (don't require changelog fragments):
@@ -32,7 +28,7 @@
 //! Usage: rust-script scripts/detect-code-changes.rs
 //!
 //! Environment variables (set by GitHub Actions):
-//!   - GITHUB_EVENT_NAME: 'pull_request' or 'push'
+//!   - COMPARE_BASE: verified ancestor from scripts/compare-base.sh
 //!
 //! Outputs (written to GITHUB_OUTPUT):
 //!   - rs-changed: 'true' if any .rs files changed
@@ -56,119 +52,45 @@ use std::process::Command;
 #[path = "rust-paths.rs"]
 mod rust_paths;
 
-fn exec_in(command: &str, args: &[&str], current_dir: Option<&Path>) -> String {
-    let mut process = Command::new(command);
-    process.args(args);
-    if let Some(current_dir) = current_dir {
-        process.current_dir(current_dir);
-    }
-
-    match process.output() {
-        Ok(output) => {
-            if output.status.success() {
-                String::from_utf8_lossy(&output.stdout).trim().to_string()
-            } else {
-                eprintln!("Error executing {} {:?}", command, args);
-                eprintln!("{}", String::from_utf8_lossy(&output.stderr));
-                String::new()
-            }
-        }
-        Err(e) => {
-            eprintln!("Failed to execute {} {:?}: {}", command, args, e);
-            String::new()
-        }
-    }
-}
-
 fn set_output(name: &str, value: &str) {
     if let Ok(output_file) = env::var("GITHUB_OUTPUT") {
-        if let Ok(mut file) = fs::OpenOptions::new()
+        let mut file = fs::OpenOptions::new()
             .create(true)
             .append(true)
-            .open(&output_file)
-        {
-            let _ = writeln!(file, "{}={}", name, value);
-        }
+            .open(output_file)
+            .expect("open GITHUB_OUTPUT");
+        writeln!(file, "{name}={value}").expect("write GITHUB_OUTPUT");
     }
-    println!("{}={}", name, value);
+    println!("{name}={value}");
 }
 
-fn is_merge_commit_in_repo(repo_path: &Path) -> bool {
-    let output = exec_in("git", &["cat-file", "-p", "HEAD"], Some(repo_path));
-    output
-        .lines()
-        .filter(|line| line.starts_with("parent "))
-        .count()
-        > 1
-}
-
-fn get_changed_files() -> Vec<String> {
-    let event_name = env::var("GITHUB_EVENT_NAME").unwrap_or_default();
-    get_changed_files_in_repo(Path::new("."), &event_name)
-}
-
-fn get_changed_files_in_repo(repo_path: &Path, event_name: &str) -> Vec<String> {
-    // GitHub Actions checks out a synthetic merge commit for pull_request
-    // events: HEAD is the merge commit, HEAD^ is the base branch, HEAD^2
-    // is the actual PR head. To get the per-commit diff (what the latest
-    // push actually changed), we compare HEAD^2^ to HEAD^2.
-    // For push events, including real merge commits pushed to main, compare
-    // HEAD's first parent to HEAD so the full merge diff is detected.
-    if event_name == "pull_request" && is_merge_commit_in_repo(repo_path) {
-        println!("Merge commit detected (pull_request event)");
-        println!("Comparing HEAD^2^ to HEAD^2 (per-commit diff of PR head)");
-        let output = exec_in(
-            "git",
-            &["diff", "--name-only", "HEAD^2^", "HEAD^2"],
-            Some(repo_path),
-        );
-        if !output.is_empty() {
-            return output
-                .lines()
-                .filter(|s| !s.is_empty())
-                .map(String::from)
-                .collect();
-        }
-        // Fallback: first commit in PR, compare base to PR head
-        println!("HEAD^2^ not available (first commit in PR), comparing HEAD^ to HEAD^2");
-        let output = exec_in(
-            "git",
-            &["diff", "--name-only", "HEAD^", "HEAD^2"],
-            Some(repo_path),
-        );
-        if !output.is_empty() {
-            return output
-                .lines()
-                .filter(|s| !s.is_empty())
-                .map(String::from)
-                .collect();
-        }
-    }
-
-    println!("Comparing HEAD^1 to HEAD");
-    let output = exec_in(
-        "git",
-        &["diff", "--name-only", "HEAD^1", "HEAD"],
-        Some(repo_path),
+fn get_changed_files_in_repo(repo: &Path, base: &str) -> Vec<String> {
+    let args = if base.is_empty() {
+        vec!["ls-tree", "-r", "--name-only", "-z", "HEAD"]
+    } else {
+        vec![
+            "diff",
+            "--no-renames",
+            "--name-only",
+            "-z",
+            base,
+            "HEAD",
+            "--",
+        ]
+    };
+    let output = Command::new("git")
+        .args(args)
+        .current_dir(repo)
+        .output()
+        .expect("run git");
+    assert!(
+        output.status.success(),
+        "git comparison failed: {}",
+        String::from_utf8_lossy(&output.stderr)
     );
-
-    if output.is_empty() {
-        println!("HEAD^1 not available, listing all files in HEAD");
-        let output = exec_in(
-            "git",
-            &["ls-tree", "--name-only", "-r", "HEAD"],
-            Some(repo_path),
-        );
-        return output
-            .lines()
-            .filter(|s| !s.is_empty())
-            .map(String::from)
-            .collect();
-    }
-
-    output
-        .lines()
-        .filter(|s| !s.is_empty())
+    String::from_utf8(output.stdout)
+        .expect("UTF-8 repository paths")
+        .split_terminator('\0')
         .map(String::from)
         .collect()
 }
@@ -259,7 +181,10 @@ fn is_docs_change(file_path: &str) -> bool {
 }
 
 fn code_change_pattern() -> Regex {
-    Regex::new(r"(\.(rs|toml|mjs|js|yml|yaml)$|(^|/)Cargo\.lock$|^\.github/workflows/)").unwrap()
+    Regex::new(
+        r"(\.(rs|toml|mjs|js|cjs|sh|py|json|yml|yaml)$|(^|/)Cargo\.lock$|^\.github/workflows/)",
+    )
+    .unwrap()
 }
 
 fn included_changed_files<'a>(prefix: &str, changed_files: &'a [String]) -> Vec<&'a String> {
@@ -274,7 +199,13 @@ fn has_code_changes(prefix: &str, changed_files: &[String]) -> bool {
     included_changed_files(prefix, changed_files)
         .iter()
         .any(|file| pattern.is_match(file))
-        || changed_files.iter().any(|file| is_javascript_change(file))
+        || changed_files.iter().any(|file| {
+            is_javascript_change(file)
+                || file.starts_with("tests/")
+                || file.ends_with("Dockerfile")
+                || file.ends_with(".dockerignore")
+                || file == ".github/audit-ignore.txt"
+        })
 }
 
 fn is_javascript_change(file: &str) -> bool {
@@ -285,20 +216,25 @@ fn is_javascript_change(file: &str) -> bool {
         && (relative.ends_with(".mjs")
             || relative.ends_with(".js")
             || relative.ends_with(".cjs")
-            || matches!(relative, "package.json" | "package-lock.json"))
+            || relative.ends_with(".json")
+            || relative.ends_with(".py")
+            || relative.ends_with(".sh"))
 }
 
 fn main() {
     println!("Detecting file changes for CI/CD...\n");
 
-    let changed_files = get_changed_files();
+    let changed_files = get_changed_files_in_repo(
+        Path::new("."),
+        &env::var("COMPARE_BASE").unwrap_or_default(),
+    );
 
     println!("Changed files:");
     if changed_files.is_empty() {
         println!("  (none)");
     } else {
         for file in &changed_files {
-            println!("  {}", file);
+            println!("  {file:?}");
         }
     }
     println!();
@@ -346,7 +282,7 @@ fn main() {
         println!("  (none)");
     } else {
         for file in &code_files {
-            println!("  {}", file);
+            println!("  {file:?}");
         }
     }
     println!();
@@ -463,6 +399,19 @@ mod tests {
     }
 
     #[test]
+    fn shared_inputs_activate_the_test_pipeline() {
+        for file in [
+            "scripts/audit-cargo-lock.sh",
+            "rust/src/nuget-publish.py",
+            "tests/fixtures/demo.txt",
+            "rust/Dockerfile",
+            ".github/audit-ignore.txt",
+        ] {
+            assert!(has_code_changes("rust/", &[file.into()]), "{file}");
+        }
+    }
+
+    #[test]
     fn javascript_only_changes_activate_the_test_pipeline() {
         for file in [
             "js/src/workflow-fallback.mjs",
@@ -533,22 +482,20 @@ mod tests {
     }
 
     #[test]
-    fn excluded_only_event_matrix_has_no_included_changes() {
-        for event_name in ["pull_request", "push"] {
-            for file_path in [
-                "experiments/repro.mjs",
-                "dev/log/repro.rs",
-                "docs/case-studies/issue-109/repro.md",
-            ] {
-                let repo = create_single_change_merge_repo(file_path);
-                let changed_files = get_changed_files_in_repo(&repo, event_name);
+    fn excluded_only_merge_has_no_included_changes() {
+        for file_path in [
+            "experiments/repro.mjs",
+            "dev/log/repro.rs",
+            "docs/case-studies/issue-109/repro.md",
+        ] {
+            let repo = create_single_change_merge_repo(file_path);
+            let changed_files = get_changed_files_in_repo(&repo, "HEAD^1");
 
-                assert_eq!(changed_files, [file_path]);
-                assert!(
-                    included_changed_files("", &changed_files).is_empty(),
-                    "{event_name} with only {file_path} must not activate job outputs"
-                );
-            }
+            assert_eq!(changed_files, [file_path]);
+            assert!(
+                included_changed_files("", &changed_files).is_empty(),
+                "{file_path} must not activate job outputs"
+            );
         }
     }
 
@@ -606,7 +553,7 @@ mod tests {
     #[test]
     fn examples_only_pull_request_activates_no_output_in_multi_language_layout() {
         let repo = create_single_change_merge_repo("rust/examples/demo.rs");
-        let changed_files = get_changed_files_in_repo(&repo, "pull_request");
+        let changed_files = get_changed_files_in_repo(&repo, "HEAD^1");
 
         assert_eq!(changed_files, ["rust/examples/demo.rs"]);
         assert!(
@@ -627,7 +574,7 @@ mod tests {
     fn push_merge_commit_detects_full_first_parent_merge_diff() {
         let repo = create_merge_repo();
 
-        let changed_files = get_changed_files_in_repo(&repo, "push");
+        let changed_files = get_changed_files_in_repo(&repo, "HEAD^1");
 
         assert!(
             changed_files.iter().any(|file| file == "src/lib.rs"),
@@ -651,15 +598,15 @@ mod tests {
     }
 
     #[test]
-    fn pull_request_synthetic_merge_uses_latest_pr_head_commit_diff() {
+    fn pull_request_includes_source_before_docs_only_commit() {
         let repo = create_merge_repo();
 
-        let changed_files = get_changed_files_in_repo(&repo, "pull_request");
+        let changed_files = get_changed_files_in_repo(&repo, "HEAD^1");
 
         assert_eq!(
             changed_files,
-            vec!["docs/notes.md"],
-            "pull_request synthetic merge detection should keep the per-commit PR head diff"
+            vec!["docs/notes.md", "src/lib.rs"],
+            "a later docs commit must not hide unverified source changes"
         );
     }
 }

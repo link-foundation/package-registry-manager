@@ -1,0 +1,6 @@
+name: Application and CI sources
+# These directories contain stand-alone probes and deliberately incomplete
+# repository fixtures. The Rust extractor cannot load them as Cargo projects.
+paths-ignore:
+  - experiments
+  - tests/fixtures

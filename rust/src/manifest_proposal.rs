@@ -151,7 +151,7 @@ pub async fn offer_manifest_repository(
     }
     let branch = format!(
         "prm/repository-url-{}",
-        chrono::Utc::now().timestamp_millis()
+        time::OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000
     );
     let temporary = tempfile::Builder::new().prefix("prm-manifest-").tempdir()?;
     let checkout = temporary.path().join("checkout");

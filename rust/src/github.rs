@@ -307,8 +307,10 @@ async fn github_api(endpoint: &str, cwd: &Path) -> Result<(u16, Value, bool)> {
                 .filter(|_| quota_exhausted)
                 .and_then(|value| value.parse::<i64>().ok())
                 .map_or(0, |reset| {
-                    u64::try_from(reset.saturating_sub(chrono::Utc::now().timestamp()))
-                        .unwrap_or_default()
+                    u64::try_from(
+                        reset.saturating_sub(time::OffsetDateTime::now_utc().unix_timestamp()),
+                    )
+                    .unwrap_or_default()
                 });
             let wait = github_retry_delay(retry_after, attempt)
                 .max(std::time::Duration::from_secs(reset_wait));
@@ -356,13 +358,12 @@ pub fn failure_patterns(registry: Option<crate::Registry>) -> Vec<String> {
     if let Some(registry) = registry {
         return document[registry.to_string()]
             .as_array()
-            .map(|items| {
+            .map_or_default(|items| {
                 items
                     .iter()
                     .filter_map(|item| item.as_str().map(str::to_owned))
                     .collect()
-            })
-            .unwrap_or_default();
+            });
     }
     document
         .as_object()

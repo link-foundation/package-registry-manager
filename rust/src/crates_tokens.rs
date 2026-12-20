@@ -1,7 +1,7 @@
 //! Private crates.io token metadata, conservative matching and advance expiry warnings.
 use anyhow::{bail, Context, Result};
-use chrono::{DateTime, Duration, Utc};
 use serde_json::{json, Value};
+use time::{Duration, OffsetDateTime};
 
 /// Token inventory includes tokens expired within the last year, never their values.
 pub const TOKEN_INVENTORY_PATH: &str = "/api/v1/me/tokens?expired_days=365";
@@ -67,13 +67,13 @@ pub fn select_crates_token(
         }
         if let Some(updated) = metadata["updated_at"]
             .as_str()
-            .and_then(|date| DateTime::parse_from_rfc3339(date).ok())
+            .and_then(|date| crate::timestamps::parse(date).ok())
         {
             matches.retain(|token| {
                 token["created_at"]
                     .as_str()
-                    .and_then(|date| DateTime::parse_from_rfc3339(date).ok())
-                    .is_some_and(|date| (date - updated).num_milliseconds().abs() <= 300_000)
+                    .and_then(|date| crate::timestamps::parse(date).ok())
+                    .is_some_and(|date| (date - updated).whole_milliseconds().abs() <= 300_000)
             });
         } else if !has_name {
             matches.clear();
@@ -86,7 +86,11 @@ pub fn select_crates_token(
 }
 
 /// Copy all original scopes, including legacy null scopes, into an expiring replacement.
-pub fn replacement_token_request(previous: &Value, days: i64, now: DateTime<Utc>) -> Result<Value> {
+pub fn replacement_token_request(
+    previous: &Value,
+    days: i64,
+    now: OffsetDateTime,
+) -> Result<Value> {
     if !(1..=90).contains(&days) {
         bail!("token expiry_days must be between 1 and 90");
     }
@@ -103,7 +107,7 @@ pub fn replacement_token_request(previous: &Value, days: i64, now: DateTime<Utc>
         }
     }
     Ok(
-        json!({"api_token":{"name":previous["name"],"crate_scopes":previous["crate_scopes"],"endpoint_scopes":previous["endpoint_scopes"],"expired_at":(now + Duration::days(days)).to_rfc3339_opts(chrono::SecondsFormat::Millis, true)}}),
+        json!({"api_token":{"name":previous["name"],"crate_scopes":previous["crate_scopes"],"endpoint_scopes":previous["endpoint_scopes"],"expired_at":crate::timestamps::millis(now + Duration::days(days))}}),
     )
 }
 
@@ -112,13 +116,13 @@ pub fn token_expiry_findings(
     tokens: &[Value],
     account: &str,
     days: i64,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
 ) -> Result<Vec<Value>> {
     if !(0..=365).contains(&days) {
         bail!("--token-expiry-days must be an integer between 0 and 365");
     }
     Ok(tokens.iter().filter_map(|token| {
-        let expiry = DateTime::parse_from_rfc3339(token["expired_at"].as_str()?).ok()?;
+        let expiry = crate::timestamps::parse(token["expired_at"].as_str()?).ok()?;
         if expiry > now + Duration::days(days) { return None; }
         Some(json!({"repository":account,"registry":"crates-io","type":if expiry <= now {"registry-token-expired"} else {"registry-token-expiring"},"evidence":{"token_id":token["id"],"name":token["name"],"expires_at":token["expired_at"]}}))
     }).collect())

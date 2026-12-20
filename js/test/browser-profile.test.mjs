@@ -201,7 +201,11 @@ test("treats explorer exit code one as handed over", () => {
 });
 
 test("waits for an opener only for a grace period", async (context) => {
-  context.mock.timers.enable({ apis: ["setTimeout"] });
+  let expire;
+  context.mock.method(globalThis, "setTimeout", (callback, delay) => {
+    assert.equal(delay, 300);
+    expire = callback;
+  });
   const url = "https://www.npmjs.com/login?next=/login/cli/1&a=b";
   let child;
   const runner = detachedRunner(300, (file, args, options) => {
@@ -229,9 +233,8 @@ test("waits for an opener only for a grace period", async (context) => {
   await assert.rejects(unavailable, /Could not start/);
 
   const running = runner("opener", [url]);
-  context.mock.timers.tick(299);
   assert.equal(child.unref.mock.callCount(), 0);
-  context.mock.timers.tick(1);
+  expire();
   assert.deepEqual(await running, { code: null });
   assert.equal(child.unref.mock.callCount(), 1);
   child.emit("exit", 0);

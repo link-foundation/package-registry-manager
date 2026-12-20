@@ -1,0 +1,9 @@
+2026-12-20T18:28:57.3304917Z Found in cache @ /opt/hostedtoolcache/node/26.13.1/x64
+2026-12-20T18:29:03.3286955Z npm error code EBADENGINE
+2026-12-20T18:29:03.3287641Z npm error engine Unsupported engine
+2026-12-20T18:29:03.3288419Z npm error engine Not compatible with your version of node/npm: browser-commander@0.37.2
+2026-12-20T18:29:03.3289373Z npm error notsup Not compatible with your version of node/npm: browser-commander@0.37.2
+2026-12-20T18:29:03.3290399Z npm error notsup Required: {"node":">=26.14.0"}
+2026-12-20T18:29:03.3291269Z npm error notsup Actual:   {"node":"v26.13.1","npm":"11.20.0"}
+2026-12-20T18:29:03.3292490Z npm error A complete log of this run can be found in: /home/runner/.npm/_logs/2026-12-20T18_29_01_712Z-debug-0.log
+2026-12-20T18:29:03.3464923Z ##[error]Process completed with exit code 1.

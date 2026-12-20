@@ -1,8 +1,8 @@
 //! Registry-specific credential policy and failure-safe rotation.
 use crate::model::{Registry, SetupStep, StepKind};
 use anyhow::{bail, Result};
-use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
+use time::{Duration, OffsetDateTime};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 /// Registry credential lifecycle metadata and browser configuration.
@@ -56,13 +56,13 @@ pub struct Credential {
 
 /// Build the registry policy or the conservative browser helper.
 #[must_use]
-pub fn needs_rotation(metadata: &CredentialMetadata, now: DateTime<Utc>) -> bool {
+pub fn needs_rotation(metadata: &CredentialMetadata, now: OffsetDateTime) -> bool {
     !metadata.present
         || metadata.valid == Some(false)
         || metadata
             .expires_at
             .as_deref()
-            .and_then(|value| DateTime::parse_from_rfc3339(value).ok())
+            .and_then(|value| crate::timestamps::parse(value).ok())
             .is_none_or(|expiry| expiry <= now + Duration::days(7))
 }
 
@@ -89,8 +89,8 @@ pub async fn rotate_credential(
     let mut created = adapter.create().await?;
     let valid = !created.value.is_empty()
         && !created.id.is_empty()
-        && DateTime::parse_from_rfc3339(&created.expires_at)
-            .is_ok_and(|expiry| expiry > Utc::now());
+        && crate::timestamps::parse(&created.expires_at)
+            .is_ok_and(|expiry| expiry > OffsetDateTime::now_utc());
     if !valid {
         created.value.clear();
         bail!("registry returned no usable expiring credential");

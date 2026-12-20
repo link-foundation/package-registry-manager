@@ -357,19 +357,14 @@ pub fn automated_description(
             profile.as_deref().unwrap_or("Default")
         ),
         None => {
-            let location = profile
-                .map(|profile| format!(" at {profile}"))
-                .unwrap_or_default();
-            let imported = import
-                .map(|source| {
-                    let profile = source
-                        .profile
-                        .as_ref()
-                        .map(|profile| format!(":{profile}"))
-                        .unwrap_or_default();
-                    format!(" with data imported from {}{profile}", source.browser)
-                })
-                .unwrap_or_default();
+            let location = profile.map_or_default(|profile| format!(" at {profile}"));
+            let imported = import.map_or_default(|source| {
+                let profile = source
+                    .profile
+                    .as_ref()
+                    .map_or_default(|profile| format!(":{profile}"));
+                format!(" with data imported from {}{profile}", source.browser)
+            });
             format!("the automated {channel} profile{location}{imported}")
         }
     }

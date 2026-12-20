@@ -27,6 +27,7 @@ fn run_gate(workflow: &Path, job: &str) -> std::process::Output {
             format!(r#"{{"{job}":{{"result":"cancelled"}}}}"#),
         )
         .env("IS_MAIN", "true")
+        .env_remove("GITHUB_REF")
         .env("RUN_SHA", "1111111111111111111111111111111111111111")
         .env("BRANCH_REF", "main")
         .env(

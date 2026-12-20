@@ -1,4 +1,3 @@
-use chrono::NaiveTime;
 use package_registry_manager::approvals::{
     approval_deadline, expired_approval, next_link, oidc_release_note, LinkKind, APPROVAL_ATTEMPTS,
 };
@@ -6,6 +5,7 @@ use package_registry_manager::auth_urls::CommandOutput;
 use package_registry_manager::default_browser::{
     browser_from_query, browser_name, default_browser_id, default_browser_query, open_with_command,
 };
+use time::Time;
 
 const fn output(code: i32, legacy_login: bool, approval_expired: bool) -> CommandOutput {
     CommandOutput {
@@ -19,7 +19,7 @@ const fn output(code: i32, legacy_login: bool, approval_expired: bool) -> Comman
 
 #[test]
 fn prints_when_a_sign_in_or_approval_link_expires() {
-    let now = NaiveTime::from_hms_opt(18, 58, 0).expect("time");
+    let now = Time::from_hms(18, 58, 0).expect("time");
     assert_eq!(
         approval_deadline(LinkKind::Login, now),
         "Sign in within about 5 minutes (until 19:03)."
@@ -28,7 +28,7 @@ fn prints_when_a_sign_in_or_approval_link_expires() {
         approval_deadline(LinkKind::Approve, now),
         "Approve within about 5 minutes (until 19:03)."
     );
-    let late = NaiveTime::from_hms_opt(23, 57, 0).expect("time");
+    let late = Time::from_hms(23, 57, 0).expect("time");
     assert_eq!(
         approval_deadline(LinkKind::Login, late),
         "Sign in within about 5 minutes (until 00:02)."

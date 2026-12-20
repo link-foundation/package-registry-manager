@@ -26,7 +26,7 @@ fn workflows() -> String {
 /// The zizmor version the action runs and the version documented for local
 /// reproduction must be the same number, or a contributor reproducing a
 /// finding locally is running a different analyser than CI did.
-const ZIZMOR_VERSION: &str = "1.29.0";
+const ZIZMOR_VERSION: &str = "1.32.0";
 
 #[test]
 fn the_zizmor_version_is_named_instead_of_left_to_the_action_default() {
@@ -58,11 +58,13 @@ fn the_pedantic_pass_enforces_the_hash_pin_policy_on_images() {
         );
 
     for required in [
-        &format!("pipx run zizmor=={ZIZMOR_VERSION}"),
-        "--persona pedantic",
-        "--min-severity high",
-        "--min-confidence high",
-        ".github/workflows",
+        &format!("version: {ZIZMOR_VERSION}"),
+        "uses: zizmorcore/zizmor-action@",
+        "online-audits: true",
+        "persona: pedantic",
+        "min-severity: high",
+        "min-confidence: high",
+        "inputs: .github/workflows .github/actions",
     ] {
         assert!(
             pedantic.contains(required),

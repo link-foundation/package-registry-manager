@@ -12,9 +12,9 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Result};
-use chrono::{DateTime, SecondsFormat, Utc};
 use regex::Regex;
 use serde_json::{json, Value};
+use time::OffsetDateTime;
 
 use crate::model::TrustedPublisherPrefill;
 use crate::tokens::{TokenState, CRATES_TOKENS_URL};
@@ -24,24 +24,24 @@ pub const CRATES_IO_URL: &str = "https://crates.io/";
 /// Where a crates.io account verifies its email address.
 pub const CRATES_PROFILE_URL: &str = "https://crates.io/settings/profile";
 /// How long the first-publish token lives.
-pub const TOKEN_LIFETIME: Duration = Duration::from_secs(60 * 60);
+pub const TOKEN_LIFETIME: Duration = Duration::from_hours(1);
 /// The only endpoints the first-publish token may call.
 pub const TOKEN_SCOPES: [&str; 2] = ["publish-new", "trusted-publishing"];
 /// How long the sign-in waits for the maintainer.
-pub const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+pub const SIGN_IN_TIMEOUT: Duration = Duration::from_mins(10);
 /// The variable that hands the token to `cargo publish`.
 pub const TOKEN_VARIABLE: &str = "CARGO_REGISTRY_TOKEN";
 
 /// The `PUT /api/v1/me/tokens` body: one crate, two endpoints, one hour.
 #[must_use]
-pub fn token_request(crate_name: &str, now: DateTime<Utc>) -> Value {
-    let expires = now + chrono::Duration::from_std(TOKEN_LIFETIME).unwrap_or_default();
+pub fn token_request(crate_name: &str, now: OffsetDateTime) -> Value {
+    let expires = now + TOKEN_LIFETIME;
     json!({
         "api_token": {
             "name": format!("prm-first-publish-{crate_name}"),
             "crate_scopes": [crate_name],
             "endpoint_scopes": TOKEN_SCOPES,
-            "expired_at": expires.to_rfc3339_opts(SecondsFormat::Millis, true),
+            "expired_at": crate::timestamps::millis(expires),
         }
     })
 }
@@ -111,9 +111,9 @@ pub fn first_publish_question(
         || crate_name.to_owned(),
         |version| format!("{crate_name} v{version}"),
     );
-    let attach = publisher
-        .map(|publisher| format!(", attach {} as trusted publisher", publisher.workflow))
-        .unwrap_or_default();
+    let attach = publisher.map_or_default(|publisher| {
+        format!(", attach {} as trusted publisher", publisher.workflow)
+    });
     format!(
         "Create a 1-hour token limited to crate {crate_name} with publish-new + trusted-publishing, publish {release}{attach}, revoke the token? [y/N] "
     )
@@ -310,7 +310,7 @@ pub async fn first_publish(
     host: &mut impl CratesHost,
     crate_name: &str,
     publisher: Option<&TrustedPublisherPrefill>,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
 ) -> Result<bool> {
     let mut created = host
         .evaluate(&page_fetch_script(

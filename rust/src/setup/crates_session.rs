@@ -152,7 +152,14 @@ impl Session<'_> {
                     bail!("the first publish was declined; no token was created and nothing was published");
                 }
                 let mut host = PublishHost::new(self, step);
-                if first_publish(&mut host, crate_name, publisher, chrono::Utc::now()).await? {
+                if first_publish(
+                    &mut host,
+                    crate_name,
+                    publisher,
+                    time::OffsetDateTime::now_utc(),
+                )
+                .await?
+                {
                     self.conditions.remove("trust-missing");
                 }
             }

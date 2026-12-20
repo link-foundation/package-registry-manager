@@ -1,0 +1,29 @@
+[
+  {
+    "template": "rust",
+    "commit": "73cf342af3746784fd4605865765c9b97d1e9574",
+    "files": 385,
+    "ci_files": 129,
+    "matched_ci": 75,
+    "same_path": 99,
+    "identical_content": 69
+  },
+  {
+    "template": "js",
+    "commit": "72a3856ce59b7c71ffcc7a791da47fc5e707deaa",
+    "files": 580,
+    "ci_files": 215,
+    "matched_ci": 29,
+    "same_path": 24,
+    "identical_content": 9
+  },
+  {
+    "template": "python",
+    "commit": "d22a817e26884b15314a2244057d44caa358c09f",
+    "files": 355,
+    "ci_files": 118,
+    "matched_ci": 24,
+    "same_path": 19,
+    "identical_content": 4
+  }
+]

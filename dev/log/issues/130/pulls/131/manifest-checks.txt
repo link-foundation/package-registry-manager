@@ -1,0 +1,29 @@
+Run 50667631185 (c0c1f4f)
+24363 Release Script Tests	Run release script unit tests	2026-12-20T19:36:10.7699381Z warning: unused dependency `regex`
+24405 Release Script Tests	Run release script unit tests	2026-12-20T19:36:11.2327454Z warning: unused dependency `regex`
+24505 Release Script Tests	Run release script unit tests	2026-12-20T19:36:18.4502841Z warning: unused dependency `serde`
+24675 Release Script Tests	Run release script unit tests	2026-12-20T19:36:30.9628722Z warning: unused dependency `serde`
+24683 Release Script Tests	Run release script unit tests	2026-12-20T19:36:30.9632441Z warning: unused dependency `serde_json`
+24690 Release Script Tests	Run release script unit tests	2026-12-20T19:36:30.9635449Z warning: unused dependency `time`
+24697 Release Script Tests	Run release script unit tests	2026-12-20T19:36:30.9638344Z warning: unused dependency `ureq`
+24733 Release Script Tests	Run release script unit tests	2026-12-20T19:36:31.6710050Z warning: unused dependency `ureq`
+32720 Build Package	Check crate package size	2026-12-20T20:03:35.1528333Z warning: ignoring test `integration` as `tests/integration/mod.rs` is not included in the published package
+32721 Build Package	Check crate package size	2026-12-20T20:03:35.1528924Z warning: ignoring test `unit` as `tests/unit/mod.rs` is not included in the published package
+Local package guard after classification
+note: ignoring test `integration` as `tests/integration/mod.rs` is not included in the published package
+note: ignoring test `unit` as `tests/unit/mod.rs` is not included in the published package
+    Packaged 127 files, 1.4MiB (329.2KiB compressed)
+Test targets in locked metadata
+integration
+unit
+Tests using the five standalone manifests
+check-cargo-lock-probe.log
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+check-crate-size-probe.log
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+create-github-release-probe.log
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+version-and-commit-probe.log
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+wait-for-crate-probe.log
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

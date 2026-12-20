@@ -17,13 +17,17 @@ cd "$(dirname "$0")/.."
 # warnings introduced by the test harness surface here rather than in CI.
 export RUSTFLAGS="${RUSTFLAGS:--Dwarnings}"
 
+# Cargo's manifest diagnostics are independent of rustc's -Dwarnings.
+log=$(mktemp) || exit 1
+trap 'rm -f -- "$log"' EXIT
 status=0
 failed=()
 
 for f in scripts/*.rs; do
   grep -q 'cfg(test)' "$f" || continue
   echo "::group::rust-script --test $f"
-  if ! rust-script --test "$f"; then
+  if ! CARGO_TERM_COLOR=never rust-script --test "$f" 2>&1 | tee "$log" ||
+    grep -q '^warning: unused dependency ' "$log"; then
     status=1
     failed+=("$f")
   fi

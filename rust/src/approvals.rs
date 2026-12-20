@@ -7,8 +7,8 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 use anyhow::{bail, Result};
-use chrono::NaiveTime;
 use regex::Regex;
+use time::Time;
 
 use crate::auth_urls::{CommandOutput, ANSI_PATTERN};
 
@@ -32,7 +32,7 @@ pub(crate) fn trust_stored(output: &str) -> bool {
 }
 
 /// How long npm keeps a web login or approval session open.
-pub const APPROVAL_WINDOW: Duration = Duration::from_secs(5 * 60);
+pub const APPROVAL_WINDOW: Duration = Duration::from_mins(5);
 /// How many links the tool requests before it gives up on one step.
 pub const APPROVAL_ATTEMPTS: usize = 3;
 /// npm's error once its approval session expired while it polled for the result.
@@ -52,16 +52,16 @@ pub enum LinkKind {
 /// The deadline printed with a sign-in or approval link, such as
 /// "Sign in within about 5 minutes (until 19:05).".
 #[must_use]
-pub fn approval_deadline(kind: LinkKind, now: NaiveTime) -> String {
-    let window = chrono::Duration::from_std(APPROVAL_WINDOW).unwrap_or_default();
-    let (until, _) = now.overflowing_add_signed(window);
+pub fn approval_deadline(kind: LinkKind, now: Time) -> String {
+    let until = now + APPROVAL_WINDOW;
     let action = match kind {
         LinkKind::Login => "Sign in",
         LinkKind::Approve => "Approve",
     };
     format!(
-        "{action} within about 5 minutes (until {}).",
-        until.format("%H:%M")
+        "{action} within about 5 minutes (until {:02}:{:02}).",
+        until.hour(),
+        until.minute()
     )
 }
 

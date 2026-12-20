@@ -38,6 +38,7 @@ mod generated_artifact;
 mod migration_cleanup;
 mod nuget_ci;
 mod nuget_session;
+mod output;
 mod pack_session;
 mod packagist_session;
 mod process_session;
@@ -47,6 +48,11 @@ mod repository_session;
 mod token_inventory;
 pub use batch::{execute_plan, execute_plans, execute_plans_with, execute_plans_with_output};
 pub use nuget_ci::{required_jobs, unmet_jobs};
+pub use output::render;
+pub(crate) use output::{is_yes, prompt};
+use output::{json_list, json_text};
+
+pub use crate::profile::default_browser_profile;
 pub use token_inventory::read_account_token_inventory;
 
 const PREFILLED_FORMS: [&str; 2] = ["configure-trusted-publisher", "create-pending-publisher"];
@@ -867,44 +873,3 @@ fn program(step: &SetupStep) -> &str {
         .as_ref()
         .map_or(step.id.as_str(), |command| command.program.as_str())
 }
-
-fn json_list(output: &str) -> Result<Vec<Value>> {
-    let trimmed = output.trim();
-    if trimmed.is_empty() {
-        return Ok(Vec::new());
-    }
-    match serde_json::from_str(trimmed).context("the command printed invalid JSON")? {
-        Value::Array(items) => Ok(items),
-        other => Ok(vec![other]),
-    }
-}
-
-fn json_text(value: &Value) -> String {
-    match value {
-        Value::String(text) => text.clone(),
-        other => other.to_string(),
-    }
-}
-
-/// Render an argument vector for display only; it is never passed to a shell.
-#[must_use]
-pub fn render(command: &CommandSpec) -> String {
-    std::iter::once(command.program.as_str())
-        .chain(command.args.iter().map(String::as_str))
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
-pub(crate) fn is_yes(answer: &str) -> bool {
-    matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes")
-}
-
-pub(crate) fn prompt(message: &str) -> Result<String> {
-    eprint!("{message}");
-    io::stderr().flush()?;
-    let mut answer = String::new();
-    io::stdin().read_line(&mut answer)?;
-    Ok(answer)
-}
-
-pub use crate::profile::default_browser_profile;

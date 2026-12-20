@@ -19,6 +19,10 @@
 //! Reference: <https://doc.rust-lang.org/cargo/reference/publishing.html#packaging-a-crate>
 //!
 //! ```cargo
+//! [features]
+//! default = ["standalone-script"]
+//! standalone-script = []
+//!
 //! [dependencies]
 //! regex = "1"
 //! ```
@@ -32,7 +36,7 @@ use std::path::{Path, PathBuf};
 #[cfg(not(test))]
 use std::process::{exit, Command};
 
-#[cfg(not(test))]
+#[cfg(any(not(test), feature = "standalone-script"))]
 #[path = "rust-paths.rs"]
 mod rust_paths;
 
@@ -162,7 +166,9 @@ fn main() {
     // jobs already verify the package) while still writing the `.crate` archive,
     // which is all this size guard needs.
     let mut cmd = Command::new("cargo");
-    cmd.arg("package")
+    cmd.env("CARGO_TERM_COLOR", "never")
+        .stdout(std::process::Stdio::inherit())
+        .arg("package")
         .arg("--allow-dirty")
         .arg("--no-verify")
         .arg("-p")
@@ -172,7 +178,13 @@ fn main() {
     }
 
     let package_succeeded = match run_cargo_package_with_retries(
-        || cmd.status().map(|status| status.success()),
+        || {
+            let output = cmd.output()?;
+            for line in String::from_utf8_lossy(&output.stderr).lines() {
+                eprintln!("{}", rust_paths::package_diagnostic(&name, line));
+            }
+            Ok(output.status.success())
+        },
         CARGO_PACKAGE_MAX_ATTEMPTS,
         |_| {
             std::thread::sleep(std::time::Duration::from_secs(

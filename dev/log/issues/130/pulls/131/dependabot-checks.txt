@@ -1,0 +1,37 @@
+Regression against 9092a15 using the original Dependabot configuration
+  AssertionError [ERR_ASSERTION]: cargo limits security updates
+Same configuration with only the Cargo allowlist removed
+  AssertionError [ERR_ASSERTION]: npm limits security updates
+With the PR configuration
+✔ the gh-manager browser can use SQLite without an install script (15.129875ms)
+✔ npm audit resolves indirect advisories and rejects incomplete reports (0.271291ms)
+✔ CI installs on a Node range meeting the locked browser engine (32.594125ms)
+✔ Dependabot leaves transitive security updates eligible in both lockfiles (0.941ms)
+ℹ tests 4
+ℹ suites 0
+ℹ pass 4
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 89.243126
+
+cargo update --manifest-path rust/Cargo.toml --dry-run -p cookie@0.16.2 --precise 0.18.3
+    Updating crates.io index
+error: failed to select a version for the requirement `cookie = "^0.16"`
+candidate versions found which didn't match: 0.18.3
+location searched: crates.io index
+required by package `webdriver v0.54.0`
+    ... which satisfies dependency `webdriver = "^0.54"` (locked to 0.54.0) of package `fantoccini v0.22.2`
+    ... which satisfies dependency `fantoccini = "^0.22.2"` (locked to 0.22.2) of package `browser-commander v0.23.1`
+    ... which satisfies dependency `browser-commander = "^0.23.1"` (locked to 0.23.1) of package `package-registry-manager v0.27.2 (./rust)`
+
+cargo update --manifest-path rust/Cargo.toml --dry-run -p cookie@0.16.2 --precise 0.18.4
+    Updating crates.io index
+error: failed to select a version for the requirement `cookie = "^0.16"`
+candidate versions found which didn't match: 0.18.4
+location searched: crates.io index
+required by package `webdriver v0.54.0`
+    ... which satisfies dependency `webdriver = "^0.54"` (locked to 0.54.0) of package `fantoccini v0.22.2`
+    ... which satisfies dependency `fantoccini = "^0.22.2"` (locked to 0.22.2) of package `browser-commander v0.23.1`
+    ... which satisfies dependency `browser-commander = "^0.23.1"` (locked to 0.23.1) of package `package-registry-manager v0.27.2 (./rust)`

@@ -11,12 +11,12 @@ VERBOSE="${PIPELINE_STATUS_VERBOSE:-0}"
 trace() { [ "$VERBOSE" = "1" ] && echo "[pipeline-status] $*" >&2 || true; }
 
 run_is_superseded() {
-  local head="${BRANCH_HEAD_SHA:-}"
+  local head="${BRANCH_HEAD_SHA:-}" ref="${HEAD_REF:-refs/heads/${BRANCH_NAME}}"
   if [ -z "${RUN_SHA:-}" ]; then
     echo "RUN_SHA is unset; cannot prove this run was superseded." >&2; return 1
   fi
   if [ -z "$head" ]; then
-    head="$(git ls-remote "$GIT_REMOTE" "refs/heads/${BRANCH_NAME}" 2>/dev/null | awk 'NR == 1 { print $1 }')"
+    head="$(git ls-remote "$GIT_REMOTE" "$ref" 2>/dev/null | awk 'NR == 1 { print $1 }')"
   fi
   if [ -z "$head" ]; then
     echo "Could not resolve the head of ${BRANCH_NAME}; cannot prove this run was superseded." >&2; return 1
@@ -95,6 +95,21 @@ status=0
 if [ -n "$failed" ]; then
   echo "::error title=Pipeline failed::Failing jobs: ${failed}"; status=1
 fi
+# Keep each healthy registry independent, but never call a partial release green.
+if [ "${REQUIRE_REGISTRIES:-false}" = true ]; then
+  for registry in crates npm docker; do
+    verdict="$(jq -er --arg key "$registry" '.["release-preflight"].outputs[$key]' <<<"$NEEDS_JSON")" || verdict=missing
+    case "$registry:$verdict" in
+      *:ok|docker:skipped) continue ;;
+      crates:bootstrap) action='Run package-registry-manager setup --registry crates-io --execute' ;;
+      npm:bootstrap) action='Run package-registry-manager setup --registry npm --execute' ;;
+      docker:refused) action='Check DOCKERHUB_IMAGE and set DOCKERHUB_USERNAME and DOCKERHUB_TOKEN with push access' ;;
+      *) action='Inspect Release Preflight and rerun after restoring registry access' ;;
+    esac
+    echo "::error::Release preflight for $registry returned $verdict. $action."
+    status=1
+  done
+fi
 if [ -n "$cancelled" ]; then
   superseded=no; if run_is_superseded; then superseded=yes; fi
   superseded_lines=""; overrun_lines=""
@@ -105,7 +120,7 @@ if [ -n "$cancelled" ]; then
   done < <(classify_cancellations "$cancelled_lines" "$superseded")
   superseded_jobs="$(join_names "$superseded_lines")"; overrun_jobs="$(join_names "$overrun_lines")"
   if [ -n "$superseded_jobs" ]; then
-    echo "::warning title=Cancelled jobs in a superseded run::${superseded_jobs}. These jobs set cancel-in-progress: true, so their cancellation is explained."
+    echo "::notice title=Cancelled jobs in a superseded run::${superseded_jobs}. These jobs set cancel-in-progress: true, so their cancellation is explained."
   fi
   if [ -n "$overrun_jobs" ]; then
     echo "::error title=Pipeline has cancelled jobs::${overrun_jobs}. No supersede accounts for these cancellations; inspect each for 'has exceeded the maximum execution time'."

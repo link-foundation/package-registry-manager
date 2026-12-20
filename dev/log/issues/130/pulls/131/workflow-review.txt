@@ -1,0 +1,1 @@
+Zizmor	Audit for pedantic-only high-severity findings	2026-12-20T18:45:39.4792745Z  WARN audit: zizmor: zizmor is running in offline mode by default; some audits and auto-fixes will not be available. see https://docs.zizmor.sh/usage/#operating-modes for details

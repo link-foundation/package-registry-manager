@@ -1,0 +1,12 @@
+cookie v0.16.2
+└── webdriver v0.54.0
+    └── fantoccini v0.22.2
+        ├── fantoccini feature "hyper-rustls"
+        │   └── fantoccini feature "rustls-tls"
+        │       └── browser-commander v0.23.1
+        │           ├── browser-commander feature "default"
+        │           │   └── package-registry-manager v0.27.2 (./rust)
+        │           │       └── package-registry-manager feature "default" (command-line)
+        │           └── browser-commander feature "webdriver"
+        │               └── browser-commander feature "default" (*)
+        └── fantoccini feature "rustls-tls" (*)

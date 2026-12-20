@@ -15,7 +15,6 @@
 
 #[cfg(not(test))]
 use regex::Regex;
-#[cfg(not(test))]
 use serde::Serialize;
 #[cfg(not(test))]
 use std::env;
@@ -144,8 +143,7 @@ fn get_changelog_for_version(changelog_path: &str, version: &str) -> String {
     }
 }
 
-#[cfg_attr(not(test), derive(Serialize))]
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, Serialize)]
 struct ReleasePayload {
     tag_name: String,
     name: String,
@@ -476,6 +474,8 @@ mod tests {
             "release notes".to_string(),
         );
 
+        let json = serde_json::to_value(&payload).unwrap();
+        assert_eq!(json["tag_name"], "rust_v0.2.1");
         assert_eq!(
             payload,
             ReleasePayload {

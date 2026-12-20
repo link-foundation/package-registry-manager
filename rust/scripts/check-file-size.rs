@@ -23,23 +23,13 @@ const WARN_LINES: usize = 900;
 /// file. `check-required-docs.sh` covers the rest of the docs checks.
 const MAX_DOC_LINES: usize = 2500;
 const WARN_DOC_LINES: usize = 2250;
-const FILE_EXTENSIONS: &[&str] = &[".rs", ".md"];
+const FILE_EXTENSIONS: &[&str] = &[".rs", ".js", ".mjs", ".cjs", ".py", ".sh", ".md"];
 const EXCLUDE_PATTERNS: &[&str] = &["target", ".git", "node_modules"];
-// Existing size debt is capped at its checked-in level instead of making the
-// repository permanently unbuildable. These exceptions allow no further
-// growth and should disappear when the files are split.
-const LEGACY_SOURCE_LIMITS: &[(&str, usize)] = &[
-    ("rust/scripts/version-and-commit.rs", 1332),
-    ("rust/tests/unit/ci-cd/workflow_release.rs", 1048),
-];
 
 /// The warning and hard limits for a file, keyed by extension. Matched the
 /// same case-sensitive way `has_valid_extension` does, so a `.MD` file is
 /// neither size-checked nor given the docs budget.
 fn limits_for(file: &str) -> (usize, usize) {
-    if let Some((_, max)) = LEGACY_SOURCE_LIMITS.iter().find(|(path, _)| *path == file) {
-        return (max.saturating_sub(100), *max);
-    }
     let is_doc = Path::new(file).extension().is_some_and(|ext| ext == "md");
     if is_doc {
         (WARN_DOC_LINES, MAX_DOC_LINES)
@@ -54,10 +44,8 @@ fn should_exclude(path: &Path) -> bool {
     if path.file_name().is_some_and(|name| name == "CHANGELOG.md") {
         return true;
     }
-    let path_str = path.to_string_lossy();
-    EXCLUDE_PATTERNS
-        .iter()
-        .any(|pattern| path_str.contains(pattern))
+    path.iter()
+        .any(|part| EXCLUDE_PATTERNS.iter().any(|name| part == *name))
 }
 
 fn has_valid_extension(path: &Path) -> bool {
@@ -356,18 +344,25 @@ mod tests {
     }
 
     #[test]
-    fn existing_size_debt_cannot_grow_and_generated_history_is_excluded() {
+    fn standard_source_limits_apply_and_generated_history_is_excluded() {
         assert_eq!(
             limits_for("rust/scripts/version-and-commit.rs"),
-            (1232, 1332)
+            (WARN_LINES, MAX_LINES)
         );
         assert_eq!(
             limits_for("rust/tests/unit/ci-cd/workflow_release.rs"),
-            (948, 1048)
+            (WARN_LINES, MAX_LINES)
         );
         assert!(should_exclude(Path::new("CHANGELOG.md")));
         assert!(should_exclude(Path::new("rust/CHANGELOG.md")));
         assert!(!should_exclude(Path::new("docs/CHANGELOG-guide.md")));
+        assert!(!should_exclude(Path::new("src/targets.rs")));
+        assert!(!should_exclude(Path::new(
+            ".github/scripts/check-secrets.mjs"
+        )));
+        for file in ["main.js", "setup.mjs", "helper.cjs", "publish.py", "ci.sh"] {
+            assert!(has_valid_extension(Path::new(file)));
+        }
     }
 
     #[test]

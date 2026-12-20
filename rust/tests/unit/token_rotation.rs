@@ -35,9 +35,7 @@ fn private_inventory_matching_scopes_and_expiry_boundaries() {
         replacement_token_request, select_crates_token, token_expiry_findings, token_inventory,
     };
     use serde_json::json;
-    let now = chrono::DateTime::parse_from_rfc3339("2026-10-01T00:00:00Z")
-        .unwrap()
-        .with_timezone(&chrono::Utc);
+    let now = time::macros::datetime!(2026-10-01 0:00 UTC);
     let token = json!({"id":10,"name":"CARGO_TOKEN","created_at":"2026-10-01T00:00:00Z","expired_at":"2026-10-08T00:00:00Z","crate_scopes":["start-command"],"endpoint_scopes":null,"token":"must-strip"});
     let tokens = token_inventory(&json!({"status":200,"body":{"api_tokens":[token]}})).unwrap();
     assert!(tokens[0].get("token").is_none());
@@ -69,7 +67,7 @@ fn private_inventory_matching_scopes_and_expiry_boundaries() {
         "registry-token-expiring"
     );
     assert_eq!(
-        token_expiry_findings(&tokens, "acme", 7, now + chrono::Duration::days(7)).unwrap()[0]
+        token_expiry_findings(&tokens, "acme", 7, now + time::Duration::days(7)).unwrap()[0]
             ["type"],
         "registry-token-expired"
     );

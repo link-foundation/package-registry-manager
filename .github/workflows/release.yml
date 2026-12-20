@@ -5,7 +5,7 @@ on:
     branches:
       - main
   pull_request:
-    types: [opened, synchronize, reopened]
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
     inputs:
       release_mode:
@@ -61,7 +61,7 @@ env:
 # status gate can safely report it as a failure. Jobs that can
 # mutate repositories, registries, releases, or Pages all use one shared
 # concurrency group instead. A write that has started is never cancelled, and
-# GitHub retains at most one pending run for the group.
+# The extended queue preserves pending writers instead of replacing the previous one.
 jobs:
   # === DETECT CHANGES - determines which jobs should run ===
   detect-changes:
@@ -69,10 +69,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     concurrency:
-      group: ${{ github.workflow }}-${{ github.ref }}-detect-changes
-      cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+      group: ${{ github.workflow }}-${{ (github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.ref) || (github.event_name == 'push' && github.sha) || github.run_id }}-detect-changes
+      cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' }}
     if: github.event_name != 'workflow_dispatch'
+    permissions:
+      contents: read
+      actions: read
     outputs:
+      compare-base: ${{ steps.base.outputs.compare-base }}
       rs-changed: ${{ steps.changes.outputs.rs-changed }}
       toml-changed: ${{ steps.changes.outputs.toml-changed }}
       workflow-changed: ${{ steps.changes.outputs.workflow-changed }}
@@ -94,10 +98,19 @@ jobs:
       - name: Install rust-script
         run: ./rust/scripts/install-rust-script.sh
 
+      - name: Test comparison base selection
+        run: node --test scripts/compare-base.test.mjs scripts/check-pipeline-status.test.mjs
+
+      - name: Select validated comparison base
+        id: base
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/compare-base.sh
+
       - name: Detect changes
         id: changes
         env:
-          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          COMPARE_BASE: ${{ steps.base.outputs.compare-base }}
         run: rust-script rust/scripts/detect-code-changes.rs
 
   # === DOCS VALIDATION - required documents and their sections (issue #161) ===
@@ -111,8 +124,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     concurrency:
-      group: ${{ github.workflow }}-${{ github.ref }}-validate-docs
-      cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+      group: ${{ github.workflow }}-${{ (github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.ref) || (github.event_name == 'push' && github.sha) || github.run_id }}-validate-docs
+      cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' }}
     needs: [detect-changes]
     if: needs.detect-changes.outputs.docs-changed == 'true'
     steps:
@@ -179,8 +192,8 @@ jobs:
               ) && 'release' || 'report'
             }}
           DOCKERHUB_IMAGE: ${{ vars.DOCKERHUB_IMAGE }}
-          DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME || secrets.DOCKERHUB_USERNAME }}
-          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+          DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME || (github.ref == 'refs/heads/main' && secrets.DOCKERHUB_USERNAME) || '' }}
+          DOCKERHUB_TOKEN: ${{ github.ref == 'refs/heads/main' && secrets.DOCKERHUB_TOKEN || '' }}
         run: bash rust/scripts/preflight-credentials.sh
 
   # === CHANGELOG CHECK - only runs on PRs with code changes ===
@@ -190,8 +203,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     concurrency:
-      group: ${{ github.workflow }}-${{ github.ref }}-changelog
-      cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+      group: ${{ github.workflow }}-${{ (github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.ref) || (github.event_name == 'push' && github.sha) || github.run_id }}-changelog
+      cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' }}
     needs: [detect-changes]
     if: github.event_name == 'pull_request' && needs.detect-changes.outputs.any-code-changed == 'true'
     steps:
@@ -222,8 +235,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     concurrency:
-      group: ${{ github.workflow }}-${{ github.ref }}-version-check
-      cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+      group: ${{ github.workflow }}-${{ (github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.ref) || (github.event_name == 'push' && github.sha) || github.run_id }}-version-check
+      cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' }}
     if: github.event_name == 'pull_request'
     steps:
       - uses: actions/checkout@v6
@@ -255,15 +268,23 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     concurrency:
-      group: ${{ github.workflow }}-${{ github.ref }}-secrets-scan
-      cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+      group: ${{ github.workflow }}-${{ (github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.ref) || (github.event_name == 'push' && github.sha) || github.run_id }}-secrets-scan
+      cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' }}
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
 
-      - name: Run secretlint
-        run: npx --yes -p secretlint -p @secretlint/secretlint-rule-preset-recommend secretlint --secretlintignore .gitignore "**/*"
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '^26.14.0'
+          package-manager-cache: false
+      - name: Install locked secretlint
+        run: npm ci --engine-strict --ignore-scripts --prefix js
+      - name: Test and scan tracked files including compressed logs
+        run: |
+          node --test .github/scripts/check-secrets.test.mjs
+          node .github/scripts/check-secrets.mjs
 
   # === FRESH MERGE SIMULATION ===
   # Catches semantic merge conflicts: a pull request that is green in isolation but
@@ -273,8 +294,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     concurrency:
-      group: ${{ github.workflow }}-${{ github.ref }}-fresh-merge
-      cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+      group: ${{ github.workflow }}-${{ (github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.ref) || (github.event_name == 'push' && github.sha) || github.run_id }}-fresh-merge
+      cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' }}
     needs: [detect-changes]
     if: github.event_name == 'pull_request' && needs.detect-changes.outputs.any-code-changed == 'true'
     steps:
@@ -305,7 +326,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
-          node-version: 24
+          node-version: '^26.14.0'
           cache: npm
           cache-dependency-path: js/package-lock.json
 
@@ -332,8 +353,8 @@ jobs:
     # accepted exemption from the budget invariant (see tests/unit/ci-cd/issue_135.rs).
     timeout-minutes: 60
     concurrency:
-      group: ${{ github.workflow }}-${{ github.ref }}-docker-build
-      cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+      group: ${{ github.workflow }}-${{ (github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.ref) || (github.event_name == 'push' && github.sha) || github.run_id }}-docker-build
+      cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' }}
     needs: [detect-changes]
     if: github.event_name == 'pull_request' && needs.detect-changes.outputs.any-code-changed == 'true'
     steps:
@@ -378,8 +399,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     concurrency:
-      group: ${{ github.workflow }}-${{ github.ref }}-cargo-lock
-      cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+      group: ${{ github.workflow }}-${{ (github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.ref) || (github.event_name == 'push' && github.sha) || github.run_id }}-cargo-lock
+      cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' }}
     needs: [detect-changes]
     if: |
       !cancelled() && (
@@ -415,8 +436,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     concurrency:
-      group: ${{ github.workflow }}-${{ github.ref }}-lint
-      cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+      group: ${{ github.workflow }}-${{ (github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.ref) || (github.event_name == 'push' && github.sha) || github.run_id }}-lint
+      cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' }}
     needs: [detect-changes, cargo-lock]
     # Note: !cancelled() is required because detect-changes is skipped on workflow_dispatch,
     # and without it, this job would also be skipped even though its condition includes workflow_dispatch.
@@ -471,17 +492,18 @@ jobs:
       - name: Collect changed files
         id: changed-files
         env:
-          BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          BASE_SHA: ${{ needs.detect-changes.outputs.compare-base }}
         run: |
           {
-            echo 'files<<CHANGED_FILES_EOF'
+            delimiter="CHANGED_FILES_$(cat /proc/sys/kernel/random/uuid)"
+            echo "files<<$delimiter"
             if [ -n "$BASE_SHA" ] && git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
               git diff --name-only "$BASE_SHA" HEAD
             else
               # No usable base (e.g. workflow_dispatch): fall back to annotating every warning.
               git ls-files
             fi
-            echo 'CHANGED_FILES_EOF'
+            echo "$delimiter"
           } >> "$GITHUB_OUTPUT"
 
       - name: Build documentation
@@ -507,8 +529,8 @@ jobs:
     # scripts/run-with-budget-warning.sh for why that distinction matters.
     timeout-minutes: 30
     concurrency:
-      group: ${{ github.workflow }}-${{ github.ref }}-test-${{ matrix.os }}
-      cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+      group: ${{ github.workflow }}-${{ (github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.ref) || (github.event_name == 'push' && github.sha) || github.run_id }}-test-${{ matrix.os }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' }}
     needs: [detect-changes, cargo-lock]
     # Note: !cancelled() is required because detect-changes is skipped on workflow_dispatch,
     # and without it, this job would also be skipped even though its condition includes workflow_dispatch.
@@ -586,8 +608,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     concurrency:
-      group: ${{ github.workflow }}-${{ github.ref }}-javascript-${{ matrix.node }}-${{ matrix.os }}
-      cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+      group: ${{ github.workflow }}-${{ (github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.ref) || (github.event_name == 'push' && github.sha) || github.run_id }}-javascript-${{ matrix.node }}-${{ matrix.os }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' }}
     needs: [detect-changes]
     if: |
       !cancelled() && (
@@ -601,8 +623,11 @@ jobs:
         include:
           - { os: ubuntu-24.04, node: 22 }
           - { os: ubuntu-24.04, node: 24 }
+          - { os: ubuntu-24.04, node: 26 }
           - { os: macos-latest, node: 24 }
           - { os: windows-latest, node: 24 }
+          - { os: macos-latest, node: 26 }
+          - { os: windows-latest, node: 26 }
     steps:
       - uses: actions/checkout@v6
         with:
@@ -610,15 +635,24 @@ jobs:
 
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
-          node-version: ${{ matrix.node }}
+          node-version: '^26.14.0'
           cache: npm
           cache-dependency-path: js/package-lock.json
 
       - name: Install locked dependencies
-        run: npm ci --ignore-scripts --prefix js
+        run: npm ci --engine-strict --ignore-scripts --prefix js
+
+      # Install with the toolchain required by browser-commander. Keep testing
+      # the CLI on the older runtimes supported by this project.
+      - name: Select compatibility runtime
+        if: matrix.node != 26
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: ${{ matrix.node }}
+          package-manager-cache: false
 
       - name: Check JavaScript sources
-        if: matrix.os == 'ubuntu-24.04' && matrix.node == 24
+        if: matrix.os == 'ubuntu-24.04' && matrix.node == 26
         run: npm run check --prefix js
 
       - name: Test JavaScript implementation
@@ -630,11 +664,11 @@ jobs:
           npm test --prefix js
 
       - name: Audit JavaScript dependencies
-        if: matrix.os == 'ubuntu-24.04' && matrix.node == 24
+        if: matrix.os == 'ubuntu-24.04' && matrix.node == 26
         run: npm run audit --prefix js
 
       - name: Verify JavaScript package contents
-        if: matrix.os == 'ubuntu-24.04' && matrix.node == 24
+        if: matrix.os == 'ubuntu-24.04' && matrix.node == 26
         run: npm run pack:check --prefix js
 
   # === BROWSER PARITY SMOKE TEST ===
@@ -647,8 +681,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     concurrency:
-      group: ${{ github.workflow }}-${{ github.ref }}-browser-smoke
-      cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+      group: ${{ github.workflow }}-${{ (github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.ref) || (github.event_name == 'push' && github.sha) || github.run_id }}-browser-smoke
+      cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' }}
     needs: [detect-changes, cargo-lock]
     if: |
       !cancelled() && (
@@ -676,12 +710,12 @@ jobs:
 
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
-          node-version: 24
+          node-version: '^26.14.0'
           cache: npm
           cache-dependency-path: js/package-lock.json
 
       - name: Install locked dependencies
-        run: npm ci --ignore-scripts --prefix js
+        run: npm ci --engine-strict --ignore-scripts --prefix js
 
       - name: Smoke-test the JavaScript launch
         shell: bash
@@ -728,8 +762,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     concurrency:
-      group: ${{ github.workflow }}-${{ github.ref }}-script-tests
-      cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+      group: ${{ github.workflow }}-${{ (github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.ref) || (github.event_name == 'push' && github.sha) || github.run_id }}-script-tests
+      cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' }}
     needs: [detect-changes, cargo-lock]
     # Note: !cancelled() is required because detect-changes is skipped on workflow_dispatch,
     # and without it, this job would also be skipped even though its condition includes workflow_dispatch.
@@ -782,8 +816,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     concurrency:
-      group: ${{ github.workflow }}-${{ github.ref }}-coverage
-      cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+      group: ${{ github.workflow }}-${{ (github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.ref) || (github.event_name == 'push' && github.sha) || github.run_id }}-coverage
+      cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' }}
     needs: [detect-changes, cargo-lock]
     env:
       CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
@@ -792,7 +826,8 @@ jobs:
         needs.cargo-lock.result == 'success' && (
           github.event_name == 'workflow_dispatch' ||
           needs.detect-changes.outputs.rs-changed == 'true' ||
-          needs.detect-changes.outputs.toml-changed == 'true'
+          needs.detect-changes.outputs.toml-changed == 'true' ||
+          needs.detect-changes.outputs.any-code-changed == 'true'
         )
       )
     steps:
@@ -853,8 +888,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     concurrency:
-      group: ${{ github.workflow }}-${{ github.ref }}-build
-      cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+      group: ${{ github.workflow }}-${{ (github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.ref) || (github.event_name == 'push' && github.sha) || github.run_id }}-build
+      cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' }}
     needs: [lint, test, script-tests]
     if: ${{ !cancelled() && needs.lint.result == 'success' && needs.test.result == 'success' && needs.script-tests.result == 'success' }}
     steps:
@@ -897,13 +932,14 @@ jobs:
   # This job automatically bumps version based on fragments in changelog.d/
   auto-release:
     name: Auto Release
-    needs: [lint, test, javascript, build, release-preflight]
+    needs: [lint, test, javascript, build, release-preflight, secrets-scan, browser-smoke, coverage, validate-docs]
     outputs:
       docker_enabled: ${{ steps.dockerhub.outputs.enabled }}
       release_version: ${{ steps.release-metadata.outputs.version }}
     concurrency:
-      group: ${{ github.workflow }}-main-write
+      group: main-writer-${{ github.repository }}
       cancel-in-progress: false
+      queue: max
     # Note: !cancelled() ensures consistent behavior with other jobs that depend on skipped jobs.
     if: |
       !cancelled() &&
@@ -911,6 +947,10 @@ jobs:
       github.ref == 'refs/heads/main' &&
       needs.release-preflight.result == 'success' &&
       needs.javascript.result == 'success' &&
+      needs.secrets-scan.result == 'success' &&
+      needs.browser-smoke.result == 'success' &&
+      needs.coverage.result == 'success' &&
+      (needs.validate-docs.result == 'success' || needs.validate-docs.result == 'skipped') &&
       needs.build.result == 'success'
     runs-on: ubuntu-latest
     # Covers the crate build, publish, smoke test, and a cold Docker build.
@@ -1109,13 +1149,14 @@ jobs:
   # Manual release via workflow_dispatch - only after CI passes
   manual-release:
     name: Instant Release
-    needs: [lint, test, javascript, build, release-preflight]
+    needs: [lint, test, javascript, build, release-preflight, secrets-scan, browser-smoke, coverage, validate-docs]
     outputs:
       docker_enabled: ${{ steps.dockerhub.outputs.enabled }}
       release_version: ${{ steps.version.outputs.new_version }}
     concurrency:
-      group: ${{ github.workflow }}-main-write
+      group: main-writer-${{ github.repository }}
       cancel-in-progress: false
+      queue: max
     # Note: !cancelled() is required to evaluate the condition when dependencies may be skipped.
     # The build job ensures lint and test passed before this job runs.
     if: |
@@ -1124,6 +1165,10 @@ jobs:
       github.event.inputs.release_mode == 'instant' &&
       needs.release-preflight.result == 'success' &&
       needs.javascript.result == 'success' &&
+      needs.secrets-scan.result == 'success' &&
+      needs.browser-smoke.result == 'success' &&
+      needs.coverage.result == 'success' &&
+      (needs.validate-docs.result == 'success' || needs.validate-docs.result == 'skipped') &&
       needs.build.result == 'success'
     runs-on: ubuntu-latest
     # Covers the crate build, publish, smoke test, and a cold Docker build.
@@ -1311,8 +1356,9 @@ jobs:
     # on the registry before it settles for a warning (#28).
     timeout-minutes: 25
     concurrency:
-      group: ${{ github.workflow }}-main-write
+      group: main-writer-${{ github.repository }}
       cancel-in-progress: false
+      queue: max
     permissions:
       contents: read
       id-token: write
@@ -1325,7 +1371,7 @@ jobs:
       - name: Setup Node.js for npm trusted publishing
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
-          node-version: 24
+          node-version: '^26.14.0'
           registry-url: https://registry.npmjs.org
           cache: npm
           cache-dependency-path: js/package-lock.json
@@ -1337,7 +1383,7 @@ jobs:
         run: node js/scripts/setup-npm.mjs
 
       - name: Install locked JavaScript dependencies
-        run: npm ci --ignore-scripts --prefix js
+        run: npm ci --engine-strict --ignore-scripts --prefix js
 
       - name: Publish and verify npm package
         id: publish
@@ -1350,6 +1396,10 @@ jobs:
   # Build each architecture on a native runner. Publishing by digest lets both
   # builds run in parallel without racing to update a shared image tag.
   docker-publish:
+    concurrency:
+      group: main-writer-${{ github.repository }}
+      cancel-in-progress: false
+      queue: max
     name: Publish Docker / ${{ matrix.platform }}
     needs: [auto-release, manual-release, release-preflight]
     if: |
@@ -1419,6 +1469,10 @@ jobs:
           retention-days: 1
 
   docker-merge-manifest:
+    concurrency:
+      group: main-writer-${{ github.repository }}
+      cancel-in-progress: false
+      queue: max
     name: Publish Docker manifest
     needs: [auto-release, manual-release, docker-publish, release-preflight]
     if: |
@@ -1471,8 +1525,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     concurrency:
-      group: ${{ github.workflow }}-main-write
+      group: main-writer-${{ github.repository }}
       cancel-in-progress: false
+      queue: max
     permissions:
       contents: write
       pull-requests: write
@@ -1541,8 +1596,9 @@ jobs:
     name: Deploy Rust Documentation
     needs: [build]
     concurrency:
-      group: ${{ github.workflow }}-main-write
+      group: main-writer-${{ github.repository }}
       cancel-in-progress: false
+      queue: max
     if: |
       !cancelled() &&
       needs.build.result == 'success' && (
@@ -1651,6 +1707,9 @@ jobs:
         if: steps.pages.outputs.enabled == 'true'
         id: deployment
         uses: actions/deploy-pages@v5
+        # The action bundles punycode. Remove when actions/deploy-pages#434 ships.
+        env:
+          NODE_OPTIONS: --disable-warning=DEP0040
 
   # === PIPELINE STATUS ===
   # GitHub reports jobs killed by timeout-minutes as cancelled. Observe every
@@ -1691,10 +1750,12 @@ jobs:
 
       - name: Check aggregate pipeline status
         env:
+          REQUIRE_REGISTRIES: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.release_mode == 'instant') }}
           NEEDS_JSON: ${{ toJSON(needs) }}
           IS_MAIN: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}
           # Used to tell a cancelled-but-superseded run (expected churn) from a
           # cancelled run that was still the branch head (a hidden timeout).
-          RUN_SHA: ${{ github.sha }}
+          RUN_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          HEAD_REF: ${{ github.event_name == 'pull_request' && format('refs/pull/{0}/head', github.event.pull_request.number) || github.ref }}
           BRANCH_REF: ${{ github.ref_name }}
         run: bash scripts/check-pipeline-status.sh

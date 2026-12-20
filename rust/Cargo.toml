@@ -9,7 +9,7 @@ keywords = ["registry", "publishing", "automation", "cli"]
 categories = ["development-tools", "command-line-utilities"]
 repository = "https://github.com/link-foundation/package-registry-manager"
 documentation = "https://github.com/link-foundation/package-registry-manager#readme"
-rust-version = "1.85"
+rust-version = "1.100"
 
 # Narrow allowlist of files shipped in the published `.crate` archive.
 # Keeping this list tight prevents docs, case studies, generated CI artifacts,
@@ -44,7 +44,7 @@ lino-arguments = "0.6.0"
 clap = { version = "4.6.7", features = ["derive", "env"] }
 anyhow = "1.0.104"
 base64 = "0.22.1"
-chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
+time = { version = "0.3.55", features = ["formatting", "parsing", "macros", "local-offset"] }
 browser-commander = "0.23.1"
 chromiumoxide = "0.9.1"
 command-stream = { version = "3.0.0", default-features = false }
@@ -62,6 +62,8 @@ serde_json = "1.0.157"
 walkdir = "2.5.0"
 
 [lints.rust]
+# CI tests include rust-script files whose own manifests enable this feature.
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("standalone-script"))'] }
 unsafe_code = "forbid"
 
 [lints.clippy]

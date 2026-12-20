@@ -5,11 +5,17 @@ on:
     branches: [main]
     paths: ['.github/**']
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths: ['.github/**']
 
 # Keep the workflow read-only unless a job explicitly needs an additional scope.
 permissions:
   contents: read
+
+env:
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: init.defaultBranch
+  GIT_CONFIG_VALUE_0: main
 
 jobs:
   actionlint:
@@ -17,8 +23,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     concurrency:
-      group: check-${{ github.workflow }}-${{ github.ref }}-actionlint
-      cancel-in-progress: true
+      group: check-${{ github.workflow }}-${{ (github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.ref) || (github.event_name == 'push' && github.sha) || github.run_id }}-actionlint
+      cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -41,7 +47,9 @@ jobs:
       #   docker inspect --format='{{index .RepoDigests 0}}' rhysd/actionlint:<tag>
       - uses: docker://rhysd/actionlint@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 # v1.7.12
         with:
-          args: -color
+          # actionlint 1.7.12 predates the queue key. CI tests check its
+          # exact value and non-cancelling writer policy separately.
+          args: -color -ignore "unexpected key .queue. for .concurrency. section"
 
   zizmor:
     name: Zizmor
@@ -50,8 +58,8 @@ jobs:
     permissions:
       contents: read
     concurrency:
-      group: check-${{ github.workflow }}-${{ github.ref }}-zizmor
-      cancel-in-progress: true
+      group: check-${{ github.workflow }}-${{ (github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.ref) || (github.event_name == 'push' && github.sha) || github.run_id }}-zizmor
+      cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -64,13 +72,8 @@ jobs:
       # Annotations instead of SARIF: forks of this template do not necessarily
       # have code scanning enabled, and the job should fail loudly either way.
       #
-      # `version` is named rather than left at the default, because the
-      # action's `latest` entry is its own frozen table (v0.6.2 -> zizmor
-      # 1.29.0), not the latest zizmor. Naming it keeps the next bump a
-      # visible line in the diff rather than a side effect of bumping the
-      # action, and documents exactly which analyser reproduces a finding
-      # (issue #166):
-      #   pipx run zizmor==1.29.0 --config .github/zizmor.yml \
+      # Pin the analyser so both passes and local reproduction agree.
+      #   pipx run zizmor==1.32.0 --config .github/zizmor.yml \
       #     --min-confidence medium --persona regular .github
       #
       # `inputs` is narrowed from the action's default `.` to `.github`: the
@@ -80,14 +83,14 @@ jobs:
       # basename, so ignoring the fixtures would also silence the real
       # workflow of the same name (tests/fixtures/pipeline-template has a
       # release.yml too).
-      - uses: zizmorcore/zizmor-action@v0.6.2
+      - uses: zizmorcore/zizmor-action@v0.8.1
         with:
           inputs: .github
           advanced-security: false
           annotations: true
           config: .github/zizmor.yml
           min-confidence: medium
-          version: 1.29.0
+          version: 1.32.0
 
       # The run above uses `--persona regular`, which is the right default:
       # pedantic surfaces dozens of stylistic findings. But the audits that
@@ -101,10 +104,17 @@ jobs:
       # reintroduces a mutable image reference.
       - name: Audit for pedantic-only high-severity findings
         timeout-minutes: 10
-        run: |
-          pipx run zizmor==1.29.0 --config .github/zizmor.yml \
-            --persona pedantic --min-severity high --min-confidence high \
-            .github/workflows .github/actions
+        uses: zizmorcore/zizmor-action@v0.8.1
+        with:
+          inputs: .github/workflows .github/actions
+          advanced-security: false
+          annotations: true
+          online-audits: true
+          config: .github/zizmor.yml
+          version: 1.32.0
+          persona: pedantic
+          min-severity: high
+          min-confidence: high
 
   # Terminal status gate (issue #156): GitHub reports jobs killed by
   # timeout-minutes as cancelled. Observe every other job so a timeout on main
@@ -127,6 +137,7 @@ jobs:
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
           IS_MAIN: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}
-          RUN_SHA: ${{ github.sha }}
+          RUN_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          HEAD_REF: ${{ github.event_name == 'pull_request' && format('refs/pull/{0}/head', github.event.pull_request.number) || github.ref }}
           BRANCH_REF: ${{ github.ref_name }}
         run: bash scripts/check-pipeline-status.sh
