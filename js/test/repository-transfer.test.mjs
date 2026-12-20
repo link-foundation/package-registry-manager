@@ -429,3 +429,58 @@ test("a transferred repository cannot be complete despite historical trusted pub
   );
   assert.ok(!ids.includes("first-publish"));
 });
+
+test("workflow overrides verify configured npm publishers across a batch (#127)", async () => {
+  const inspection = structuredClone(fixture);
+  const [pkg] = inspection.packages;
+  delete pkg.repository_mismatches;
+  pkg.workflow = null;
+  inspection.packages.push({
+    ...pkg,
+    name: "token-first",
+    workflow: "old.yml",
+  });
+  const result = await probeRegistryState(inspection, {
+    runIdentity: async (program) =>
+      program === "gh"
+        ? current
+        : `type: github\nid: new-id\nfile: release.yml\nrepository: ${current}\npermissions: publish, stage publish`,
+    fetch: async (url) =>
+      response({
+        version: pkg.version,
+        _npmUser: url.includes("token-first") ? {} : { trustedPublisher: {} },
+      }),
+  });
+  const options = { workflow: "release.yml" };
+  for (const plan of buildPlans(result, ["npm"], options)) {
+    assert.equal(plan.package.publisher_settings_verified, true);
+    assert.equal(plan.package.workflow, options.workflow);
+    assert.equal(plan.trusted_publisher.workflow, options.workflow);
+    assert.equal(plan.mode, "complete");
+    assert.deepEqual(plan.steps, []);
+    assert.ok(
+      !plan.package.warnings?.some((w) => w.includes("could not be verified")),
+    );
+  }
+  assert.equal(result.packages[1].trusted_publishing, false);
+  assert.equal(result.packages[0].workflow, null);
+  for (const mismatch of [
+    { workflow: "other.yml" },
+    { ...options, publisherEnvironment: "production" },
+  ]) {
+    assert.equal(buildPlans(result, [], mismatch)[0].mode, "repair");
+  }
+  const direct = await probeRegistryState(inspection, {
+    ...options,
+    runIdentity: async (program) =>
+      program === "gh" ? current : JSON.stringify(evidence.publishers[1]),
+    fetch: async () =>
+      response({ version: pkg.version, _npmUser: { trustedPublisher: {} } }),
+  });
+  assert.equal(direct.packages[0].publisher_settings_verified, true);
+  assert.equal(buildPlans(direct)[0].mode, "complete");
+  direct.packages[0].configured_publishers[0].environment = "production";
+  const [plan] = buildPlans(direct, [], { publisherEnvironment: "production" });
+  assert.equal(plan.mode, "complete");
+  assert.equal(plan.package.environment, "production");
+});

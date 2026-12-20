@@ -64,6 +64,29 @@ pub async fn execute_plans_with(
     environment: Option<&str>,
     summary: bool,
 ) -> Result<()> {
+    execute_plans_with_output(
+        plans,
+        options,
+        inspection,
+        workflow,
+        environment,
+        summary,
+        false,
+    )
+    .await
+}
+
+/// Validate and execute setup, optionally leaving dry-run stdout to the JSON renderer.
+#[allow(clippy::future_not_send)]
+pub async fn execute_plans_with_output(
+    plans: &[SetupPlan],
+    options: &ExecuteOptions<'_>,
+    inspection: Option<&Inspection>,
+    workflow: Option<&str>,
+    environment: Option<&str>,
+    summary: bool,
+    quiet_dry_run: bool,
+) -> Result<()> {
     crate::identity_conflicts::validate(plans)?;
     if plans.is_empty() {
         bail!("no publishable package manifests were found");
@@ -94,17 +117,21 @@ pub async fn execute_plans_with(
     }
     if let Some(error) = blocked {
         if !ready.is_empty() {
-            Box::pin(execute_plans_with(
+            Box::pin(execute_plans_with_output(
                 &ready,
                 options,
                 inspection,
                 workflow,
                 environment,
                 summary,
+                quiet_dry_run,
             ))
             .await?;
         }
         return Err(error);
+    }
+    if quiet_dry_run && !options.execute {
+        return Ok(());
     }
     for plan in plans {
         if plan.mode == Some(PlanMode::Complete) {
@@ -113,10 +140,12 @@ pub async fn execute_plans_with(
             } else {
                 "only the repository checks remain."
             };
-            println!(
-                "{} already publishes through trusted publishing; {remaining}",
-                plan.package.name
-            );
+            let status = if plan.package.trusted_publishing == Some(true) {
+                "already publishes through trusted publishing"
+            } else {
+                "already has the requested trusted publisher"
+            };
+            println!("{} {status}; {remaining}", plan.package.name);
         }
     }
     if plans
@@ -193,13 +222,14 @@ pub async fn execute_plans_with(
                 .cloned()
                 .collect();
             if !ready.is_empty() {
-                Box::pin(execute_plans_with(
+                Box::pin(execute_plans_with_output(
                     &ready,
                     options,
                     None,
                     workflow,
                     environment,
                     summary,
+                    quiet_dry_run,
                 ))
                 .await?;
             }

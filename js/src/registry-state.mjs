@@ -3,20 +3,19 @@ import {
   normalizedNugetVersion,
   versionEvidence,
 } from "./publication-state.mjs";
-import { cratesPermit, delay, retryDelay } from "./request-policy.mjs";
+import { getJson } from "./request-policy.mjs";
 import {
+  applyPublisherTarget,
   compareRepositories,
   identityCommand,
   inspectManifestRepositories,
   provenanceRepositories,
   publisherIdentities,
-  publisherMatches,
+  verifyPublisherSettings,
   resolveRepository,
 } from "./repository-identity.mjs";
 
-/** Identifies the tool to registry APIs, as crates.io asks of clients. */
-export const USER_AGENT =
-  "package-registry-manager (+https://github.com/link-foundation/package-registry-manager)";
+export { getJson, USER_AGENT } from "./request-policy.mjs";
 
 const ENDPOINTS = {
   "maven-central": [
@@ -181,25 +180,11 @@ export async function probeRegistryState(inspection, options = {}) {
         }
         compareRepositories(packageInfo, probed.repository, evidence);
         if (
-          state.trusted &&
+          state.exists &&
           ["npm", "crates-io", "pypi"].includes(packageInfo.registry)
         ) {
-          const expected = {
-            organization: probed.repository.github_owner,
-            repository: probed.repository.github_repository,
-            workflow: packageInfo.workflow,
-            environment: packageInfo.environment,
-          };
-          packageInfo.publisher_settings_verified = Boolean(
-            evidence.configured_publishers?.some((publisher) =>
-              publisherMatches(publisher, expected),
-            ),
-          );
-          if (!packageInfo.publisher_settings_verified) {
-            (packageInfo.warnings ??= []).push(
-              "configured trusted publisher could not be verified; setup must check the repository, workflow and environment in registry settings",
-            );
-          }
+          applyPublisherTarget(packageInfo, options);
+          verifyPublisherSettings(packageInfo, probed.repository);
         }
       } catch (error) {
         if (!options.onError) {
@@ -414,71 +399,4 @@ async function pypiProvenance(document, options) {
   const base = registryEndpoint("pypi", options.env ?? process.env);
   const url = `${base}/integrity/${encodeURIComponent(document.info.name)}/${encodeURIComponent(version)}/${encodeURIComponent(file)}/provenance`;
   return getJson(url, options);
-}
-
-/**
- * Fetches a JSON document: returns the parsed body, `null` for 404, or
- * `undefined` when the state cannot be determined.
- */
-export async function getJson(url, options = {}) {
-  const fetcher = options.fetch ?? globalThis.fetch;
-  const crates = new URL(url).hostname === "crates.io";
-  const attempts = 4;
-  for (let attempt = 0; attempt < attempts; attempt++) {
-    try {
-      if (crates) {
-        await (options.requestLimiter ?? cratesPermit)();
-      }
-      const response = await fetcher(url, {
-        headers: { accept: "application/json", "user-agent": USER_AGENT },
-        signal: AbortSignal.timeout(options.timeoutMs ?? 10_000),
-      });
-      if (options.verbose) {
-        console.error(
-          `GET ${url} -> ${response.status} (attempt ${attempt + 1})`,
-        );
-      }
-      if (response.status === 404) {
-        return null;
-      }
-      if (
-        crates &&
-        [403, 429].includes(response.status) &&
-        attempt + 1 < attempts
-      ) {
-        const wait = retryDelay(response.headers?.get("retry-after"), attempt);
-        await response.body?.cancel();
-        await (options.sleep ?? delay)(wait);
-        continue;
-      }
-      if (!response.ok) {
-        options.onError?.({
-          stage: "registry",
-          http_status: response.status,
-          message: `registry lookup returned HTTP ${response.status}`,
-        });
-        return undefined;
-      }
-      return (await response.json()) ?? undefined;
-    } catch (error) {
-      const transient = ["AbortError", "TimeoutError", "TypeError"].includes(
-        error.name,
-      );
-      const retry = transient && attempt + 1 < attempts;
-      if (options.verbose) {
-        console.error(
-          `GET ${url} failed (attempt ${attempt + 1}): ${error.message}${retry ? "; retrying" : ""}`,
-        );
-      }
-      if (retry) {
-        await (options.sleep ?? delay)(retryDelay(null, attempt));
-        continue;
-      }
-      options.onError?.({
-        stage: "registry",
-        message: `registry lookup failed (${error.name})`,
-      });
-      return undefined;
-    }
-  }
 }

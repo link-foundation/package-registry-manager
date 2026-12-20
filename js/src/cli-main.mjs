@@ -504,6 +504,7 @@ export async function main(args = process.argv.slice(2)) {
     selected,
     {
       inspection,
+      format: values.format,
       workflow: planOptions.workflow,
       publisherEnvironment: planOptions.publisherEnvironment,
       repository,
@@ -793,7 +794,7 @@ function outputPlans(plans, format) {
       `  credentials: ${plan.credential_policy.description}\n`,
     );
     if (plan.mode === "complete") {
-      process.stdout.write("  trusted publishing is already in use\n");
+      process.stdout.write("  trusted publishing is configured\n");
     }
     if (plan.skipped_reason) {
       process.stdout.write(`  skipped: ${plan.skipped_reason}\n`);

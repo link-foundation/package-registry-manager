@@ -40,6 +40,10 @@ before(async () => {
     PACKAGE_REGISTRY_MANAGER_CRATES_IO_API: `${base}/crates`,
     PACKAGE_REGISTRY_MANAGER_PYPI_API: `${base}/pypi`,
     PACKAGE_REGISTRY_MANAGER_DOCKER_HUB_API: `${base}/docker`,
+    PACKAGE_REGISTRY_MANAGER_MAVEN_API: `${base}/maven`,
+    PACKAGE_REGISTRY_MANAGER_GO_PROXY: `${base}/go`,
+    PACKAGE_REGISTRY_MANAGER_NUGET_API: `${base}/nuget`,
+    PACKAGE_REGISTRY_MANAGER_PACKAGIST_API: `${base}/packagist`,
   };
 });
 
@@ -328,4 +332,27 @@ test("setup --migrate selects every crate without --package (#60)", async () => 
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
+});
+
+test("setup --all --format json emits only the dry-run plans", async () => {
+  const { stdout } = await execute(
+    process.execPath,
+    [
+      cli,
+      "--repository",
+      fixture,
+      "setup",
+      "--registry",
+      "maven-central",
+      "--workflow",
+      "publish.yml",
+      "--all",
+      "--format",
+      "json",
+    ],
+    { env: registryEnv },
+  );
+  const [plan] = JSON.parse(stdout);
+  assert.equal(plan.mode, "bootstrap");
+  assert.equal(plan.package.version_state, "manifest-version-absent");
 });

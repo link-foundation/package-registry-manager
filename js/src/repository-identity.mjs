@@ -287,6 +287,61 @@ export function publisherMatches(publisher, expected) {
   );
 }
 
+const verificationWarning =
+  "configured trusted publisher could not be verified; setup must check the repository, workflow and environment in registry settings";
+
+/** Keep detected job details only when they belong to the requested workflow. */
+export function applyPublisherTarget(item, options) {
+  if (options.workflow && options.workflow !== item.workflow) {
+    item.workflow = options.workflow;
+    delete item.workflow_jobs;
+    delete item.workflow_callees;
+  }
+  if (options.publisherEnvironment !== undefined) {
+    item.environment = options.publisherEnvironment;
+  }
+}
+
+/** Compare current settings independently of the latest release's provenance. */
+export function verifyPublisherSettings(item, repository) {
+  if (!["npm", "crates-io", "pypi"].includes(item.registry)) {
+    return;
+  }
+  const expected = {
+    organization: repository.github_owner,
+    repository: repository.github_repository,
+    workflow: item.workflow,
+    environment: item.environment,
+  };
+  const verified = Boolean(
+    expected.workflow &&
+    item.configured_publishers?.some((publisher) =>
+      publisherMatches(publisher, expected),
+    ),
+  );
+  // A token-first npm release may already have the requested trust attached.
+  // Missing settings alone still call for attach, not removal.
+  if (!item.trusted_publishing && item.registry !== "npm") {
+    return;
+  }
+  if (item.warnings) {
+    item.warnings = item.warnings.filter(
+      (warning) => warning !== verificationWarning,
+    );
+    if (!item.warnings.length) {
+      delete item.warnings;
+    }
+  }
+  if (!item.trusted_publishing && !verified) {
+    delete item.publisher_settings_verified;
+    return;
+  }
+  item.publisher_settings_verified = verified;
+  if (!verified) {
+    (item.warnings ??= []).push(verificationWarning);
+  }
+}
+
 /** Extract source identity from npm SLSA envelopes and PyPI publisher bundles. */
 export function provenanceRepositories(document) {
   const urls = [];

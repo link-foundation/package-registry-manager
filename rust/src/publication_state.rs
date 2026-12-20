@@ -263,16 +263,22 @@ pub(crate) async fn evidence_from(
     out
 }
 impl RegistryClient {
-    async fn publication_text(&self, url: &str) -> Result<Option<String>, ()> {
-        let response = self.client.get(url).send().await.map_err(|_| ())?;
-        if response.status().as_u16() == 404 {
-            return Ok(None);
+    async fn publication_text(
+        &self,
+        url: &str,
+        state: &mut PackageState,
+    ) -> Result<Option<String>, String> {
+        let (result, status) = self
+            .registry_document(url, "*/*", |body| {
+                String::from_utf8_lossy(body).into_owned()
+            })
+            .await;
+        if result.is_err() && status.is_some_and(|code| code >= 400) {
+            state.registry_http_status = status;
         }
-        if !response.status().is_success() {
-            return Err(());
-        }
-        response.text().await.map(Some).map_err(|_| ())
+        result
     }
+
     /// Maven XML and Go proxy endpoints are not general JSON registry documents.
     pub async fn distribution_state(&self, item: &Package) -> PackageState {
         let Some(base) = self.endpoints().base(item.registry) else {
@@ -298,7 +304,8 @@ impl RegistryClient {
             state
                 .audit
                 .insert("registry_evidence_url".into(), json!(url));
-            match self.publication_text(&url).await {
+            let mut failures = Vec::new();
+            match self.publication_text(&url, &mut state).await {
                 Ok(None) => state.exists = Some(false),
                 Ok(Some(text)) if text.contains("<metadata") => {
                     state.exists = Some(true);
@@ -311,7 +318,8 @@ impl RegistryClient {
                             .insert("latest_version".into(), json!(&capture[1]));
                     }
                 }
-                _ => {}
+                Ok(Some(_)) => failures.push("Maven lookup returned invalid metadata".to_owned()),
+                Err(error) => failures.push(format!("Maven metadata lookup failed: {error}")),
             }
             if let Some(version) = &item.version {
                 if !version.contains(['$', '{', '}', '/', '\\']) {
@@ -323,7 +331,7 @@ impl RegistryClient {
                     state
                         .audit
                         .insert("version_evidence_url".into(), json!(url));
-                    let exact = match self.publication_text(&url).await {
+                    let exact = match self.publication_text(&url, &mut state).await {
                         Ok(None) => Some(false),
                         Ok(Some(text))
                             if regex::Regex::new(r"(?s)<project(?:\s[^>]*)?>.*</project\s*>")
@@ -332,8 +340,14 @@ impl RegistryClient {
                         {
                             Some(true)
                         }
-                        _ => {
-                            state.audit.insert("registry_state_reason".into(),json!("Maven exact-version lookup failed or returned invalid metadata"));
+                        result => {
+                            failures.push(result.map_or_else(
+                                |error| format!("Maven exact-version lookup failed: {error}"),
+                                |_| {
+                                    "Maven exact-version lookup returned invalid metadata"
+                                        .to_owned()
+                                },
+                            ));
                             state
                                 .audit
                                 .insert("version_state".into(), json!("manifest-version-unknown"));
@@ -370,6 +384,11 @@ impl RegistryClient {
                     .audit
                     .insert("version_state".into(), json!("manifest-version-unresolved"));
             }
+            if !failures.is_empty() {
+                state
+                    .audit
+                    .insert("registry_state_reason".into(), json!(failures.join("; ")));
+            }
         } else {
             let module = item
                 .name
@@ -386,7 +405,7 @@ impl RegistryClient {
             state
                 .audit
                 .insert("registry_evidence_url".into(), json!(url));
-            let list = self.publication_text(&url).await;
+            let list = self.publication_text(&url, &mut state).await;
             let latest = self.get_json(&format!("{base}/{module}/@latest")).await;
             if let Lookup::Found(doc) = latest {
                 if doc["Version"].as_str().is_some_and(canonical_go_version) {
@@ -424,7 +443,7 @@ impl RegistryClient {
             // tag has been fetched, independent of @latest or a stale list cache.
             if let Some(version) = item.version.as_deref().filter(|v| canonical_go_version(v)) {
                 let evidence = format!("{base}/{module}/@v/{}.info", encode_component(version));
-                let exact = self.publication_text(&evidence).await;
+                let exact = self.publication_text(&evidence, &mut state).await;
                 state
                     .audit
                     .insert("version_evidence_url".into(), json!(evidence));

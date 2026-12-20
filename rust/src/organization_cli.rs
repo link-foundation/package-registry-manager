@@ -11,7 +11,7 @@ use package_registry_manager::{
     plan::{build_plans_with, PlanOptions},
     prerequisites::probe_environment,
     registry_state::{Endpoints, RegistryClient},
-    setup::{execute_plans_with, BrowserMode, ExecuteOptions},
+    setup::{execute_plans_with_output, BrowserMode, ExecuteOptions},
     Registry,
 };
 use std::{
@@ -472,7 +472,7 @@ pub async fn run(args: &Args) -> Result<()> {
                 bail!("token rotation requires a complete account scan");
             }
         }
-        execute_plans_with(
+        execute_plans_with_output(
             &plans,
             &ExecuteOptions {
                 repository: scan.workspace.path(),
@@ -508,6 +508,7 @@ pub async fn run(args: &Args) -> Result<()> {
             publisher.workflow.as_deref(),
             publisher.environment.as_deref(),
             true,
+            matches!(args.format, OutputFormat::Json),
         )
         .await?;
     }

@@ -345,7 +345,13 @@ The CLI looks the package up on the registry and chooses a mode:
 | `release`         | the package exists and its manifest version is missing                                                 | publish that version through the reviewed CI workflow or existing tag process |
 | `stale-version`   | the missing manifest version is older than the latest registry version                                 | review the source version                                                     |
 | `unknown-version` | the exact version lookup failed or returned invalid metadata                                           | recheck registry evidence                                                     |
-| `complete`        | the latest version came from a trusted publisher and there is no missing or failed exact version check | run any [GitHub Pages checks](#github-pages)                                  |
+| `complete`        | publisher settings match and there is no missing or failed exact version check                        | run any [GitHub Pages checks](#github-pages)                                  |
+
+Setup checks the repository, workflow filename and environment against
+`npm trust list`. Explicit `--workflow` and `--environment` values take
+precedence over discovery. A matching publisher already attached after a
+token-first release needs no second attachment. The `trusted_publishing`
+field still reports how the last version was published.
 
 A bootstrap run:
 
@@ -552,6 +558,12 @@ See [configuration and verification requirements](docs/issue-73-requirements.md)
 and [NuGet trusted publishing](https://learn.microsoft.com/nuget/nuget-org/trusted-publishing).
 
 ### Maven Central
+
+Setup checks both artifact metadata and the exact version's POM. Each read
+gets up to four attempts for transient failures. Two 404s select `bootstrap`
+and keep the validation and Central setup steps. If a read still fails,
+`registry_state_reason` identifies the lookup and the error. An unknown
+exact version still requires a manual recheck.
 
 Setup reads namespace ownership from the signed-in Central Portal, including
 namespaces with no public release. With authorization it registers a GitHub
