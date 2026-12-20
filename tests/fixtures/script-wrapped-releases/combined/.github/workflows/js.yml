@@ -1,0 +1,9 @@
+on: workflow_dispatch
+jobs:
+  release:
+    steps:
+      - working-directory: js
+        run: npm publish "$backport/command-stream-2.6.1.tgz" --tag legacy-2
+  ambiguous:
+    steps:
+      - run: npm publish "$backport/command-stream-2.6.1.tgz"

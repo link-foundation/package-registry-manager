@@ -1,0 +1,17 @@
+on: workflow_dispatch
+jobs:
+  stage:
+    defaults:
+      run:
+        working-directory: packages/ui-kotlin
+    steps:
+      - run: |
+          ./gradlew --no-daemon --no-configuration-cache --console=plain \
+            -PuiKotlinRequireAndroid=true publishToMavenCentral
+  check:
+    steps:
+      - run: |
+          ./gradlew --no-daemon
+          echo publishToMavenCentral
+          ./gradlew publishToMavenCentral \
+            --dry-run

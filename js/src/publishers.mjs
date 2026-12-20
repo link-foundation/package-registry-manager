@@ -482,10 +482,39 @@ export async function jobPublishes(root, parsed, job, registry) {
   if (evidence) {
     return evidence.test(executable.join("\n"));
   }
+  const commands = job.lines.some((line) => /changesets\/action@/.test(line))
+    ? job.lines
+        .map((line) => CHANGESETS_PUBLISH.exec(line)?.[1])
+        .filter(Boolean)
+        .map(unquote)
+    : [];
+  const directories = workingDirectories([...parsed.header, ...job.lines]);
+  return commandsPublish(
+    root,
+    directories,
+    [...executable, ...commands],
+    registry,
+    pattern,
+  );
+}
+
+const WORKSPACE_PUBLISH =
+  /\bchangeset\s+publish\b|\bnpm\s+publish\s+[^;&|]*--workspaces\b|\bpnpm\s+(?:-r|--recursive)\s+publish\b/;
+
+export function workspacePublisher(root, line) {
+  return commandsPublish(root, [""], [line], "npm", WORKSPACE_PUBLISH);
+}
+
+async function commandsPublish(
+  root,
+  directories,
+  executable,
+  registry,
+  pattern,
+) {
   if (publishingLine(executable, pattern)) {
     return true;
   }
-  const directories = workingDirectories([...parsed.header, ...job.lines]);
   const scripts = [];
   const followed = new Map();
   const followsPublisher = async (commands) => {
@@ -495,11 +524,19 @@ export async function jobPublishes(root, parsed, job, registry) {
           followed.set(script, await readInside(root, directories, script));
         }
         const contents = followed.get(script);
-        if (contents === null || checksScript(line, script, contents)) {
+        if (
+          contents === null ||
+          line.includes("--dry-run") ||
+          checksScript(line, script, contents)
+        ) {
           continue;
         }
         const lines = codeLines(contents, script);
-        if (scriptPublishes(lines, registry, script)) {
+        if (
+          pattern === WORKSPACE_PUBLISH
+            ? publishingLine(lines, pattern)
+            : scriptPublishes(lines, registry, script)
+        ) {
           return true;
         }
         for (const line of lines) {
@@ -512,18 +549,12 @@ export async function jobPublishes(root, parsed, job, registry) {
   if (await followsPublisher(executable)) {
     return true;
   }
-  const commands = job.lines.some((line) => /changesets\/action@/.test(line))
-    ? job.lines
-        .map((line) => CHANGESETS_PUBLISH.exec(line)?.[1])
-        .filter(Boolean)
-        .map(unquote)
-    : [];
-  if (publishingLine(commands, pattern) || (await followsPublisher(commands))) {
-    return true;
-  }
   // A package script may run from the job, its changesets command, or a
   // script, as in `$\`npm run changeset:publish\``.
-  for (const line of [...executable, ...commands, ...scripts]) {
+  for (const line of [...executable, ...scripts]) {
+    if (line.includes("--dry-run")) {
+      continue;
+    }
     for (const match of line.matchAll(RUN_SCRIPT)) {
       if (!commandPosition(line.slice(0, match.index))) {
         continue;
@@ -587,13 +618,17 @@ function publishingLine(lines, pattern) {
 export function executableLines(lines) {
   const result = [];
   let blockIndent = null;
+  let continued = false;
   for (const line of lines) {
     const indent = indentOf(line);
     if (blockIndent !== null && (line.trim() === "" || indent > blockIndent)) {
-      result.push(line);
+      const command = continued ? result.pop().slice(0, -1) + line : line;
+      result.push(command);
+      continued = /(?:^|[^\\])(?:\\\\)*\\$/.test(command);
       continue;
     }
     blockIndent = null;
+    continued = false;
     if (/^\s*-?\s*uses\s*:/.test(line)) {
       result.push(line);
     }
@@ -727,7 +762,7 @@ function workingDirectories(lines) {
   return directories;
 }
 
-async function readInside(root, directories, file) {
+export async function readInside(root, directories, file) {
   // Compare real paths with the real root: a checkout reached through a
   // symlink (macOS's /var, a Windows short name) resolves elsewhere.
   const realRoot = await realpath(root).catch(() => null);

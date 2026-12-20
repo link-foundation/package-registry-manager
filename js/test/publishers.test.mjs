@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
 import { inspectRepository } from "../src/discovery.mjs";
+import { validateIdentities } from "../src/identity-conflicts.mjs";
 import { buildPlans } from "../src/plan.mjs";
 import { detectPublisher, parseWorkflow } from "../src/publishers.mjs";
 import { readWorkflows } from "../src/workflows.mjs";
@@ -829,5 +830,60 @@ test("follows shell publishers under a step's working directory (#99)", async ()
       inspection.packages.map(({ name, workflow }) => [name, workflow]),
     ),
     { other: undefined, "shell-release": "release.yml" },
+  );
+});
+
+test("default plans follow the actual publishers in a mixed monorepo (#124)", async () => {
+  const inspection = await inspectRepository(
+    path.join(SCRIPT_WRAPPED_RELEASES, "combined"),
+  );
+  const crate = inspection.packages.find((pkg) => pkg.name === "log-lazy");
+  crate.exists_on_registry = true;
+  const plans = buildPlans(inspection, []);
+  validateIdentities(plans);
+  assert.equal(
+    plans.find((plan) => plan.package.name === crate.name).mode,
+    "attach",
+  );
+  for (const [name, workflow, jobs] of [
+    ["log-lazy", "rust.yml", ["publish"]],
+    ["@acme/one", "release.yml", ["release", "instant-release"]],
+    ["@acme/two", "release.yml", ["release", "instant-release"]],
+    [
+      "io.github.link-foundation.kotlin:ui-kotlin",
+      "publish-kotlin.yml",
+      ["stage"],
+    ],
+    ["command-stream", "js.yml", ["release"]],
+  ]) {
+    const matches = plans.filter((plan) => plan.package.name === name);
+    assert.equal(matches.length, 1, name);
+    const [plan] = matches;
+    assert.equal(plan.package.workflow, workflow, name);
+    assert.deepEqual(plan.package.workflow_jobs, jobs);
+    assert.equal(plan.skipped_reason, undefined);
+    assert.equal(plan.package.identity_conflicts, undefined);
+    assert.ok(
+      !plan.steps.some((step) => step.id === "add-publishing-workflow"),
+    );
+    if (name === "command-stream") {
+      assert.equal(plan.package.manifest, "js/package.json");
+    }
+    if (plan.registry === "maven-central") {
+      for (const id of [
+        "verify-gradle-toolchain",
+        "ensure-signing-key",
+        "ensure-central-credential-pair",
+      ]) {
+        assert.ok(
+          plan.steps.some((step) => step.id === id),
+          id,
+        );
+      }
+    }
+  }
+  assert.equal(
+    inspection.packages.find((pkg) => pkg.name === "unrelated").workflow,
+    undefined,
   );
 });

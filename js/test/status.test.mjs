@@ -448,3 +448,31 @@ test("status --require-published exits nonzero for missing evidence", async () =
     },
   );
 });
+
+for (const [reason, result, runId] of [
+  [
+    "no eligible runs",
+    { code: 0, stdout: '[{"event":"pull_request","databaseId":1}]' },
+  ],
+  ["history error", { code: 1, stderr: "offline" }],
+  ["details error", { code: 1, stderr: "offline" }, 42],
+]) {
+  test(`status returns an empty release on ${reason}`, async () => {
+    const status = await collectReleaseStatus({
+      slug: "acme/tool",
+      workflow: "release.yml",
+      branch: "main",
+      runId,
+      capture: async () => result,
+    });
+    assert.equal(status.state, "missing");
+    assert.equal(status.run, null);
+    assert.deepEqual(status.jobs, []);
+    assert.equal(status.publish_failure, false);
+    if (result.code) {
+      assert.match(status.error, /offline/);
+    } else {
+      assert.equal(status.error, undefined);
+    }
+  });
+}

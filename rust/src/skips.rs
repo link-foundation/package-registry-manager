@@ -109,7 +109,7 @@ pub fn ignore_reason(pattern: &str) -> String {
     format!("ignored by \"{pattern}\" in {CONFIG_FILE}")
 }
 
-fn glob_expression(pattern: &str) -> Regex {
+pub(crate) fn glob_expression(pattern: &str) -> Regex {
     let trimmed = pattern.trim();
     // Strip a leading `./` or `/`, but not the dot of a name like `.github`.
     let normalized = trimmed

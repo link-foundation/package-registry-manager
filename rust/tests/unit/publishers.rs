@@ -610,3 +610,53 @@ fn finds_a_root_crate_publisher_when_a_sibling_crate_is_not_publishable() {
         .iter()
         .any(|warning| warning.contains("no workflow publishes")));
 }
+
+#[test]
+fn default_plans_follow_publishers_in_a_mixed_monorepo() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../tests/fixtures/script-wrapped-releases/combined");
+    let inspection = inspect_repository(&root).unwrap();
+    let plans = build_plans_for(&inspection, &BTreeSet::new());
+    package_registry_manager::identity_conflicts::validate(&plans).unwrap();
+    for (name, workflow, jobs) in [
+        ("log-lazy", "rust.yml", vec!["publish"]),
+        (
+            "@acme/one",
+            "release.yml",
+            vec!["release", "instant-release"],
+        ),
+        (
+            "@acme/two",
+            "release.yml",
+            vec!["release", "instant-release"],
+        ),
+        (
+            "io.github.link-foundation.kotlin:ui-kotlin",
+            "publish-kotlin.yml",
+            vec!["stage"],
+        ),
+        ("command-stream", "js.yml", vec!["release"]),
+    ] {
+        let mut matches = plans.iter().filter(|plan| plan.package.name == name);
+        let plan = matches.next().expect("package plan");
+        assert!(matches.next().is_none());
+        assert_eq!(plan.package.workflow.as_deref(), Some(workflow), "{name}");
+        assert_eq!(plan.package.workflow_jobs, jobs);
+        assert!(plan.skipped_reason.is_none());
+        assert!(!plan.package.audit.contains_key("identity_conflicts"));
+        assert!(!plan
+            .steps
+            .iter()
+            .any(|step| step.id == "add-publishing-workflow"));
+        if name == "command-stream" {
+            assert_eq!(plan.package.manifest, "js/package.json");
+        }
+    }
+    assert!(inspection
+        .packages
+        .iter()
+        .find(|p| p.name == "unrelated")
+        .unwrap()
+        .workflow
+        .is_none());
+}

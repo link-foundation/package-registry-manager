@@ -1,0 +1,10 @@
+on: workflow_dispatch
+jobs:
+  publish:
+    permissions: {id-token: write}
+    steps:
+      - run: rust-script scripts/publish-crate.rs
+  check:
+    steps:
+      - run: rust-script scripts/publish-crate.rs --dry-run
+      - run: rust-script scripts/check.rs

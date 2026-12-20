@@ -115,6 +115,7 @@ pub fn inspect_repository_recovering(
         .iter()
         .map(|registry| (*registry, detect_publisher(&root, &workflows, *registry)))
         .collect::<BTreeMap<_, _>>();
+    let mut extensions = std::collections::BTreeSet::new();
     for item in parsed.clone() {
         if item.registry != Registry::Npm {
             continue;
@@ -129,6 +130,7 @@ pub fn inspect_repository_recovering(
                         .is_some()
                 })
         {
+            extensions.insert(item.manifest.clone());
             for registry in [Registry::VsCodeMarketplace, Registry::OpenVsx] {
                 let publisher = detect_publisher(&root, &workflows, registry);
                 if publisher.workflow.is_some() {
@@ -157,6 +159,7 @@ pub fn inspect_repository_recovering(
             *counts.entry(item.registry).or_insert(0_usize) += 1;
         }
     }
+    let npm = crate::package_coverage::NpmCoverage::new(&root, &workflows, &parsed);
     let mut packages = parsed
         .into_iter()
         .filter(|item| {
@@ -188,8 +191,12 @@ pub fn inspect_repository_recovering(
                 let publishers = BTreeMap::from([(item.registry, publisher)]);
                 with_publisher(item, &workflows, &publishers)
             } else if match_directories || item.registry == Registry::Npm {
-                let scoped =
-                    crate::package_coverage::scoped_workflows(&workflows, &item, match_directories);
+                let scoped = crate::package_coverage::scoped_workflows(
+                    &workflows,
+                    &item,
+                    match_directories,
+                    &npm,
+                );
                 let publisher = detect_publisher(&root, &scoped, item.registry);
                 let publishers = BTreeMap::from([(item.registry, publisher)]);
                 with_publisher(item, &workflows, &publishers)
@@ -199,7 +206,7 @@ pub fn inspect_repository_recovering(
         })
         .collect::<Vec<_>>();
     packages.retain(|item| {
-            let Some(kind) = internal_workload(item) else {
+            let Some(kind) = internal_workload(item, extensions.contains(&item.manifest)) else {
                 return true;
             };
             if crate::audit_config::opted_in(&config, &item.manifest) {
@@ -306,9 +313,12 @@ const SCOPED_REGISTRIES: [Registry; 5] = [
 ];
 
 /// Benchmark/fixture manifests are internal unless a workflow releases them.
-fn internal_workload(item: &Package) -> Option<&'static str> {
+fn internal_workload(item: &Package, extension: bool) -> Option<&'static str> {
     if item.workflow.is_some() {
         return None;
+    }
+    if extension && item.registry == Registry::Npm {
+        return Some("VS Code extension");
     }
     let pattern = Regex::new(r"(?i)^(?:bench(?:mark)?(?:es|s)?|perf)$").expect("static pattern");
     let parts = item.manifest.split('/').collect::<Vec<_>>();

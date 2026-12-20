@@ -30,6 +30,7 @@ import {
 export { listsTrustedPublisher } from "./setup-process.mjs";
 import { TRUST_STORED } from "./approvals.mjs";
 import { connectAutomation } from "./automation.mjs";
+import { validateCrate } from "./crate-validation.mjs";
 import { runCratesApiStep } from "./crates-api.mjs";
 import {
   CENTRAL_PACKAGIST_STEPS,
@@ -356,9 +357,12 @@ export class SetupSession {
     if (step.id === "inspect-release-run") {
       return this.inspectReleaseRun();
     }
-    const result = INTERACTIVE_CHECKS.has(step.id)
-      ? await this.runProcess(step, false)
-      : await this.capture(step);
+    const result =
+      step.id === "validate-package" && this.plan.registry === "crates-io"
+        ? await validateCrate(this, step)
+        : INTERACTIVE_CHECKS.has(step.id)
+          ? await this.runProcess(step, false)
+          : await this.capture(step);
     const output = String(result.stdout ?? "");
     switch (step.id) {
       case "check-sign-in":

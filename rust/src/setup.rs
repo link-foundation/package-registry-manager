@@ -30,6 +30,7 @@ mod browser_session;
 mod central_namespace;
 mod central_packagist_session;
 mod container_session;
+mod crate_validation;
 mod crates_session;
 mod credential_session;
 mod distribution_channel;
@@ -416,7 +417,9 @@ impl<'a> Session<'a> {
         if step.id == "inspect-release-run" {
             return self.inspect_release_run().await;
         }
-        let result = if INTERACTIVE_CHECKS.contains(&step.id.as_str()) {
+        let result = if step.id == "validate-package" && self.plan.registry == Registry::CratesIo {
+            self.validate_crate(step).await?
+        } else if INTERACTIVE_CHECKS.contains(&step.id.as_str()) {
             self.run_process(step, false).await?
         } else {
             self.capture(step).await?
