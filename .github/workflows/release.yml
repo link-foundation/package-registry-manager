@@ -280,7 +280,7 @@ jobs:
           node-version: '^26.14.0'
           package-manager-cache: false
       - name: Install locked secretlint
-        run: npm ci --prefix .github/secretlint --ignore-scripts --engine-strict
+        run: npm ci --engine-strict --ignore-scripts --prefix js
       - name: Test and scan tracked files including compressed logs
         run: |
           node --test .github/scripts/check-secrets.test.mjs

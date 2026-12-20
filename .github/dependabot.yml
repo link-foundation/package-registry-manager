@@ -9,7 +9,7 @@
 version: 2
 updates:
   - package-ecosystem: npm
-    directories: [/js, /.github/secretlint]
+    directory: /js
     schedule:
       interval: daily
     cooldown:

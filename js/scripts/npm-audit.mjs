@@ -75,6 +75,4 @@ for (const [id, description] of unhandled) {
 if (unhandled.length > 0) {
   process.exit(1);
 }
-console.log(
-  `npm audit: no unignored advisories (${advisories.size} ignored)`,
-);
+console.log(`npm audit: no unignored advisories (${advisories.size} ignored)`);

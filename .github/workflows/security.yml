@@ -58,7 +58,6 @@ jobs:
           node-version: '^26.14.0'
           package-manager-cache: false
       - run: npm run audit --prefix js
-      - run: npm audit --prefix .github/secretlint --package-lock-only --audit-level=low
       - name: Require dependency graph on main
         if: github.event_name == 'push'
         env:

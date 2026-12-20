@@ -17,7 +17,7 @@ export async function checkSecrets(root = process.cwd()) {
 
   // Load the core API and the built-in rules through the locked tool package.
   const { lintSource, getBuiltinRule, createFileSourceReader, createRawSourceFromBytes } =
-    await import('../secretlint/engine.mjs');
+    await import('../../js/scripts/secretlint.mjs');
   const rawConfig = JSON.parse(readFileSync(resolve(root, '.secretlintrc.json'), 'utf8'));
   if (!rawConfig.rules?.some(({ id, disabled }) => id === preset && !disabled)) {
     throw new Error('Secretlint configuration must enable the recommended preset');
