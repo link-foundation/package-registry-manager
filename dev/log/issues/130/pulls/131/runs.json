@@ -724,5 +724,604 @@
         "databaseId": 156323590796
       }
     ]
+  },
+  {
+    "id": "50662214154",
+    "lines": 22759,
+    "workflowName": "CI/CD Pipeline",
+    "headSha": "8ddfabae0fa786327932f68bb8a925ca0df23959",
+    "createdAt": "2026-12-20T18:18:49Z",
+    "conclusion": "failure",
+    "jobs": [
+      {
+        "name": "Release Preflight",
+        "conclusion": "success",
+        "startedAt": "2026-12-20T18:21:48Z",
+        "completedAt": "2026-12-20T18:21:54Z",
+        "databaseId": 156327327207
+      },
+      {
+        "name": "Detect Changes",
+        "conclusion": "success",
+        "startedAt": "2026-12-20T18:24:41Z",
+        "completedAt": "2026-12-20T18:25:24Z",
+        "databaseId": 156327327547
+      },
+      {
+        "name": "Version Modification Check",
+        "conclusion": "success",
+        "startedAt": "2026-12-20T18:25:21Z",
+        "completedAt": "2026-12-20T18:26:16Z",
+        "databaseId": 156327327576
+      },
+      {
+        "name": "Secrets Scan",
+        "conclusion": "success",
+        "startedAt": "2026-12-20T18:22:52Z",
+        "completedAt": "2026-12-20T18:23:03Z",
+        "databaseId": 156327327617
+      },
+      {
+        "name": "Create Changelog PR",
+        "conclusion": "skipped",
+        "startedAt": "2026-12-20T18:18:49Z",
+        "completedAt": "2026-12-20T18:18:49Z",
+        "databaseId": 156327328845
+      },
+      {
+        "name": "Fresh Merge Simulation",
+        "conclusion": "failure",
+        "startedAt": "2026-12-20T18:26:50Z",
+        "completedAt": "2026-12-20T18:33:08Z",
+        "databaseId": 156329564975
+      },
+      {
+        "name": "Validate Documentation",
+        "conclusion": "success",
+        "startedAt": "2026-12-20T18:29:25Z",
+        "completedAt": "2026-12-20T18:29:29Z",
+        "databaseId": 156329565018
+      },
+      {
+        "name": "Docker Image Build Check",
+        "conclusion": "success",
+        "startedAt": "2026-12-20T18:31:29Z",
+        "completedAt": "2026-12-20T18:31:36Z",
+        "databaseId": 156329565053
+      },
+      {
+        "name": "Changelog Fragment Check",
+        "conclusion": "success",
+        "startedAt": "2026-12-20T18:29:32Z",
+        "completedAt": "2026-12-20T18:30:23Z",
+        "databaseId": 156329565086
+      },
+      {
+        "name": "Cargo.lock Guard",
+        "conclusion": "success",
+        "startedAt": "2026-12-20T18:31:57Z",
+        "completedAt": "2026-12-20T18:32:53Z",
+        "databaseId": 156329565091
+      },
+      {
+        "name": "JavaScript (Node 24 on macos-latest)",
+        "conclusion": "success",
+        "startedAt": "2026-12-20T18:27:43Z",
+        "completedAt": "2026-12-20T18:29:25Z",
+        "databaseId": 156329565134
+      },
+      {
+        "name": "JavaScript (Node 24 on windows-latest)",
+        "conclusion": "success",
+        "startedAt": "2026-12-20T18:27:11Z",
+        "completedAt": "2026-12-20T18:28:32Z",
+        "databaseId": 156329565162
+      },
+      {
+        "name": "JavaScript (Node 22 on ubuntu-24.04)",
+        "conclusion": "failure",
+        "startedAt": "2026-12-20T18:30:24Z",
+        "completedAt": "2026-12-20T18:30:33Z",
+        "databaseId": 156329565189
+      },
+      {
+        "name": "JavaScript (Node 26 on macos-latest)",
+        "conclusion": "success",
+        "startedAt": "2026-12-20T18:30:22Z",
+        "completedAt": "2026-12-20T18:31:50Z",
+        "databaseId": 156329565228
+      },
+      {
+        "name": "JavaScript (Node 24 on ubuntu-24.04)",
+        "conclusion": "failure",
+        "startedAt": "2026-12-20T18:32:00Z",
+        "completedAt": "2026-12-20T18:32:15Z",
+        "databaseId": 156329565234
+      },
+      {
+        "name": "JavaScript (Node 26 on windows-latest)",
+        "conclusion": "success",
+        "startedAt": "2026-12-20T18:29:23Z",
+        "completedAt": "2026-12-20T18:30:19Z",
+        "databaseId": 156329565241
+      },
+      {
+        "name": "JavaScript (Node 26 on ubuntu-24.04)",
+        "conclusion": "failure",
+        "startedAt": "2026-12-20T18:28:51Z",
+        "completedAt": "2026-12-20T18:29:06Z",
+        "databaseId": 156329565256
+      },
+      {
+        "name": "Browser Parity Smoke Test",
+        "conclusion": "failure",
+        "startedAt": "2026-12-20T18:34:31Z",
+        "completedAt": "2026-12-20T18:34:39Z",
+        "databaseId": 156332117770
+      },
+      {
+        "name": "Lint and Format Check",
+        "conclusion": "failure",
+        "startedAt": "2026-12-20T18:37:02Z",
+        "completedAt": "2026-12-20T18:38:10Z",
+        "databaseId": 156332117810
+      },
+      {
+        "name": "Test (ubuntu-latest)",
+        "conclusion": "success",
+        "startedAt": "2026-12-20T18:40:13Z",
+        "completedAt": "2026-12-20T18:44:55Z",
+        "databaseId": 156332117842
+      },
+      {
+        "name": "Release Script Tests",
+        "conclusion": "success",
+        "startedAt": "2026-12-20T18:38:36Z",
+        "completedAt": "2026-12-20T18:40:06Z",
+        "databaseId": 156332117851
+      },
+      {
+        "name": "Code Coverage",
+        "conclusion": "success",
+        "startedAt": "2026-12-20T18:40:21Z",
+        "completedAt": "2026-12-20T18:44:51Z",
+        "databaseId": 156332117889
+      },
+      {
+        "name": "Test (windows-latest)",
+        "conclusion": "success",
+        "startedAt": "2026-12-20T18:37:33Z",
+        "completedAt": "2026-12-20T18:45:40Z",
+        "databaseId": 156332117891
+      },
+      {
+        "name": "Test (macos-latest)",
+        "conclusion": "success",
+        "startedAt": "2026-12-20T18:34:50Z",
+        "completedAt": "2026-12-20T18:40:32Z",
+        "databaseId": 156332117916
+      },
+      {
+        "name": "Build Package",
+        "conclusion": "skipped",
+        "startedAt": "2026-12-20T18:45:40Z",
+        "completedAt": "2026-12-20T18:45:40Z",
+        "databaseId": 156336383095
+      },
+      {
+        "name": "Instant Release",
+        "conclusion": "skipped",
+        "startedAt": "2026-12-20T18:45:40Z",
+        "completedAt": "2026-12-20T18:45:40Z",
+        "databaseId": 156336383189
+      },
+      {
+        "name": "Deploy Rust Documentation",
+        "conclusion": "skipped",
+        "startedAt": "2026-12-20T18:45:40Z",
+        "completedAt": "2026-12-20T18:45:40Z",
+        "databaseId": 156336383624
+      },
+      {
+        "name": "Pipeline Status",
+        "conclusion": "failure",
+        "startedAt": "2026-12-20T18:49:40Z",
+        "completedAt": "2026-12-20T18:49:48Z",
+        "databaseId": 156336384078
+      },
+      {
+        "name": "Publish JavaScript package",
+        "conclusion": "skipped",
+        "startedAt": "2026-12-20T18:45:40Z",
+        "completedAt": "2026-12-20T18:45:40Z",
+        "databaseId": 156336384092
+      },
+      {
+        "name": "Publish Docker / ${{ matrix.platform }}",
+        "conclusion": "skipped",
+        "startedAt": "2026-12-20T18:45:40Z",
+        "completedAt": "2026-12-20T18:45:40Z",
+        "databaseId": 156336384431
+      },
+      {
+        "name": "Auto Release",
+        "conclusion": "skipped",
+        "startedAt": "2026-12-20T18:45:40Z",
+        "completedAt": "2026-12-20T18:45:40Z",
+        "databaseId": 156336384464
+      },
+      {
+        "name": "Publish Docker manifest",
+        "conclusion": "skipped",
+        "startedAt": "2026-12-20T18:45:41Z",
+        "completedAt": "2026-12-20T18:45:40Z",
+        "databaseId": 156336386117
+      }
+    ]
+  },
+  {
+    "id": "50663699249",
+    "lines": 418,
+    "workflowName": "Workflows",
+    "headSha": "0f7a4de4e0fa67bf9e27e22318e59dd4ef878bf4",
+    "createdAt": "2026-12-20T18:32:25Z",
+    "conclusion": "cancelled",
+    "jobs": [
+      {
+        "name": "Actionlint",
+        "conclusion": "success",
+        "startedAt": "2026-12-20T18:33:02Z",
+        "completedAt": "2026-12-20T18:33:10Z",
+        "databaseId": 156331955925
+      },
+      {
+        "name": "Zizmor",
+        "conclusion": "cancelled",
+        "startedAt": "2026-12-20T18:34:52Z",
+        "completedAt": "2026-12-20T18:34:55Z",
+        "databaseId": 156331956286
+      },
+      {
+        "name": "Pipeline Status",
+        "conclusion": "success",
+        "startedAt": "2026-12-20T18:45:47Z",
+        "completedAt": "2026-12-20T18:45:52Z",
+        "databaseId": 156332797551
+      }
+    ]
+  },
+  {
+    "id": "50663699258",
+    "lines": 834,
+    "workflowName": "Security",
+    "headSha": "0f7a4de4e0fa67bf9e27e22318e59dd4ef878bf4",
+    "createdAt": "2026-12-20T18:32:25Z",
+    "conclusion": "cancelled",
+    "jobs": [
+      {
+        "name": "npm audit",
+        "conclusion": "success",
+        "startedAt": "2026-12-20T18:34:25Z",
+        "completedAt": "2026-12-20T18:34:31Z",
+        "databaseId": 156331956615
+      },
+      {
+        "name": "Cargo audit",
+        "conclusion": "success",
+        "startedAt": "2026-12-20T18:34:36Z",
+        "completedAt": "2026-12-20T18:34:48Z",
+        "databaseId": 156331956900
+      },
+      {
+        "name": "CodeQL (actions)",
+        "conclusion": "cancelled",
+        "startedAt": "2026-12-20T18:32:26Z",
+        "completedAt": "2026-12-20T18:34:53Z",
+        "databaseId": 156331956915
+      },
+      {
+        "name": "Dependency Review",
+        "conclusion": "cancelled",
+        "startedAt": "2026-12-20T18:32:26Z",
+        "completedAt": "2026-12-20T18:34:53Z",
+        "databaseId": 156331956982
+      },
+      {
+        "name": "CodeQL (rust)",
+        "conclusion": "cancelled",
+        "startedAt": "2026-12-20T18:32:26Z",
+        "completedAt": "2026-12-20T18:34:53Z",
+        "databaseId": 156331956988
+      },
+      {
+        "name": "CodeQL (javascript-typescript)",
+        "conclusion": "cancelled",
+        "startedAt": "2026-12-20T18:32:26Z",
+        "completedAt": "2026-12-20T18:34:53Z",
+        "databaseId": 156331957056
+      },
+      {
+        "name": "Pipeline Status",
+        "conclusion": "success",
+        "startedAt": "2026-12-20T18:48:36Z",
+        "completedAt": "2026-12-20T18:48:40Z",
+        "databaseId": 156332787022
+      }
+    ]
+  },
+  {
+    "id": "50663699319",
+    "lines": 199,
+    "workflowName": "CI/CD Pipeline",
+    "headSha": "0f7a4de4e0fa67bf9e27e22318e59dd4ef878bf4",
+    "createdAt": "2026-12-20T18:32:25Z",
+    "conclusion": "cancelled",
+    "jobs": [
+      {
+        "name": "Release Preflight",
+        "conclusion": "success",
+        "startedAt": "2026-12-20T18:34:44Z",
+        "completedAt": "2026-12-20T18:34:49Z",
+        "databaseId": 156331957012
+      },
+      {
+        "name": "Secrets Scan",
+        "conclusion": "cancelled",
+        "startedAt": "2026-12-20T18:32:26Z",
+        "completedAt": "2026-12-20T18:34:53Z",
+        "databaseId": 156331957389
+      },
+      {
+        "name": "Detect Changes",
+        "conclusion": "cancelled",
+        "startedAt": "2026-12-20T18:32:26Z",
+        "completedAt": "2026-12-20T18:34:53Z",
+        "databaseId": 156331957476
+      },
+      {
+        "name": "Version Modification Check",
+        "conclusion": "cancelled",
+        "startedAt": "2026-12-20T18:32:26Z",
+        "completedAt": "2026-12-20T18:34:53Z",
+        "databaseId": 156331957496
+      },
+      {
+        "name": "Create Changelog PR",
+        "conclusion": "skipped",
+        "startedAt": "2026-12-20T18:32:26Z",
+        "completedAt": "2026-12-20T18:32:26Z",
+        "databaseId": 156331959223
+      },
+      {
+        "name": "Cargo.lock Guard",
+        "conclusion": "skipped",
+        "startedAt": "2026-12-20T18:34:53Z",
+        "completedAt": "2026-12-20T18:34:53Z",
+        "databaseId": 156332788752
+      },
+      {
+        "name": "Fresh Merge Simulation",
+        "conclusion": "skipped",
+        "startedAt": "2026-12-20T18:34:53Z",
+        "completedAt": "2026-12-20T18:34:53Z",
+        "databaseId": 156332788858
+      },
+      {
+        "name": "Docker Image Build Check",
+        "conclusion": "skipped",
+        "startedAt": "2026-12-20T18:34:53Z",
+        "completedAt": "2026-12-20T18:34:53Z",
+        "databaseId": 156332788876
+      },
+      {
+        "name": "Validate Documentation",
+        "conclusion": "skipped",
+        "startedAt": "2026-12-20T18:34:53Z",
+        "completedAt": "2026-12-20T18:34:53Z",
+        "databaseId": 156332789213
+      },
+      {
+        "name": "JavaScript (Node ${{ matrix.node }} on ${{ matrix.os }})",
+        "conclusion": "skipped",
+        "startedAt": "2026-12-20T18:34:53Z",
+        "completedAt": "2026-12-20T18:34:53Z",
+        "databaseId": 156332789292
+      },
+      {
+        "name": "Changelog Fragment Check",
+        "conclusion": "skipped",
+        "startedAt": "2026-12-20T18:34:53Z",
+        "completedAt": "2026-12-20T18:34:53Z",
+        "databaseId": 156332789322
+      },
+      {
+        "name": "Test (${{ matrix.os }})",
+        "conclusion": "skipped",
+        "startedAt": "2026-12-20T18:34:53Z",
+        "completedAt": "2026-12-20T18:34:53Z",
+        "databaseId": 156332789524
+      },
+      {
+        "name": "Release Script Tests",
+        "conclusion": "skipped",
+        "startedAt": "2026-12-20T18:34:53Z",
+        "completedAt": "2026-12-20T18:34:53Z",
+        "databaseId": 156332789611
+      },
+      {
+        "name": "Browser Parity Smoke Test",
+        "conclusion": "skipped",
+        "startedAt": "2026-12-20T18:34:53Z",
+        "completedAt": "2026-12-20T18:34:53Z",
+        "databaseId": 156332789754
+      },
+      {
+        "name": "Lint and Format Check",
+        "conclusion": "skipped",
+        "startedAt": "2026-12-20T18:34:53Z",
+        "completedAt": "2026-12-20T18:34:53Z",
+        "databaseId": 156332789878
+      },
+      {
+        "name": "Code Coverage",
+        "conclusion": "skipped",
+        "startedAt": "2026-12-20T18:34:53Z",
+        "completedAt": "2026-12-20T18:34:53Z",
+        "databaseId": 156332789964
+      },
+      {
+        "name": "Build Package",
+        "conclusion": "skipped",
+        "startedAt": "2026-12-20T18:34:54Z",
+        "completedAt": "2026-12-20T18:34:53Z",
+        "databaseId": 156332790212
+      },
+      {
+        "name": "Pipeline Status",
+        "conclusion": "success",
+        "startedAt": "2026-12-20T18:48:47Z",
+        "completedAt": "2026-12-20T18:48:52Z",
+        "databaseId": 156332790844
+      },
+      {
+        "name": "Publish JavaScript package",
+        "conclusion": "skipped",
+        "startedAt": "2026-12-20T18:34:54Z",
+        "completedAt": "2026-12-20T18:34:53Z",
+        "databaseId": 156332791191
+      },
+      {
+        "name": "Instant Release",
+        "conclusion": "skipped",
+        "startedAt": "2026-12-20T18:34:54Z",
+        "completedAt": "2026-12-20T18:34:53Z",
+        "databaseId": 156332791198
+      },
+      {
+        "name": "Auto Release",
+        "conclusion": "skipped",
+        "startedAt": "2026-12-20T18:34:54Z",
+        "completedAt": "2026-12-20T18:34:53Z",
+        "databaseId": 156332791280
+      },
+      {
+        "name": "Deploy Rust Documentation",
+        "conclusion": "skipped",
+        "startedAt": "2026-12-20T18:34:54Z",
+        "completedAt": "2026-12-20T18:34:53Z",
+        "databaseId": 156332791338
+      },
+      {
+        "name": "Publish Docker / ${{ matrix.platform }}",
+        "conclusion": "skipped",
+        "startedAt": "2026-12-20T18:34:54Z",
+        "completedAt": "2026-12-20T18:34:53Z",
+        "databaseId": 156332791369
+      },
+      {
+        "name": "Publish Docker manifest",
+        "conclusion": "skipped",
+        "startedAt": "2026-12-20T18:34:54Z",
+        "completedAt": "2026-12-20T18:34:54Z",
+        "databaseId": 156332792445
+      }
+    ]
+  },
+  {
+    "id": "50663699340",
+    "lines": 189,
+    "workflowName": "Upstream Dependencies",
+    "headSha": "0f7a4de4e0fa67bf9e27e22318e59dd4ef878bf4",
+    "createdAt": "2026-12-20T18:32:25Z",
+    "conclusion": "cancelled",
+    "jobs": [
+      {
+        "name": "Check Upstream Dependencies",
+        "conclusion": "cancelled",
+        "startedAt": "2026-12-20T18:32:26Z",
+        "completedAt": "2026-12-20T18:34:53Z",
+        "databaseId": 156331956273
+      },
+      {
+        "name": "Pipeline Status",
+        "conclusion": "success",
+        "startedAt": "2026-12-20T18:42:33Z",
+        "completedAt": "2026-12-20T18:42:37Z",
+        "databaseId": 156332787282
+      }
+    ]
+  },
+  {
+    "id": "50663699575",
+    "lines": 3503,
+    "workflowName": "Desktop Release",
+    "headSha": "0f7a4de4e0fa67bf9e27e22318e59dd4ef878bf4",
+    "createdAt": "2026-12-20T18:32:25Z",
+    "conclusion": "cancelled",
+    "jobs": [
+      {
+        "name": "Build linux-x64",
+        "conclusion": "cancelled",
+        "startedAt": "2026-12-20T18:34:26Z",
+        "completedAt": "2026-12-20T18:35:08Z",
+        "databaseId": 156331958196
+      },
+      {
+        "name": "Build windows-arm64",
+        "conclusion": "cancelled",
+        "startedAt": "2026-12-20T18:33:47Z",
+        "completedAt": "2026-12-20T18:35:07Z",
+        "databaseId": 156331958421
+      },
+      {
+        "name": "Build macos-arm64",
+        "conclusion": "cancelled",
+        "startedAt": "2026-12-20T18:32:45Z",
+        "completedAt": "2026-12-20T18:35:10Z",
+        "databaseId": 156331958474
+      },
+      {
+        "name": "Build macos-x64",
+        "conclusion": "cancelled",
+        "startedAt": "2026-12-20T18:33:03Z",
+        "completedAt": "2026-12-20T18:35:10Z",
+        "databaseId": 156331958542
+      },
+      {
+        "name": "Build linux-arm64",
+        "conclusion": "cancelled",
+        "startedAt": "2026-12-20T18:32:26Z",
+        "completedAt": "2026-12-20T18:34:53Z",
+        "databaseId": 156331958554
+      },
+      {
+        "name": "Build windows-x64",
+        "conclusion": "cancelled",
+        "startedAt": "2026-12-20T18:33:32Z",
+        "completedAt": "2026-12-20T18:35:06Z",
+        "databaseId": 156331958640
+      },
+      {
+        "name": "Resolve release",
+        "conclusion": "skipped",
+        "startedAt": "2026-12-20T18:32:32Z",
+        "completedAt": "2026-12-20T18:32:26Z",
+        "databaseId": 156331993371
+      },
+      {
+        "name": "Pipeline Status",
+        "conclusion": "success",
+        "startedAt": "2026-12-20T18:45:14Z",
+        "completedAt": "2026-12-20T18:45:19Z",
+        "databaseId": 156332884515
+      },
+      {
+        "name": "Publish checksums and provenance",
+        "conclusion": "skipped",
+        "startedAt": "2026-12-20T18:35:11Z",
+        "completedAt": "2026-12-20T18:35:11Z",
+        "databaseId": 156332886241
+      }
+    ]
   }
 ]
