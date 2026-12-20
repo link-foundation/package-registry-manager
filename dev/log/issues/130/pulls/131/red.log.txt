@@ -1,0 +1,50 @@
+✖ only the uncompiled private-cookie finding is inapplicable on every event (16.65225ms)
+✖ PRs reject stale exceptions, other warnings, tool failures and incomplete evidence (10.456167ms)
+ℹ tests 2
+ℹ suites 0
+ℹ pass 0
+ℹ fail 2
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 64.424166
+
+✖ failing tests:
+
+test at scripts/audit-cargo-lock.test.mjs:43:1
+✖ only the uncompiled private-cookie finding is inapplicable on every event (16.65225ms)
+  AssertionError [ERR_ASSERTION]: The input did not match the regular expression /RUSTSEC-2026-0594.*private/. Input:
+
+  '{"vulnerabilities":{"found":true,"count":1,"list":[{"advisory":{"id":"RUSTSEC-2026-0594"},"package":{"name":"cookie","version":"0.16.2","source":"registry+https://github.com/rust-lang/crates.io-index"}}]},"warnings":{}}\n' +
+    '::warning title=Temporary Cargo audit exception::Only the existing RUSTSEC-2026-0459, RUSTSEC-2026-0543 and RUSTSEC-2026-0594 findings are allowed on pull requests while patched upstream crates await publication. Main and release audits remain strict.\n'
+
+      at TestContext.<anonymous> (file://./scripts/audit-cargo-lock.test.mjs:47:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:896:14)
+      at Test.run (node:internal/test_runner/test:1446:25)
+      at Test.start (node:internal/test_runner/test:1306:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:363:17) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: '{"vulnerabilities":{"found":true,"count":1,"list":[{"advisory":{"id":"RUSTSEC-2026-0594"},"package":{"name":"cookie","version":"0.16.2","source":"registry+https://github.com/rust-lang/crates.io-index"}}]},"warnings":{}}\n::warning title=Temporary Cargo audit exception::Only the existing RUSTSEC-2026-0459, RUSTSEC-2026-0543 and RUSTSEC-2026-0594 findings are allowed on pull requests while patched upstream crates await publication. Main and release audits remain strict.\n',
+    expected: /RUSTSEC-2026-0594.*private/,
+    operator: 'match',
+    diff: 'simple'
+  }
+
+test at scripts/audit-cargo-lock.test.mjs:52:1
+✖ PRs reject stale exceptions, other warnings, tool failures and incomplete evidence (10.456167ms)
+  AssertionError [ERR_ASSERTION]: {"json":"{\"vulnerabilities\":{\"found\":true,\"count\":1,\"list\":[{\"advisory\":{\"id\":\"RUSTSEC-2026-0459\"},\"package\":{\"name\":\"libsqlite3-sys\",\"version\":\"0.38.2\"}}]},\"warnings\":{}}"}
+      at TestContext.<anonymous> (file://./scripts/audit-cargo-lock.test.mjs:61:13)
+      at Test.runInAsyncScope (node:internal/test_runner/test:896:14)
+      at Test.run (node:internal/test_runner/test:1446:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1018:18)
+      at Test.postRun (node:internal/test_runner/test:1588:19)
+      at Test.run (node:internal/test_runner/test:1511:12)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:363:3) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 0,
+    expected: 0,
+    operator: 'notStrictEqual',
+    diff: 'simple'
+  }
