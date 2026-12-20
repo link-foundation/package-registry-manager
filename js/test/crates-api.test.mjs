@@ -484,7 +484,7 @@ test("failed validation preserves an edited or absent workspace lock", async () 
     options: { repository },
     async capture({ command }) {
       if (command.args[0] === "locate-project") {
-        return { code: 0, stdout: manifest + "\n" };
+        return { code: 0, stdout: `${manifest}\n` };
       }
       await writeFile(lock, "version = 4\n");
       throw new Error("validation interrupted");
