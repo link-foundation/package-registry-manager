@@ -128,7 +128,7 @@ fn workflow_run_blocks_do_not_interpolate_untrusted_contexts() {
 /// Regression test for issue #113:
 /// <https://github.com/link-foundation/rust-ai-driven-development-pipeline-template/issues/113>
 ///
-/// GitHub Actions concurrency accepts only `group` and `cancel-in-progress`.
+/// Group only synchronize events together. Writers must queue behind each other.
 #[test]
 fn release_workflow_separates_check_and_write_concurrency() {
     let workflow = release_workflow();
@@ -152,29 +152,33 @@ fn release_workflow_separates_check_and_write_concurrency() {
     ] {
         let job = job_block(&workflow, job_name);
         let expected_group =
-            format!("group: ${{{{ github.workflow }}}}-${{{{ github.ref }}}}-{job_name}");
+            format!("group: ${{{{ github.workflow }}}}-${{{{ (github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.ref) || (github.event_name == 'push' && github.sha) || github.run_id }}}}-{job_name}");
         assert!(
             job.contains(&expected_group)
-                && job.contains("cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}"),
+                && job.contains("cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' }}"),
             "read-only job {job_name} should cancel superseded instances only off main"
         );
     }
 
     let test = job_block(&workflow, "test");
     assert!(
-        test.contains("group: ${{ github.workflow }}-${{ github.ref }}-test-${{ matrix.os }}")
-            && test.contains("cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}"),
+        test.contains("group: ${{ github.workflow }}-${{ (github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.ref) || (github.event_name == 'push' && github.sha) || github.run_id }}-test-${{ matrix.os }}")
+            && test.contains("cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' }}"),
         "each test matrix lane should cancel only its own superseded instance off main"
     );
 
     let write_concurrency = concat!(
         "    concurrency:\n",
-        "      group: ${{ github.workflow }}-main-write\n",
+        "      group: main-writer-${{ github.repository }}\n",
         "      cancel-in-progress: false\n",
+        "      queue: max\n",
     );
     for job_name in [
         "auto-release",
         "manual-release",
+        "javascript-release",
+        "docker-publish",
+        "docker-merge-manifest",
         "changelog-pr",
         "deploy-docs",
     ] {
@@ -184,10 +188,13 @@ fn release_workflow_separates_check_and_write_concurrency() {
         );
     }
 
-    assert!(
-        !workflow.contains("\n      queue:"),
-        "GitHub Actions concurrency does not support a queue key"
-    );
+    for file in workflow_files() {
+        let contents = fs::read_to_string(file).unwrap().replace("\r\n", "\n");
+        assert_eq!(
+            contents.matches("queue:").count(),
+            contents.matches(write_concurrency).count()
+        );
+    }
 }
 
 /// Regression test for issue #115:
@@ -221,7 +228,7 @@ fn security_workflow_scans_rust_javascript_actions_and_pull_request_dependencies
     assert!(graph_check.contains("github.event.pull_request.head.sha"));
     assert!(dependency_review.contains("uses: actions/dependency-review-action@v5"));
     assert!(dependency_review.contains("if: steps.dependency-graph.outputs.enabled == 'true'"));
-    assert!(dependency_review.contains("fail-on-severity: high"));
+    assert!(dependency_review.contains("fail-on-severity: low"));
     assert!(dependency_review.contains("comment-summary-in-pr: on-failure"));
 }
 
@@ -271,7 +278,7 @@ fn links_workflow_checks_documentation_with_archive_fallback() {
 
     let link_checker = job_block(&workflow, "link-checker");
     assert!(link_checker.contains("timeout-minutes: 10"));
-    assert!(link_checker.contains("cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}"));
+    assert!(link_checker.contains("cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' }}"));
     assert!(link_checker.contains("uses: lycheeverse/lychee-action@v2"));
     assert!(link_checker.contains("node --test scripts/check-web-archive.test.mjs"));
     assert!(link_checker.contains("node --test scripts/recheck-broken-links.test.mjs"));

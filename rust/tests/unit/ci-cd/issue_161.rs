@@ -255,7 +255,9 @@ fn check_file_size_measures_markdown_against_a_docs_budget() {
     .expect("check-file-size.rs should exist");
 
     assert!(
-        source.contains(r#"const FILE_EXTENSIONS: &[&str] = &[".rs", ".md"];"#),
+        source
+            .lines()
+            .any(|line| line.starts_with("const FILE_EXTENSIONS:") && line.contains(r#"".md""#)),
         ".md files must be size-checked; before issue #161 they had no limit at all"
     );
     assert!(

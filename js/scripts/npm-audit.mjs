@@ -1,10 +1,10 @@
 #!/usr/bin/env node
-// Audit the committed js/package-lock.json at high severity, skipping the
+// Audit the committed js/package-lock.json, skipping the
 // advisories listed in .github/audit-ignore.txt.
 //
 // `npm audit` has no way to ignore a single advisory, and `bun audit --ignore`
 // does, so this wrapper gives both lockfile audits the same ignore list. It
-// fails on any high or critical advisory that is not listed, and rejects
+// fails on any advisory that is not listed, and rejects
 // listed advisories that no longer match so stale entries get removed.
 //
 // Usage (from js/): node scripts/npm-audit.mjs
@@ -76,5 +76,5 @@ if (unhandled.length > 0) {
   process.exit(1);
 }
 console.log(
-  `npm audit: no unignored high or critical advisories (${advisories.size} ignored)`,
+  `npm audit: no unignored advisories (${advisories.size} ignored)`,
 );

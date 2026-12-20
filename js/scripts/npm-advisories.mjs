@@ -27,12 +27,10 @@ export function collectAdvisories(vulnerabilities) {
       if (!id || !severities.has(via.severity)) {
         throw new Error(`Invalid npm advisory for ${pkg}`);
       }
-      if (via.severity === "high" || via.severity === "critical") {
-        advisories.set(
-          String(id),
-          `${pkg}: ${via.title} (${via.severity}) ${via.url}`,
-        );
-      }
+      advisories.set(
+        String(id),
+        `${pkg}: ${via.title} (${via.severity}) ${via.url}`,
+      );
     }
     visited.add(pkg);
   }

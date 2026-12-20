@@ -334,6 +334,13 @@ fn change_gated_jobs_consult_detector_outputs_for_pull_requests_and_pushes() {
 
     for job_name in ["cargo-lock", "lint", "test", "coverage"] {
         let job = job_block(&workflow, job_name);
+        let job = job
+            .split_once("    if:")
+            .expect("job condition")
+            .1
+            .split("    steps:")
+            .next()
+            .unwrap();
         assert!(
             !job.contains("github.event_name == 'push'"),
             "{job_name} must not bypass excluded-path detection on pushes"

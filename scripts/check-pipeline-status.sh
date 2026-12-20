@@ -11,8 +11,7 @@ VERBOSE="${PIPELINE_STATUS_VERBOSE:-0}"
 trace() { [ "$VERBOSE" = "1" ] && echo "[pipeline-status] $*" >&2 || true; }
 
 run_is_superseded() {
-  local head="${BRANCH_HEAD_SHA:-}" ref="refs/heads/${BRANCH_NAME}"
-  if [[ "${GITHUB_REF:-}" == refs/pull/*/merge ]]; then ref="$GITHUB_REF"; fi
+  local head="${BRANCH_HEAD_SHA:-}" ref="${HEAD_REF:-refs/heads/${BRANCH_NAME}}"
   if [ -z "${RUN_SHA:-}" ]; then
     echo "RUN_SHA is unset; cannot prove this run was superseded." >&2; return 1
   fi
@@ -95,6 +94,21 @@ echo "Cancelled jobs: ${cancelled:-<none>}"
 status=0
 if [ -n "$failed" ]; then
   echo "::error title=Pipeline failed::Failing jobs: ${failed}"; status=1
+fi
+# Keep each healthy registry independent, but never call a partial release green.
+if [ "${REQUIRE_REGISTRIES:-false}" = true ]; then
+  for registry in crates npm docker; do
+    verdict="$(jq -er --arg key "$registry" '.["release-preflight"].outputs[$key]' <<<"$NEEDS_JSON")" || verdict=missing
+    case "$registry:$verdict" in
+      *:ok|docker:skipped) continue ;;
+      crates:bootstrap) action='Run package-registry-manager setup --registry crates-io --execute' ;;
+      npm:bootstrap) action='Run package-registry-manager setup --registry npm --execute' ;;
+      docker:refused) action='Check DOCKERHUB_IMAGE and set DOCKERHUB_USERNAME and DOCKERHUB_TOKEN with push access' ;;
+      *) action='Inspect Release Preflight and rerun after restoring registry access' ;;
+    esac
+    echo "::error::Release preflight for $registry returned $verdict. $action."
+    status=1
+  done
 fi
 if [ -n "$cancelled" ]; then
   superseded=no; if run_is_superseded; then superseded=yes; fi

@@ -19,7 +19,7 @@ test("the gh-manager browser can use SQLite without an install script", () => {
 
 test("npm audit resolves indirect advisories and rejects incomplete reports", () => {
   const indirect = { via: ["direct"] };
-  const advisory = { severity: "critical", source: 123 };
+  const advisory = { severity: "moderate", source: 123 };
   assert.deepEqual(
     [...collectAdvisories({ indirect, direct: { via: [advisory] } }).keys()],
     ["123"],

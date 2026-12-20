@@ -141,7 +141,8 @@ fn the_gate_receives_what_supersede_detection_needs() {
             .unwrap();
 
         for required in [
-            "RUN_SHA: ${{ github.sha }}",
+            "RUN_SHA: ${{ github.event.pull_request.head.sha || github.sha }}",
+            "HEAD_REF: ${{ github.event_name == 'pull_request' && format('refs/pull/{0}/head', github.event.pull_request.number) || github.ref }}",
             "BRANCH_REF: ${{ github.ref_name }}",
         ] {
             assert!(

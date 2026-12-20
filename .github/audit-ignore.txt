@@ -1,1 +1,1 @@
-# One reviewed high/critical advisory ID per line, with justification and removal criteria.
+# One reviewed advisory ID per line, with justification and removal criteria.

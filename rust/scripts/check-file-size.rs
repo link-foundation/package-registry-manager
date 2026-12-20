@@ -23,7 +23,7 @@ const WARN_LINES: usize = 900;
 /// file. `check-required-docs.sh` covers the rest of the docs checks.
 const MAX_DOC_LINES: usize = 2500;
 const WARN_DOC_LINES: usize = 2250;
-const FILE_EXTENSIONS: &[&str] = &[".rs", ".md"];
+const FILE_EXTENSIONS: &[&str] = &[".rs", ".js", ".mjs", ".cjs", ".py", ".sh", ".md"];
 const EXCLUDE_PATTERNS: &[&str] = &["target", ".git", "node_modules"];
 
 /// The warning and hard limits for a file, keyed by extension. Matched the
@@ -44,10 +44,8 @@ fn should_exclude(path: &Path) -> bool {
     if path.file_name().is_some_and(|name| name == "CHANGELOG.md") {
         return true;
     }
-    let path_str = path.to_string_lossy();
-    EXCLUDE_PATTERNS
-        .iter()
-        .any(|pattern| path_str.contains(pattern))
+    path.iter()
+        .any(|part| EXCLUDE_PATTERNS.iter().any(|name| part == *name))
 }
 
 fn has_valid_extension(path: &Path) -> bool {
@@ -358,6 +356,13 @@ mod tests {
         assert!(should_exclude(Path::new("CHANGELOG.md")));
         assert!(should_exclude(Path::new("rust/CHANGELOG.md")));
         assert!(!should_exclude(Path::new("docs/CHANGELOG-guide.md")));
+        assert!(!should_exclude(Path::new("src/targets.rs")));
+        assert!(!should_exclude(Path::new(
+            ".github/scripts/check-secrets.mjs"
+        )));
+        for file in ["main.js", "setup.mjs", "helper.cjs", "publish.py", "ci.sh"] {
+            assert!(has_valid_extension(Path::new(file)));
+        }
     }
 
     #[test]
