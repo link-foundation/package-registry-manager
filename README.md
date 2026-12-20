@@ -553,6 +553,12 @@ and [NuGet trusted publishing](https://learn.microsoft.com/nuget/nuget-org/trust
 
 ### Maven Central
 
+Setup checks both artifact metadata and the exact version's POM. Each read
+gets up to four attempts for transient failures. Two 404s select `bootstrap`
+and keep the validation and Central setup steps. If a read still fails,
+`registry_state_reason` identifies the lookup and the error. An unknown
+exact version still requires a manual recheck.
+
 Setup reads namespace ownership from the signed-in Central Portal, including
 namespaces with no public release. With authorization it registers a GitHub
 namespace, creates the exact temporary public proof repository and submits the

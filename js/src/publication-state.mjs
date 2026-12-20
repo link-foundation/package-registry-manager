@@ -1,3 +1,5 @@
+import { registryDocument } from "./request-policy.mjs";
+
 /** Normalize NuGet identity versions for flat-container comparisons. */
 export function normalizedNugetVersion(version) {
   const release =
@@ -157,28 +159,8 @@ function canonicalGoVersion(value) {
 
 /** Read-only providers whose metadata is not JSON, with explicit uncertainty. */
 export async function distributionState(item, options, base) {
-  const fetcher = options.fetch ?? globalThis.fetch;
-  const read = async (url) => {
-    try {
-      const response = await fetcher(url, {
-        signal: AbortSignal.timeout(10_000),
-      });
-      if (response.status === 404) {
-        return null;
-      }
-      if (!response.ok) {
-        options.onError?.({
-          stage: "registry",
-          http_status: response.status,
-          message: `registry lookup returned HTTP ${response.status}`,
-        });
-        return undefined;
-      }
-      return await response.text();
-    } catch {
-      return undefined;
-    }
-  };
+  const read = (url, onError = options.onError) =>
+    registryDocument(url, { ...options, onError }, "text");
   if (item.registry === "maven-central") {
     if (!/^[\w.-]+:[\w.-]+$/.test(item.name)) {
       return { registry_state_reason: "unresolved Maven coordinates" };
@@ -186,20 +168,34 @@ export async function distributionState(item, options, base) {
     const [group, artifact] = item.name.split(":");
     const directory = `${base}/${group.replaceAll(".", "/")}/${artifact}`;
     const url = `${directory}/maven-metadata.xml`;
-    const metadata = await read(url);
     const state = { registry_evidence_url: url };
+    const failures = [];
+    const report = (target) => (error) => {
+      const message = `Maven ${target} lookup failed: ${error.message}`;
+      failures.push(message);
+      if (error.http_status) {
+        state.registry_http_status = error.http_status;
+      }
+      options.onError?.({ ...error, message });
+    };
+    const metadata = await read(url, report("metadata"));
     if (
       metadata === null ||
       (typeof metadata === "string" && /<metadata[\s>]/.test(metadata))
     ) {
       state.exists = metadata !== null;
+    } else if (metadata !== undefined) {
+      failures.push("Maven lookup returned invalid metadata");
     }
     state.latest_version = /<(?:release|latest)>([^<]+)<\//.exec(
       metadata ?? "",
     )?.[1];
     if (item.version && !/[${}/\\]/.test(item.version)) {
       state.version_evidence_url = `${directory}/${encodeURIComponent(item.version)}/${artifact}-${encodeURIComponent(item.version)}.pom`;
-      const exact = await read(state.version_evidence_url);
+      const exact = await read(
+        state.version_evidence_url,
+        report("exact-version"),
+      );
       if (
         exact === null ||
         (typeof exact === "string" &&
@@ -208,16 +204,16 @@ export async function distributionState(item, options, base) {
         state.manifest_version_exists = exact !== null;
       } else {
         state.version_state = "manifest-version-unknown";
-        state.registry_state_reason =
-          "Maven exact-version lookup failed or returned invalid metadata";
+        if (exact !== undefined) {
+          failures.push("Maven exact-version lookup returned invalid metadata");
+        }
       }
       if (state.manifest_version_exists) {
         state.exists = true;
       }
     }
-    if (state.exists === undefined) {
-      state.registry_state_reason =
-        "Maven lookup failed or returned invalid metadata";
+    if (failures.length) {
+      state.registry_state_reason = failures.join("; ");
     }
     if (!item.version) {
       state.version_state = "manifest-version-unresolved";

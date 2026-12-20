@@ -1,7 +1,7 @@
 /* global Response */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { probePackage } from "../src/registry-state.mjs";
+import { probePackage, probeRegistryState } from "../src/registry-state.mjs";
 import { buildPlans, planMode } from "../src/plan.mjs";
 
 const pkg = (registry, name, version = "1.1.0") => ({
@@ -344,3 +344,106 @@ for (const [registry, name, metadata] of releaseRegistries) {
     }
   });
 }
+
+test("Maven retries metadata and POM independently before planning bootstrap (#126)", async () => {
+  const item = {
+    ...pkg("maven-central", "org.example:library"),
+    publishable: true,
+    manifest: "build.gradle.kts",
+    gradle: {},
+  };
+  for (const failed of [".xml", ".pom"]) {
+    const requests = [];
+    const errors = [];
+    const inspection = await probeRegistryState(
+      { repository: { root: "." }, packages: [item] },
+      {
+        runIdentity: async () => undefined,
+        sleep: async () => {},
+        onError: (error) => errors.push(error),
+        fetch: async (url) => {
+          const endpoint = url.slice(-4);
+          const first = !requests.includes(endpoint);
+          requests.push(endpoint);
+          if (first && endpoint === failed) {
+            throw new TypeError("fetch failed");
+          }
+          return new Response(null, { status: 404 });
+        },
+      },
+    );
+    assert.deepEqual(requests, [".xml", failed, ".pom"]);
+    assert.deepEqual(errors, []);
+    const [plan] = buildPlans(inspection, [], {
+      workflow: "publish-kotlin.yml",
+    });
+    assert.equal(plan.package.exists_on_registry, false);
+    assert.equal(plan.package.manifest_version_exists, false);
+    assert.equal(plan.package.version_state, "manifest-version-absent");
+    assert.equal(plan.mode, "bootstrap");
+    assert.equal(plan.steps[0].command.program, "./gradlew");
+    assert.ok(plan.steps.some((step) => step.id === "verify-namespace"));
+    assert.ok(
+      !plan.steps.some((step) => step.id === "recheck-manifest-version"),
+    );
+  }
+});
+
+test("Maven reports exhausted reads without discarding independent 404 evidence (#126)", async () => {
+  for (const failed of [".xml", ".pom"]) {
+    const errors = [];
+    const delays = [];
+    const state = await probePackage(
+      pkg("maven-central", "org.example:library"),
+      {
+        sleep: async (ms) => delays.push(ms),
+        onError: (error) => errors.push(error),
+        fetch: async (url) =>
+          url.endsWith(failed)
+            ? {
+                ok: true,
+                status: 200,
+                text: async () => {
+                  throw new TypeError("socket closed");
+                },
+              }
+            : new Response(null, { status: 404 }),
+      },
+    );
+    assert.deepEqual(delays, [1000, 2000, 4000]);
+    assert.equal(errors.length, 1);
+    assert.match(errors[0].message, /socket closed/);
+    assert.match(state.registry_state_reason, /socket closed/);
+    if (failed === ".xml") {
+      assert.equal(state.exists, undefined);
+      assert.equal(state.manifest_version_exists, false);
+      assert.equal(state.version_state, "manifest-version-absent");
+    } else {
+      assert.equal(state.exists, false);
+      assert.equal(state.manifest_version_exists, undefined);
+      assert.equal(state.version_state, "manifest-version-unknown");
+    }
+  }
+});
+
+test("Maven honors Retry-After and reports both failed lookups (#126)", async () => {
+  const delays = [];
+  const state = await probePackage(
+    pkg("maven-central", "org.example:library"),
+    {
+      sleep: async (ms) => delays.push(ms),
+      fetch: async (url) =>
+        new Response(null, {
+          status: url.endsWith(".xml") ? 503 : 403,
+          headers: { "retry-after": "3" },
+        }),
+    },
+  );
+  assert.deepEqual(delays, [3000, 3000, 4000]);
+  assert.match(
+    state.registry_state_reason,
+    /metadata.*503.*exact-version.*403/,
+  );
+  assert.equal(state.registry_http_status, 403);
+  assert.equal(state.version_state, "manifest-version-unknown");
+});

@@ -323,7 +323,18 @@ fn build_setup_plan(
         Registry::Packagist => crate::extra_flows::packagist_steps(package),
     };
 
-    base_plan(inspection, package, steps)
+    let mut plan = base_plan(inspection, package, steps);
+    if package.registry == Registry::MavenCentral
+        && package.exists_on_registry == Some(false)
+        && package
+            .audit
+            .get("manifest_version_exists")
+            .and_then(serde_json::Value::as_bool)
+            == Some(false)
+    {
+        plan.mode = Some(PlanMode::Bootstrap);
+    }
+    plan
 }
 
 fn flow_plan(inspection: &Inspection, package: &Package, options: &PlanOptions) -> SetupPlan {

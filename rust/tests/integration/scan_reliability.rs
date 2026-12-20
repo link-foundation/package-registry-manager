@@ -84,19 +84,15 @@ async fn concurrent_crates_clients_share_one_request_start_queue() {
     assert!(start.elapsed() >= Duration::from_secs(2));
 }
 
-#[tokio::test]
-async fn retries_incomplete_registry_body_and_preserves_exact_404() {
-    use std::time::Duration;
+async fn scripted_registry(
+    responses: Vec<(&'static str, &'static str)>,
+) -> (String, tokio::task::JoinHandle<()>) {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let server = tokio::spawn(async move {
-        for (path, response) in [
-            ("/meta-language/latest", "HTTP/1.1 200 OK\r\nContent-Length: 99\r\nConnection: close\r\n\r\n{"),
-            ("/meta-language/latest", "HTTP/1.1 200 OK\r\nContent-Length: 19\r\nConnection: close\r\n\r\n{\"version\":\"1.0.0\"}"),
-            ("/meta-language/2.0.0", "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"),
-        ] {
+        for (path, response) in responses {
             let (mut stream, _) = listener.accept().await.unwrap();
             let mut request = Vec::new();
             while !request.ends_with(b"\r\n\r\n") {
@@ -107,6 +103,17 @@ async fn retries_incomplete_registry_body_and_preserves_exact_404() {
             stream.shutdown().await.unwrap();
         }
     });
+    (base, server)
+}
+
+#[tokio::test]
+async fn retries_incomplete_registry_body_and_preserves_exact_404() {
+    use std::time::Duration;
+    let (base, server) = scripted_registry(vec![
+            ("/meta-language/latest", "HTTP/1.1 200 OK\r\nContent-Length: 99\r\nConnection: close\r\n\r\n{"),
+            ("/meta-language/latest", "HTTP/1.1 200 OK\r\nContent-Length: 19\r\nConnection: close\r\n\r\n{\"version\":\"1.0.0\"}"),
+            ("/meta-language/2.0.0", "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"),
+    ]).await;
     let client = RegistryClient::new(
         Endpoints::default().with("PACKAGE_REGISTRY_MANAGER_NPM_REGISTRY", &base),
         false,
@@ -148,4 +155,65 @@ async fn exact_version_404_is_absent_when_the_latest_tag_is_missing() {
     assert_eq!(state.exists, Some(false));
     assert_eq!(state.audit["manifest_version_exists"], false);
     assert_eq!(state.audit["version_state"], "manifest-version-absent");
+}
+
+#[tokio::test]
+async fn maven_retries_metadata_and_pom_before_bootstrap() {
+    use package_registry_manager::{build_plans, Inspection, PlanMode};
+    use std::time::Duration;
+
+    const XML: &str = "/org/example/library/maven-metadata.xml";
+    const POM: &str = "/org/example/library/1.0.0/library-1.0.0.pom";
+    const MISSING: &str =
+        "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+    let (base, server) =
+        scripted_registry(vec![
+        (XML, "HTTP/1.1 200 OK\r\nContent-Length: 99\r\nConnection: close\r\n\r\n<"),
+        (XML, MISSING),
+        (POM, "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"),
+        (POM, MISSING),
+        (XML, MISSING),
+        (POM, "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"),
+    ])
+        .await;
+    let client = RegistryClient::new(
+        Endpoints::default().with("PACKAGE_REGISTRY_MANAGER_MAVEN_API", &base),
+        false,
+    );
+    let mut package = Package::new(
+        Registry::MavenCentral,
+        "org.example:library".into(),
+        Some("1.0.0".into()),
+        "pom.xml".into(),
+    );
+    package.workflow = Some("publish.yml".into());
+    let state = tokio::time::timeout(Duration::from_secs(8), client.probe_package(&package))
+        .await
+        .unwrap();
+    assert_eq!(state.exists, Some(false));
+    assert_eq!(state.audit["manifest_version_exists"], false);
+    assert_eq!(state.audit["version_state"], "manifest-version-absent");
+    assert!(!state.audit.contains_key("registry_state_reason"));
+    package.exists_on_registry = state.exists;
+    package.audit = state.audit;
+    let inspection: Inspection = serde_json::from_value(serde_json::json!({
+        "schema_version": 1, "repository": { "root": "." }, "packages": [package], "skipped": []
+    }))
+    .unwrap();
+    let plan = build_plans(&inspection).remove(0);
+    assert_eq!(plan.mode, Some(PlanMode::Bootstrap));
+    assert_eq!(plan.steps[0].id, "validate-package");
+
+    let failed = client.probe_package(&package).await;
+    assert_eq!(failed.exists, Some(false));
+    assert_eq!(failed.registry_http_status, Some(403));
+    assert_eq!(failed.audit["version_state"], "manifest-version-unknown");
+    assert!(failed.audit["registry_state_reason"]
+        .as_str()
+        .unwrap()
+        .contains("403"));
+    tokio::time::timeout(Duration::from_secs(1), server)
+        .await
+        .unwrap()
+        .unwrap();
 }

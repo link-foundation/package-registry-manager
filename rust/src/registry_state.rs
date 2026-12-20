@@ -270,18 +270,31 @@ impl RegistryClient {
     }
 
     async fn get_json_status(&self, url: &str) -> (Lookup, Option<u16>) {
+        let (result, status) = self
+            .registry_document(url, "application/json", |body| {
+                serde_json::from_slice(body).map_or(Lookup::Unknown, Lookup::Found)
+            })
+            .await;
+        (
+            result.map_or(Lookup::Unknown, |value| value.unwrap_or(Lookup::Missing)),
+            status,
+        )
+    }
+
+    /// Retry the full read, including interrupted response bodies. Only 404 is missing.
+    pub(crate) async fn registry_document<T>(
+        &self,
+        url: &str,
+        accept: &str,
+        parse: fn(&[u8]) -> T,
+    ) -> (Result<Option<T>, String>, Option<u16>) {
         const ATTEMPTS: u32 = 4;
         let crates = reqwest::Url::parse(url).is_ok_and(|url| url.host_str() == Some("crates.io"));
         for attempt in 0..ATTEMPTS {
             if crates {
                 crate::request_policy::crates_permit().await;
             }
-            let response = self
-                .client
-                .get(url)
-                .header("accept", "application/json")
-                .send()
-                .await;
+            let response = self.client.get(url).header("accept", accept).send().await;
             let (error, status) = match response {
                 Ok(response) => {
                     let status = response.status();
@@ -289,9 +302,14 @@ impl RegistryClient {
                         eprintln!("GET {url} -> {status} (attempt {})", attempt + 1);
                     }
                     if status == reqwest::StatusCode::NOT_FOUND {
-                        return (Lookup::Missing, None);
+                        return (Ok(None), None);
                     }
-                    if matches!(status.as_u16(), 403 | 429) && attempt + 1 < ATTEMPTS {
+                    let retry_status = if accept == "application/json" {
+                        matches!(status.as_u16(), 403 | 429)
+                    } else {
+                        matches!(status.as_u16(), 408 | 429 | 500 | 502 | 503 | 504)
+                    };
+                    if retry_status && attempt + 1 < ATTEMPTS {
                         let delay = crate::request_policy::retry_delay(
                             response
                                 .headers()
@@ -304,13 +322,11 @@ impl RegistryClient {
                         continue;
                     }
                     if !status.is_success() {
-                        return (Lookup::Unknown, Some(status.as_u16()));
+                        return (Err(format!("HTTP {status}")), Some(status.as_u16()));
                     }
                     match response.bytes().await {
                         Ok(body) => {
-                            let lookup = serde_json::from_slice(&body)
-                                .map_or(Lookup::Unknown, Lookup::Found);
-                            return (lookup, Some(status.as_u16()));
+                            return (Ok(Some(parse(&body))), Some(status.as_u16()));
                         }
                         Err(error) => (error, Some(status.as_u16())),
                     }
@@ -331,7 +347,10 @@ impl RegistryClient {
                 );
             }
             if !retry {
-                return (Lookup::Unknown, status);
+                let error = error.without_url();
+                let message = std::error::Error::source(&error)
+                    .map_or_else(|| error.to_string(), |cause| format!("{error}: {cause}"));
+                return (Err(message), status);
             }
             tokio::time::sleep(crate::request_policy::retry_delay(None, attempt)).await;
         }

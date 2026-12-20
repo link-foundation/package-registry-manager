@@ -297,7 +297,15 @@ function buildSetupPlan(inspection, packageInfo, options) {
       throw new Error(`no setup plan for registry ${packageInfo.registry}`);
   }
 
-  return basePlan(inspection, packageInfo, steps);
+  const plan = basePlan(inspection, packageInfo, steps);
+  if (
+    packageInfo.registry === "maven-central" &&
+    packageInfo.exists_on_registry === false &&
+    packageInfo.manifest_version_exists === false
+  ) {
+    plan.mode = "bootstrap";
+  }
+  return plan;
 }
 
 function basePlan(inspection, packageInfo, steps) {
