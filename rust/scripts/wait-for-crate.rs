@@ -25,6 +25,10 @@
 //!   - crate_available: 'true' when the version is visible, or 'skipped' for template defaults
 //!
 //! ```cargo
+//! [features]
+//! default = ["standalone-script"]
+//! standalone-script = []
+//!
 //! [dependencies]
 //! regex = "1"
 //! ureq = "2"
@@ -218,7 +222,7 @@ fn failure_message(
     }
 }
 
-#[cfg(not(test))]
+#[cfg(any(not(test), feature = "standalone-script"))]
 fn check_index(crate_name: &str, version: &str) -> Visibility {
     match ureq::get(&index_url(crate_name))
         .set("User-Agent", USER_AGENT)
@@ -235,7 +239,7 @@ fn check_index(crate_name: &str, version: &str) -> Visibility {
     }
 }
 
-#[cfg(not(test))]
+#[cfg(any(not(test), feature = "standalone-script"))]
 fn check_api(crate_name: &str, version: &str) -> Visibility {
     match ureq::get(&api_url(crate_name, version))
         .set("User-Agent", USER_AGENT)
@@ -248,7 +252,7 @@ fn check_api(crate_name: &str, version: &str) -> Visibility {
     }
 }
 
-#[cfg(not(test))]
+#[cfg(any(not(test), feature = "standalone-script"))]
 fn crate_version_visibility(crate_name: &str, version: &str) -> Visibility {
     let index = check_index(crate_name, version);
     if index == Visibility::Published {

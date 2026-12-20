@@ -234,6 +234,7 @@ fn main() {
     // Build the cargo publish command. The token stays in the environment,
     // never on argv.
     let mut cmd = Command::new("cargo");
+    cmd.env("CARGO_TERM_COLOR", "never");
     cmd.arg("publish").arg("--allow-dirty").arg("-p").arg(&name);
 
     // For multi-language repos, change to the rust directory
@@ -244,6 +245,12 @@ fn main() {
     let output = cmd.output().expect("Failed to execute cargo publish");
 
     if output.status.success() {
+        // Keep unexpected Cargo warnings visible even on a successful upload.
+        for line in String::from_utf8_lossy(&output.stderr).lines() {
+            if line.starts_with("warning:") {
+                eprintln!("{}", rust_paths::package_diagnostic(&name, line));
+            }
+        }
         println!("Successfully published {}@{} to crates.io", name, version);
         set_output("publish_result", "success");
     } else {

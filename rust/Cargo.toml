@@ -62,6 +62,8 @@ serde_json = "1.0.157"
 walkdir = "2.5.0"
 
 [lints.rust]
+# CI tests include rust-script files whose own manifests enable this feature.
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("standalone-script"))'] }
 unsafe_code = "forbid"
 
 [lints.clippy]

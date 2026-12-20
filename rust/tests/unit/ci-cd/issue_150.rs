@@ -173,3 +173,32 @@ fn the_release_workflow_still_denies_warnings() {
         "the -Dwarnings invariant these fixes are written against should hold"
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn cargo_manifest_warnings_fail_the_runner_after_all_suites() {
+    // Cargo can exit successfully despite an unused dependency and -Dwarnings.
+    let output = std::process::Command::new("bash")
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .args([
+            "-c",
+            r#"
+            function rust-script() {
+                if [[ $2 == scripts/check-cargo-lock.rs ]]; then
+                    echo 'warning: unused dependency `regex`' >&2
+                fi
+                echo "ran $2"
+            }
+            source "$0"
+            "#,
+            "scripts/test-scripts.sh",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    for script in scripts_with_tests() {
+        assert!(stdout.contains(&format!("ran scripts/{script}")));
+    }
+    assert!(String::from_utf8_lossy(&output.stderr).contains("scripts/check-cargo-lock.rs"));
+}

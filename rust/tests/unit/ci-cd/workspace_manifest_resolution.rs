@@ -288,3 +288,22 @@ fn rust_root_cli_parser_returns_none_without_configuration() {
     std::env::remove_var("RUST_ROOT");
     assert_eq!(parse_rust_root_from_args(), None);
 }
+
+#[test]
+fn only_expected_repository_test_omissions_are_informational() {
+    use super::rust_paths::package_diagnostic;
+    let name = "package-registry-manager";
+    for suite in ["integration", "unit"] {
+        let message = format!(
+            "warning: ignoring test `{suite}` as `tests/{suite}/mod.rs` is not included in the published package"
+        );
+        assert_eq!(
+            package_diagnostic(name, &message),
+            message.replace("warning:", "note:")
+        );
+        assert_eq!(package_diagnostic("other", &message), message);
+        let other = message.replace(suite, "new_suite");
+        assert_eq!(package_diagnostic(name, &other), other);
+    }
+    assert_eq!(package_diagnostic(name, "error: failure"), "error: failure");
+}

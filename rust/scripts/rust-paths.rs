@@ -30,6 +30,18 @@ pub struct PackageInfo {
     pub version: String,
 }
 
+/// These two repository suites rely on fixtures outside the published crate.
+/// Keep Cargo's explanation visible and leave every other diagnostic intact.
+pub fn package_diagnostic<'a>(name: &str, line: &'a str) -> std::borrow::Cow<'a, str> {
+    match (name, line) {
+        ("package-registry-manager",
+            "warning: ignoring test `integration` as `tests/integration/mod.rs` is not included in the published package" |
+            "warning: ignoring test `unit` as `tests/unit/mod.rs` is not included in the published package"
+        ) => line.replacen("warning:", "note:", 1).into(),
+        _ => line.into(),
+    }
+}
+
 /// Detect Rust package root directory
 /// Checks in order:
 /// 1. Explicit `rust_root` parameter

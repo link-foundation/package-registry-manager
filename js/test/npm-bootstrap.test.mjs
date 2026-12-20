@@ -243,7 +243,8 @@ test(
 test(
   "repository transfer failed attach keeps the old publisher",
   POSIX_ONLY,
-  async () => {
+  async (t) => {
+    const diagnostic = t.mock.method(console, "error", () => {});
     await freshState();
     const plan = await npmPlan({
       exists_on_registry: true,
@@ -260,6 +261,10 @@ test(
         })),
       ),
       /old publishers were kept/,
+    );
+    assert.deepEqual(
+      diagnostic.mock.calls.map((call) => call.arguments),
+      [["warning: npm trust failed; falling back to the browser form"]],
     );
     assert.ok(
       (await readLog(process.env.FAKE_STATE)).every(
@@ -693,7 +698,8 @@ test("reads trusted publishers from npm trust list output (#24)", async () => {
 test(
   "signs out and removes the worktree when a middle step fails (#24)",
   POSIX_ONLY,
-  async () => {
+  async (t) => {
+    const diagnostic = t.mock.method(console, "error", () => {});
     await freshState();
     const plan = await npmPlan(missing);
     let exactLookups = 0;
@@ -704,6 +710,10 @@ test(
     // npm trust github fails, so verify-trusted-publisher throws.
     const error = await withEnv({ FAKE_TRUST_GITHUB: "fail" }, () =>
       runWithFakeTools(plan, registry).catch((failure) => failure),
+    );
+    assert.deepEqual(
+      diagnostic.mock.calls.map((call) => call.arguments),
+      [["warning: npm trust failed; falling back to the browser form"]],
     );
     assert.match(
       error.message,

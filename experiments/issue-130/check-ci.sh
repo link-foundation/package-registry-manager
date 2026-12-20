@@ -25,6 +25,7 @@ cat > isolated.rs <<'RUST'
 RUST
 cat > build.rs <<'RUST'
 fn main() {
+    println!(r#"cargo:rustc-check-cfg=cfg(feature, values("standalone-script"))"#);
     let root = std::fs::canonicalize("../../../rust").unwrap();
     println!("cargo:rustc-env=CARGO_MANIFEST_DIR={}", root.display());
 }

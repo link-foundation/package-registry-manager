@@ -4,6 +4,10 @@
 //! Usage: rust-script scripts/version-and-commit.rs --bump-type <major|minor|patch> [--description <desc>] [--rust-root <path>] [--tag-prefix <prefix>] [--release-label <label>]
 //!
 //! ```cargo
+//! [features]
+//! default = ["standalone-script"]
+//! standalone-script = []
+//!
 //! [dependencies]
 //! regex = "1"
 //! time = { version = "0.3.55", features = ["formatting", "macros"] }
@@ -16,7 +20,7 @@
 #![cfg_attr(test, allow(dead_code))]
 
 use regex::Regex;
-#[cfg(not(test))]
+#[cfg(any(not(test), feature = "standalone-script"))]
 use serde::Deserialize;
 use std::env;
 use std::fs;
@@ -25,7 +29,7 @@ use std::path::{Path, PathBuf};
 #[cfg(not(test))]
 use std::process::exit;
 use std::process::Command;
-#[cfg(not(test))]
+#[cfg(any(not(test), feature = "standalone-script"))]
 use time::OffsetDateTime;
 
 #[path = "release-naming.rs"]
@@ -243,13 +247,13 @@ fn update_cargo_lock(
     Ok(true)
 }
 
-#[cfg(not(test))]
+#[cfg(any(not(test), feature = "standalone-script"))]
 #[derive(Deserialize)]
 struct CratesIoCrate {
     versions: Option<Vec<CratesIoVersionEntry>>,
 }
 
-#[cfg(not(test))]
+#[cfg(any(not(test), feature = "standalone-script"))]
 #[derive(Deserialize)]
 struct CratesIoVersionEntry {
     num: String,
@@ -273,7 +277,7 @@ fn check_tag_exists(tag_prefix: &str, version: &str) -> bool {
     exec_check("git", &["rev-parse", &format!("{}{}", tag_prefix, version)])
 }
 
-#[cfg(not(test))]
+#[cfg(any(not(test), feature = "standalone-script"))]
 fn check_version_on_crates_io(crate_name: &str, version: &str) -> bool {
     let url = format!("https://crates.io/api/v1/crates/{}/{}", crate_name, version);
     match ureq::get(&url)
@@ -285,7 +289,7 @@ fn check_version_on_crates_io(crate_name: &str, version: &str) -> bool {
     }
 }
 
-#[cfg(not(test))]
+#[cfg(any(not(test), feature = "standalone-script"))]
 fn get_max_published_version(crate_name: &str) -> Option<(u32, u32, u32)> {
     let url = format!("https://crates.io/api/v1/crates/{}", crate_name);
     match ureq::get(&url)
@@ -406,7 +410,7 @@ fn remove_changelog_fragments(files: &[PathBuf]) {
     }
 }
 
-#[cfg(not(test))]
+#[cfg(any(not(test), feature = "standalone-script"))]
 fn collect_changelog(changelog_dir: &str, changelog_file: &str, version: &str) {
     let date_str = OffsetDateTime::now_utc().date().to_string();
     collect_changelog_with_date(changelog_dir, changelog_file, version, &date_str);
