@@ -4648,3 +4648,818 @@ remote:
 [2026-12-20T21:28:43.562Z] [INFO]    Solve resume mode:   "/home/box/.nvm/versions/node/v26.15.1/bin/node" "/home/box/.bun/install/global/node_modules/@link-assistant/hive-mind/src/solve.mjs" "https://github.com/link-foundation/package-registry-manager/issues/130" --resume "01a2949e-3253-7fe0-873f-b95e8b7d9bc5" --tool "codex" --model "gpt-6.3-astra" --fallback-model "gpt-6.2-sol" --working-directory "/tmp/gh-issue-solver-1797789657472"
 [2026-12-20T21:28:43.563Z] [INFO] 
 [2026-12-20T21:28:43.565Z] [INFO] 🔍 Development log finalize: issue #130, PR #131, branch issue-130-b8fe95344c78, session 01a2949e-3253-7fe0-873f-b95e8b7d9bc5, log slice from byte 0
+[2026-12-20T21:29:05.390Z] [INFO]   🔒 Sanitized 62 secrets:
+[2026-12-20T21:29:05.391Z] [INFO]       • Known tokens: 0
+[2026-12-20T21:29:05.392Z] [INFO]       • Secretlint: 0 detections
+[2026-12-20T21:29:05.393Z] [INFO]       • @link-foundation/sensitive-data-sanitizer: 62 detections
+[2026-12-20T21:29:05.393Z] [INFO]       • Hex tokens: 0
+[2026-12-20T21:29:15.582Z] [INFO]   🔒 Sanitized 37 secrets:
+[2026-12-20T21:29:15.583Z] [INFO]       • Known tokens: 0
+[2026-12-20T21:29:15.584Z] [INFO]       • Secretlint: 0 detections
+[2026-12-20T21:29:15.585Z] [INFO]       • @link-foundation/sensitive-data-sanitizer: 37 detections
+[2026-12-20T21:29:15.585Z] [INFO]       • Hex tokens: 0
+[2026-12-20T21:29:31.505Z] [INFO]   🔒 Sanitized 35 secrets:
+[2026-12-20T21:29:31.507Z] [INFO]       • Known tokens: 0
+[2026-12-20T21:29:31.507Z] [INFO]       • Secretlint: 0 detections
+[2026-12-20T21:29:31.508Z] [INFO]       • @link-foundation/sensitive-data-sanitizer: 35 detections
+[2026-12-20T21:29:31.509Z] [INFO]       • Hex tokens: 0
+[2026-12-20T21:29:46.541Z] [INFO]   🔒 Sanitized 39 secrets:
+[2026-12-20T21:29:46.541Z] [INFO]       • Known tokens: 0
+[2026-12-20T21:29:46.542Z] [INFO]       • Secretlint: 0 detections
+[2026-12-20T21:29:46.543Z] [INFO]       • @link-foundation/sensitive-data-sanitizer: 39 detections
+[2026-12-20T21:29:46.543Z] [INFO]       • Hex tokens: 0
+[2026-12-20T21:29:54.974Z] [INFO]   🔒 Sanitized 19 secrets:
+[2026-12-20T21:29:54.975Z] [INFO]       • Known tokens: 0
+[2026-12-20T21:29:54.976Z] [INFO]       • Secretlint: 0 detections
+[2026-12-20T21:29:54.977Z] [INFO]       • @link-foundation/sensitive-data-sanitizer: 19 detections
+[2026-12-20T21:29:54.977Z] [INFO]       • Hex tokens: 0
+[2026-12-20T21:30:08.899Z] [INFO]   🔒 Sanitized 63 secrets:
+[2026-12-20T21:30:08.900Z] [INFO]       • Known tokens: 0
+[2026-12-20T21:30:08.901Z] [INFO]       • Secretlint: 0 detections
+[2026-12-20T21:30:08.902Z] [INFO]       • @link-foundation/sensitive-data-sanitizer: 63 detections
+[2026-12-20T21:30:08.903Z] [INFO]       • Hex tokens: 0
+[2026-12-20T21:30:13.838Z] [INFO]   🔒 Sanitized 12 secrets:
+[2026-12-20T21:30:13.839Z] [INFO]       • Known tokens: 0
+[2026-12-20T21:30:13.840Z] [INFO]       • Secretlint: 0 detections
+[2026-12-20T21:30:13.840Z] [INFO]       • @link-foundation/sensitive-data-sanitizer: 12 detections
+[2026-12-20T21:30:13.841Z] [INFO]       • Hex tokens: 0
+[2026-12-20T21:30:22.178Z] [INFO]   🔒 Sanitized 27 secrets:
+[2026-12-20T21:30:22.179Z] [INFO]       • Known tokens: 0
+[2026-12-20T21:30:22.179Z] [INFO]       • Secretlint: 0 detections
+[2026-12-20T21:30:22.180Z] [INFO]       • @link-foundation/sensitive-data-sanitizer: 27 detections
+[2026-12-20T21:30:22.181Z] [INFO]       • Hex tokens: 0
+[2026-12-20T21:30:29.413Z] [INFO]   🔒 Sanitized 17 secrets:
+[2026-12-20T21:30:29.414Z] [INFO]       • Known tokens: 0
+[2026-12-20T21:30:29.415Z] [INFO]       • Secretlint: 0 detections
+[2026-12-20T21:30:29.415Z] [INFO]       • @link-foundation/sensitive-data-sanitizer: 17 detections
+[2026-12-20T21:30:29.416Z] [INFO]       • Hex tokens: 0
+[2026-12-20T21:30:33.378Z] [INFO]   🔒 Sanitized 13 secrets:
+[2026-12-20T21:30:33.380Z] [INFO]       • Known tokens: 0
+[2026-12-20T21:30:33.381Z] [INFO]       • Secretlint: 0 detections
+[2026-12-20T21:30:33.382Z] [INFO]       • @link-foundation/sensitive-data-sanitizer: 13 detections
+[2026-12-20T21:30:33.383Z] [INFO]       • Hex tokens: 0
+[2026-12-20T21:31:18.867Z] [INFO] 🧾 Development log artifacts written to dev/log/issues/130/pulls/131/sessions/01a2949e-3253-7fe0-873f-b95e8b7d9bc5 (log bytes 0-3330650)
+[2026-12-20T21:31:18.868Z] [INFO] 🧾 Development log artifacts written to ./dev/log/issues/130/pulls/131
+[2026-12-20T21:31:19.071Z] [STDOUT] [issue-130-b8fe95344c78 11db5cc] Add development log for issue #130 PR #131
+ 3 files changed, 8486 insertions(+)
+ create mode 100644 dev/log/issues/130/pulls/131/sessions/01a2949e-3253-7fe0-873f-b95e8b7d9bc5/codex-01a2949e-3253-7fe0-873f-b95e8b7d9bc5.jsonl
+ create mode 100644 dev/log/issues/130/pulls/131/sessions/01a2949e-3253-7fe0-873f-b95e8b7d9bc5/metadata.json
+ create mode 100644 dev/log/issues/130/pulls/131/sessions/01a2949e-3253-7fe0-873f-b95e8b7d9bc5/solve.log
+[2026-12-20T21:31:19.072Z] [INFO] ✅ Development log committed
+[2026-12-20T21:31:22.295Z] [STDOUT] remote: 
+remote: GitHub found 4 vulnerabilities on link-foundation/package-registry-manager's default branch (4 moderate). To find out more, visit:        
+remote:      https://github.com/link-foundation/package-registry-manager/security/dependabot        
+remote: 
+[2026-12-20T21:31:22.296Z] [STDOUT] To https://github.com/link-foundation/package-registry-manager.git
+   faed4d3..11db5cc  issue-130-b8fe95344c78 -> issue-130-b8fe95344c78
+[2026-12-20T21:31:22.302Z] [INFO] ✅ Development log pushed
+[2026-12-20T21:31:22.306Z] [INFO] 🔍 Checking if AI created any comments during session (--auto-attach-solution-summary)...
+[2026-12-20T21:31:23.217Z] [INFO] 🔎 Checking comments by 'konard' after session start 2026-12-20T18:01:36.123Z (PR #131, issue #130)
+[2026-12-20T21:31:24.014Z] [INFO]    📨 PR conversation comments after session start by 'konard' (excluding tool-generated): 0
+[2026-12-20T21:31:24.792Z] [INFO]    📝 PR review (inline) comments after session start by 'konard': 0
+[2026-12-20T21:31:25.701Z] [INFO]    📝 PR reviews after session start by 'konard': 0
+[2026-12-20T21:31:26.467Z] [INFO]    📨 Issue comments after session start by 'konard' (excluding tool-generated): 0
+[2026-12-20T21:31:26.468Z] [INFO] 📝 No AI comments detected, attaching working session summary...
+[2026-12-20T21:31:36.087Z] [WARNING] ⚠️  Pull request #131 diff is 13.5 MB - measuring it is slow and memory-hungry; check whether logs or build output were committed to the branch
+[2026-12-20T21:31:37.426Z] [INFO] ✅ Working session summary attached to pr #131 (id=7894945814)
+[2026-12-20T21:31:37.431Z] [INFO] 
+[2026-12-20T21:31:37.431Z] [INFO] 🔍 Searching for created pull requests or comments...
+[2026-12-20T21:31:38.342Z] [INFO] 
+[2026-12-20T21:31:38.342Z] [INFO] 🔍 Checking for pull requests from branch issue-130-b8fe95344c78...
+[2026-12-20T21:31:39.256Z] [INFO]   ✅ Found pull request #131: "Fix CI audit findings, change detection and release status checks"
+[2026-12-20T21:31:45.755Z] [WARNING] ⚠️  Pull request #131 diff is 13.5 MB - measuring it is slow and memory-hungry; check whether logs or build output were committed to the branch
+[2026-12-20T21:31:46.616Z] [INFO]    🔍 PR #131 draft state: isDraft=false, state=OPEN
+[2026-12-20T21:31:46.617Z] [INFO] ✅ PR status: Already in ready for review
+[2026-12-20T21:31:46.618Z] [INFO] 
+[2026-12-20T21:31:46.618Z] [INFO] 📎 Uploading solution draft log to Pull Request...
+[2026-12-20T21:31:46.621Z] [STDOUT] [HIVE-MIND SOLVE] {"phase":"uploading-log","since":"2026-12-20T21:31:46.620Z","at":"2026-12-20T21:31:46.620Z"}
+[2026-12-20T21:31:46.622Z] [STDERR] [use-m] use('fs') joined an in-flight load (alias fs-v-latest)
+[2026-12-20T21:31:46.628Z] [INFO] 📈 Resource usage (log upload start, 3MB log):
+[2026-12-20T21:31:46.628Z] [INFO]    CPU load: 1.03 0.86 0.63 (12 CPUs)
+[2026-12-20T21:31:46.628Z] [INFO]    Memory: 5.4 GB available / 7.7 GB total (2.3 GB used)
+[2026-12-20T21:31:46.628Z] [INFO]    Process RSS: 287 MB, V8 heap: 74 MB used of 1.0 GB limit (7.2%)
+[2026-12-20T21:31:46.628Z] [INFO]    Disk (/): 369.6 GB available / 452.1 GB total (13.1% used)
+[2026-12-20T21:31:46.628Z] [INFO]    Container memory (cgroup v2): 1.5 GB used of 1.9 GB limit, peak 1.9 GB; processes killed by the OOM killer so far: 1
+[2026-12-20T21:31:46.628Z] [INFO]    ⚠️  The kernel OOM killer has killed 1 process(es) in this container's cgroup; memory.events oom=1
+[2026-12-20T21:31:46.628Z] [INFO] 📈 [RESOURCES] phase=log_upload_start ts=2026-12-20T21%3A31%3A46.626Z load1=1.03 load5=0.86 load15=0.63 cpuCount=12 memTotalBytes=8319238144 memAvailableBytes=5836697600 memUsedBytes=2482540544 processRssBytes=301154304 processHeapUsedBytes=78040968 processHeapTotalBytes=83742720 processExternalBytes=20127414 processHeapLimitBytes=1090256896 processHeapUsedPercent=7.158034797699642 diskPath=%2F diskTotalBytes=485473984512 diskAvailableBytes=396899606528 diskUsedBytes=63838420992 diskUsedPercent=13.149709980066302 mem=5.4%20GB%20available%20%2F%207.7%20GB%20total heap=74%20MB%20used%20of%201.0%20GB%20limit%20(7.2%25) disk=369.6%20GB%20available%20%2F%20452.1%20GB%20total cgroupVersion=2 cgroupMemLimitBytes=2079809536 cgroupMemCurrentBytes=1584074752 cgroupMemPeakBytes=2079854592 cgroupOomEvents=1 cgroupOomKills=1
+[2026-12-20T21:31:46.631Z] [INFO]   🤖 Using result JSON modelUsage (1 models): gpt-6.3-astra
+[2026-12-20T21:31:53.129Z] [INFO]   🤖 Model info fetched for comment
+[2026-12-20T21:31:53.138Z] [INFO]   ⏭️  Log is 3MB — skipping inline comment construction, the log goes straight to gh-upload-log
+[2026-12-20T21:31:53.139Z] [INFO]   📁 Log file too large for inline comment (3MB), using gh-upload-log
+[2026-12-20T21:31:53.140Z] [INFO]   📎 Uploading log using gh-upload-log...
+[2026-12-20T21:31:54.132Z] [INFO]   🔍 Repository visibility: public, log upload will be public
+[2026-12-20T21:32:03.759Z] [INFO]   🧼 Streamed sanitize: 3339933 bytes in 4 block(s)
+[2026-12-20T21:32:03.760Z] [INFO]   📤 Running: gh-upload-log /tmp/hive-mind-log-upload-IbST4P/sanitized.log --public --description "Solution draft log for https://github.com/link-foundation/package-registry-manager/pull/131" --verbose
+[2026-12-20T21:32:03.761Z] [STDERR] [use-m] use('child_process') loading (alias child_process-v-latest)
+[2026-12-20T21:32:03.761Z] [STDERR] [use-m] use('child_process') loaded in 0ms
+[2026-12-20T21:32:16.417Z] [INFO]   🔍 Fetching gist metadata for raw URL resolution (gistId=17f269b32d2c1e9eee5db1af71bbea9e)
+[2026-12-20T21:32:17.365Z] [INFO]   📥 Gist metadata fetch completed (code=0)
+[2026-12-20T21:32:17.366Z] [INFO]   🧩 Gist metadata resolved owner=konard, commitSha=6e8da88b5f42e176b266a3d60f04830a2f5c604f, fileName=tmp-hive-mind-log-upload-IbST4P-sanitized.log.txt
+[2026-12-20T21:32:17.367Z] [INFO]   ✅ Upload successful: https://gist.github.com/konard/17f269b32d2c1e9eee5db1af71bbea9e
+[2026-12-20T21:32:17.367Z] [INFO]   📊 Type: gist, Chunks: 1
+[2026-12-20T21:32:17.368Z] [INFO]   🔗 Raw URL: https://gist.githubusercontent.com/konard/17f269b32d2c1e9eee5db1af71bbea9e/raw/6e8da88b5f42e176b266a3d60f04830a2f5c604f/tmp-hive-mind-log-upload-IbST4P-sanitized.log.txt
+[2026-12-20T21:32:17.409Z] [STDERR] [use-m] use('fs') joined an in-flight load (alias fs-v-latest)
+[2026-12-20T21:32:18.661Z] [INFO]   ✅ Solution draft log uploaded to Pull Request as public Gist (comment id=7894956491)
+[2026-12-20T21:32:18.662Z] [INFO]   🔗 Log URL: https://gist.githubusercontent.com/konard/17f269b32d2c1e9eee5db1af71bbea9e/raw/6e8da88b5f42e176b266a3d60f04830a2f5c604f/tmp-hive-mind-log-upload-IbST4P-sanitized.log.txt
+[2026-12-20T21:32:18.663Z] [INFO]   📊 Log size: 3260KB
+[2026-12-20T21:32:18.667Z] [INFO] 📈 Resource usage (log upload end):
+[2026-12-20T21:32:18.667Z] [INFO]    CPU load: 1.39 0.95 0.67 (12 CPUs)
+[2026-12-20T21:32:18.667Z] [INFO]    Memory: 5.1 GB available / 7.7 GB total (2.6 GB used)
+[2026-12-20T21:32:18.667Z] [INFO]    Process RSS: 331 MB, V8 heap: 88 MB used of 1.0 GB limit (8.4%)
+[2026-12-20T21:32:18.667Z] [INFO]    Disk (/): 369.6 GB available / 452.1 GB total (13.2% used)
+[2026-12-20T21:32:18.667Z] [INFO]    Container memory (cgroup v2): 1.5 GB used of 1.9 GB limit, peak 1.9 GB; processes killed by the OOM killer so far: 1
+[2026-12-20T21:32:18.667Z] [INFO]    ⚠️  The kernel OOM killer has killed 1 process(es) in this container's cgroup; memory.events oom=1
+[2026-12-20T21:32:18.667Z] [INFO] 📈 [RESOURCES] phase=log_upload_end ts=2026-12-20T21%3A32%3A18.664Z load1=1.39 load5=0.95 load15=0.67 cpuCount=12 memTotalBytes=8319238144 memAvailableBytes=5497131008 memUsedBytes=2822107136 processRssBytes=347480064 processHeapUsedBytes=92124456 processHeapTotalBytes=99401728 processExternalBytes=6039427 processHeapLimitBytes=1090256896 processHeapUsedPercent=8.449793469593427 diskPath=%2F diskTotalBytes=485473984512 diskAvailableBytes=396891758592 diskUsedBytes=63846268928 diskUsedPercent=13.151326531364699 mem=5.1%20GB%20available%20%2F%207.7%20GB%20total heap=88%20MB%20used%20of%201.0%20GB%20limit%20(8.4%25) disk=369.6%20GB%20available%20%2F%20452.1%20GB%20total cgroupVersion=2 cgroupMemLimitBytes=2079809536 cgroupMemCurrentBytes=1654407168 cgroupMemPeakBytes=2079854592 cgroupOomEvents=1 cgroupOomKills=1
+[2026-12-20T21:32:18.669Z] [INFO] 
+[2026-12-20T21:32:18.669Z] [INFO] 🎉 SUCCESS: A solution draft has been prepared as a pull request
+[2026-12-20T21:32:18.670Z] [INFO] 📍 URL: https://github.com/link-foundation/package-registry-manager/pull/131
+[2026-12-20T21:32:18.671Z] [INFO] 📎 Solution draft log has been attached to the Pull Request
+[2026-12-20T21:32:18.672Z] [INFO] 
+[2026-12-20T21:32:18.672Z] [INFO] ✨ Please review the pull request for the proposed solution draft.
+[2026-12-20T21:32:18.673Z] [INFO] 
+[2026-12-20T21:32:18.673Z] [INFO] 🔄 Auto-merge mode enabled - will merge the pull request once CI passes and it is mergeable
+[2026-12-20T21:32:18.676Z] [INFO]    Completion restarts skipped: the requirements report is experimental and off by default (--requirements-report enables it)
+[2026-12-20T21:32:18.677Z] [INFO] 
+[2026-12-20T21:32:18.677Z] [INFO] 🔍 Auto-restart debug:
+[2026-12-20T21:32:18.678Z] [INFO]    argv.watch (user flag): false
+[2026-12-20T21:32:18.679Z] [INFO]    shouldRestart (auto-detected): false
+[2026-12-20T21:32:18.679Z] [INFO]    temporaryWatch (will be enabled): false
+[2026-12-20T21:32:18.680Z] [INFO]    prNumber: 131
+[2026-12-20T21:32:18.680Z] [INFO]    prBranch: null
+[2026-12-20T21:32:18.681Z] [INFO]    branchName: issue-130-b8fe95344c78
+[2026-12-20T21:32:18.681Z] [INFO]    isContinueMode: false
+[2026-12-20T21:32:18.682Z] [INFO] 
+[2026-12-20T21:32:18.683Z] [INFO] 📊 startWatchMode called with:
+[2026-12-20T21:32:18.683Z] [INFO]    argv.watch: false
+[2026-12-20T21:32:18.684Z] [INFO]    params.prNumber: 131
+[2026-12-20T21:32:18.684Z] [INFO]    Watch mode not enabled - exiting startWatchMode
+[2026-12-20T21:32:18.689Z] [STDOUT] Initial commit with task details
+
+Adding .gitkeep for PR creation (default mode).
+This file will be removed when the task is complete.
+
+Issue: https://github.com/link-foundation/package-registry-manager/issues/130
+
+[2026-12-20T21:32:18.690Z] [INFO] 🔄 Cleanup:                  Reverting .gitkeep commit
+[2026-12-20T21:32:18.690Z] [INFO]    Using saved commit hash: 7695489...
+[2026-12-20T21:32:19.688Z] [STDOUT] From https://github.com/link-foundation/package-registry-manager
+ * branch            issue-130-b8fe95344c78 -> FETCH_HEAD
+[2026-12-20T21:32:19.693Z] [STDOUT] Already up to date.
+[2026-12-20T21:32:19.694Z] [INFO]    Synced local branch before cleanup
+[2026-12-20T21:32:19.701Z] [INFO]    Checking if .gitkeep was modified since initial commit...
+[2026-12-20T21:32:19.706Z] [INFO]    No modifications detected, using standard git revert...
+[2026-12-20T21:32:19.721Z] [STDOUT] [issue-130-b8fe95344c78 b0da097] Revert "Initial commit with task details"
+ Date: Sun Dec 20 21:32:19 2026 +0000
+ 1 file changed, 1 deletion(-)
+ delete mode 100644 .gitkeep
+[2026-12-20T21:32:19.721Z] [INFO] 📦 Committed:                .gitkeep revert
+[2026-12-20T21:32:21.402Z] [STDOUT] remote: 
+remote: GitHub found 4 vulnerabilities on link-foundation/package-registry-manager's default branch (4 moderate). To find out more, visit:        
+remote:      https://github.com/link-foundation/package-registry-manager/security/dependabot        
+remote: 
+[2026-12-20T21:32:21.403Z] [STDOUT] To https://github.com/link-foundation/package-registry-manager.git
+   11db5cc..b0da097  issue-130-b8fe95344c78 -> issue-130-b8fe95344c78
+[2026-12-20T21:32:21.408Z] [INFO] 📤 Pushed:                   .gitkeep revert to GitHub
+[2026-12-20T21:32:22.220Z] [INFO]    🔍 PR #131 draft state: isDraft=false, state=OPEN
+[2026-12-20T21:32:22.221Z] [INFO]   ✅ PR status:              Already in ready for review
+[2026-12-20T21:32:22.222Z] [INFO] Auto-merge preflight monitoring active=false
+[2026-12-20T21:32:23.278Z] [VERBOSE] [VERBOSE] /merge: Merge permissions for link-foundation/package-registry-manager: push=true, admin=true, maintain=true
+[2026-12-20T21:32:23.279Z] [VERBOSE] [VERBOSE] /merge: Can merge: true
+[2026-12-20T21:32:23.281Z] [INFO] Auto-merge monitoring active=true
+[2026-12-20T21:32:23.293Z] [INFO] 
+[2026-12-20T21:32:23.294Z] [INFO] 🔄 AUTO-RESTART-UNTIL-MERGEABLE MODE ACTIVE 
+[2026-12-20T21:32:23.295Z] [INFO]    Monitoring PR:          #131
+[2026-12-20T21:32:23.295Z] [INFO]    Mode:                   Auto-merge (will merge when ready)
+[2026-12-20T21:32:23.296Z] [INFO]    Checking interval:      120 seconds (minimum: 120s)
+[2026-12-20T21:32:23.296Z] [INFO]    Initial cooldown:       120 seconds
+[2026-12-20T21:32:23.297Z] [INFO]    Max restart iterations: 5
+[2026-12-20T21:32:23.298Z] [INFO]    Max limit resumes:      5
+[2026-12-20T21:32:23.298Z] [INFO]    Watch timeout:          24 hour(s)
+[2026-12-20T21:32:23.299Z] [INFO]    Wait for all repo actions: No (PR-scoped CI only)
+[2026-12-20T21:32:23.299Z] [INFO]    Stop conditions:        PR merged, PR closed, or becomes mergeable
+[2026-12-20T21:32:23.300Z] [INFO]    Restart triggers:       New comments and reviews, unresolved review threads, review bot findings, issue title/description edits, CI failures, merge conflicts
+[2026-12-20T21:32:23.309Z] [INFO]    Review bots:            chatgpt-codex-connector[bot], coderabbitai[bot], copilot-pull-request-reviewer[bot], gemini-code-assist[bot], sourcery-ai[bot], qodo-merge-pro[bot], cursor[bot], greptile-apps[bot] (wait up to 15 minute(s) for their review of the head commit)
+[2026-12-20T21:32:23.310Z] [INFO] 
+[2026-12-20T21:32:23.310Z] [INFO] Press Ctrl+C to stop watching manually
+[2026-12-20T21:32:23.311Z] [INFO] 
+[2026-12-20T21:32:23.312Z] [INFO] ⏳ Initial cooldown:         Waiting 120s before first check...
+[2026-12-20T21:32:23.313Z] [STDOUT] [HIVE-MIND SOLVE] {"phase":"watch","check":0,"blocker":"checking","blockerLabel":"the next GitHub check","detail":null,"since":"2026-12-20T21:32:23.281Z","deadline":"2026-12-21T21:32:23.281Z","at":"2026-12-20T21:32:23.312Z"}
+[2026-12-20T21:34:23.328Z] [INFO] ✅ Cooldown complete:        Starting monitoring loop
+[2026-12-20T21:34:23.332Z] [INFO] 
+[2026-12-20T21:34:23.339Z] [STDOUT] [HIVE-MIND SOLVE] {"phase":"watch","check":1,"blocker":"checking","blockerLabel":"the next GitHub check","detail":null,"since":"2026-12-20T21:32:23.281Z","deadline":"2026-12-21T21:32:23.281Z","at":"2026-12-20T21:34:23.335Z"}
+[2026-12-20T21:34:28.003Z] [INFO] 🔍 Check #1:                 2026-12-20T21:34:23.335Z
+[2026-12-20T21:34:30.707Z] [VERBOSE] [VERBOSE] /merge: PR #131 detailed CI status: pending
+[2026-12-20T21:34:30.730Z] [VERBOSE] [VERBOSE] /merge:   Total: 23, Passed: 4, Failed: 0, Approval required: 0, Cancelled: 0, Stale: 0, Pending: 4, Queued: 15
+[2026-12-20T21:34:30.735Z] [INFO] [VERBOSE] /merge: 19 check-run(s) still running/queued on PR #131 HEAD https://github.com/link-foundation/package-registry-manager/pull/131/commits/b0da09733f0b52390327121d78f3bc256f3fb0d6:
+[2026-12-20T21:34:30.736Z] [VERBOSE] [2026-12-20T21:34:30.736Z] [VERBOSE] /merge: 19 check-run(s) still running/queued on PR #131 HEAD https://github.com/link-foundation/package-registry-manager/pull/131/commits/b0da09733f0b52390327121d78f3bc256f3fb0d6:
+[2026-12-20T21:34:30.738Z] [INFO] [VERBOSE] /merge:   - Build windows-arm64: in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156391811242
+[2026-12-20T21:34:30.739Z] [VERBOSE] [2026-12-20T21:34:30.738Z] [VERBOSE] /merge:   - Build windows-arm64: in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156391811242
+[2026-12-20T21:34:30.740Z] [INFO] [VERBOSE] /merge:   - Build windows-x64: in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156391811077
+[2026-12-20T21:34:30.740Z] [VERBOSE] [2026-12-20T21:34:30.740Z] [VERBOSE] /merge:   - Build windows-x64: in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156391811077
+[2026-12-20T21:34:30.741Z] [INFO] [VERBOSE] /merge:   - Build macos-arm64: in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156391811005
+[2026-12-20T21:34:30.741Z] [VERBOSE] [2026-12-20T21:34:30.741Z] [VERBOSE] /merge:   - Build macos-arm64: in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156391811005
+[2026-12-20T21:34:30.742Z] [INFO] [VERBOSE] /merge:   - Check Links: in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744622/job/156391810093
+[2026-12-20T21:34:30.742Z] [VERBOSE] [2026-12-20T21:34:30.742Z] [VERBOSE] /merge:   - Check Links: in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744622/job/156391810093
+[2026-12-20T21:34:30.743Z] [INFO] [VERBOSE] /merge:   - Pipeline Status: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744607/job/156392413007
+[2026-12-20T21:34:30.744Z] [VERBOSE] [2026-12-20T21:34:30.743Z] [VERBOSE] /merge:   - Pipeline Status: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744607/job/156392413007
+[2026-12-20T21:34:30.744Z] [INFO] [VERBOSE] /merge:   - Version Modification Check: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156391811709
+[2026-12-20T21:34:30.745Z] [VERBOSE] [2026-12-20T21:34:30.744Z] [VERBOSE] /merge:   - Version Modification Check: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156391811709
+[2026-12-20T21:34:30.808Z] [INFO] [VERBOSE] /merge:   - Secrets Scan: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156391811653
+[2026-12-20T21:34:30.809Z] [VERBOSE] [2026-12-20T21:34:30.808Z] [VERBOSE] /merge:   - Secrets Scan: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156391811653
+[2026-12-20T21:34:30.810Z] [INFO] [VERBOSE] /merge:   - Detect Changes: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156391811639
+[2026-12-20T21:34:30.810Z] [VERBOSE] [2026-12-20T21:34:30.810Z] [VERBOSE] /merge:   - Detect Changes: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156391811639
+[2026-12-20T21:34:30.811Z] [INFO] [VERBOSE] /merge:   - Release Preflight: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156391811417
+[2026-12-20T21:34:30.812Z] [VERBOSE] [2026-12-20T21:34:30.811Z] [VERBOSE] /merge:   - Release Preflight: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156391811417
+[2026-12-20T21:34:30.813Z] [INFO] [VERBOSE] /merge:   - Build macos-x64: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156391811171
+[2026-12-20T21:34:30.813Z] [VERBOSE] [2026-12-20T21:34:30.813Z] [VERBOSE] /merge:   - Build macos-x64: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156391811171
+[2026-12-20T21:34:30.814Z] [INFO] [VERBOSE] /merge:   - Build linux-x64: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156391811111
+[2026-12-20T21:34:30.814Z] [VERBOSE] [2026-12-20T21:34:30.814Z] [VERBOSE] /merge:   - Build linux-x64: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156391811111
+[2026-12-20T21:34:30.815Z] [INFO] [VERBOSE] /merge:   - Cargo audit: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744635/job/156391811032
+[2026-12-20T21:34:30.815Z] [VERBOSE] [2026-12-20T21:34:30.815Z] [VERBOSE] /merge:   - Cargo audit: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744635/job/156391811032
+[2026-12-20T21:34:30.815Z] [INFO] [VERBOSE] /merge:   - Build linux-arm64: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156391810799
+[2026-12-20T21:34:30.816Z] [VERBOSE] [2026-12-20T21:34:30.815Z] [VERBOSE] /merge:   - Build linux-arm64: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156391810799
+[2026-12-20T21:34:30.816Z] [INFO] [VERBOSE] /merge:   - Dependency Review: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744635/job/156391810734
+[2026-12-20T21:34:30.817Z] [VERBOSE] [2026-12-20T21:34:30.816Z] [VERBOSE] /merge:   - Dependency Review: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744635/job/156391810734
+[2026-12-20T21:34:30.817Z] [INFO] [VERBOSE] /merge:   - CodeQL (javascript-typescript): queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744635/job/156391810725
+[2026-12-20T21:34:30.817Z] [VERBOSE] [2026-12-20T21:34:30.817Z] [VERBOSE] /merge:   - CodeQL (javascript-typescript): queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744635/job/156391810725
+[2026-12-20T21:34:30.818Z] [INFO] [VERBOSE] /merge:   - Actionlint: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744644/job/156391810722
+[2026-12-20T21:34:30.818Z] [VERBOSE] [2026-12-20T21:34:30.818Z] [VERBOSE] /merge:   - Actionlint: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744644/job/156391810722
+[2026-12-20T21:34:30.819Z] [INFO] [VERBOSE] /merge:   - CodeQL (rust): queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744635/job/156391810704
+[2026-12-20T21:34:30.819Z] [VERBOSE] [2026-12-20T21:34:30.819Z] [VERBOSE] /merge:   - CodeQL (rust): queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744635/job/156391810704
+[2026-12-20T21:34:30.819Z] [INFO] [VERBOSE] /merge:   - CodeQL (actions): queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744635/job/156391810553
+[2026-12-20T21:34:30.820Z] [VERBOSE] [2026-12-20T21:34:30.820Z] [VERBOSE] /merge:   - CodeQL (actions): queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744635/job/156391810553
+[2026-12-20T21:34:30.820Z] [INFO] [VERBOSE] /merge:   - Zizmor: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744644/job/156391810381
+[2026-12-20T21:34:30.820Z] [VERBOSE] [2026-12-20T21:34:30.820Z] [VERBOSE] /merge:   - Zizmor: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744644/job/156391810381
+[2026-12-20T21:34:31.487Z] [VERBOSE] [VERBOSE] /merge: PR #131 mergeable: true, state: UNSTABLE, isDraft: false
+[2026-12-20T21:34:31.490Z] [STDOUT] [HIVE-MIND SOLVE] {"phase":"watch","check":1,"blocker":"ci_pending","blockerLabel":"CI","detail":"CI/CD checks are still running or queued","since":"2026-12-20T21:32:23.281Z","deadline":"2026-12-21T21:32:23.281Z","at":"2026-12-20T21:34:31.489Z"}
+[2026-12-20T21:34:47.194Z] [WARNING] ⚠️  Pull request #131 diff is 13.5 MB - measuring it is slow and memory-hungry; check whether logs or build output were committed to the branch
+[2026-12-20T21:34:47.195Z] [INFO]   ⏳ Waiting for CI:         CI/CD checks are still running or queued
+[2026-12-20T21:34:47.197Z] [INFO]                            Build windows-arm64 [in_progress] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156391811242
+[2026-12-20T21:34:47.198Z] [INFO]                            Build windows-x64 [in_progress] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156391811077
+[2026-12-20T21:34:47.199Z] [INFO]                            Build macos-arm64 [in_progress] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156391811005
+[2026-12-20T21:34:47.200Z] [INFO]                            Check Links [in_progress] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744622/job/156391810093
+[2026-12-20T21:34:47.201Z] [INFO]                            Pipeline Status [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744607/job/156392413007
+[2026-12-20T21:34:47.202Z] [INFO]                            Version Modification Check [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156391811709
+[2026-12-20T21:34:47.203Z] [INFO]                            Secrets Scan [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156391811653
+[2026-12-20T21:34:47.204Z] [INFO]                            Detect Changes [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156391811639
+[2026-12-20T21:34:47.205Z] [INFO]                            Release Preflight [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156391811417
+[2026-12-20T21:34:47.206Z] [INFO]                            Build macos-x64 [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156391811171
+[2026-12-20T21:34:47.207Z] [INFO]                            Build linux-x64 [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156391811111
+[2026-12-20T21:34:47.207Z] [INFO]                            Cargo audit [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744635/job/156391811032
+[2026-12-20T21:34:47.208Z] [INFO]                            Build linux-arm64 [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156391810799
+[2026-12-20T21:34:47.209Z] [INFO]                            Dependency Review [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744635/job/156391810734
+[2026-12-20T21:34:47.209Z] [INFO]                            CodeQL (javascript-typescript) [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744635/job/156391810725
+[2026-12-20T21:34:47.210Z] [INFO]                            Actionlint [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744644/job/156391810722
+[2026-12-20T21:34:47.211Z] [INFO]                            CodeQL (rust) [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744635/job/156391810704
+[2026-12-20T21:34:47.211Z] [INFO]                            CodeQL (actions) [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744635/job/156391810553
+[2026-12-20T21:34:47.212Z] [INFO]                            Zizmor [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744644/job/156391810381
+[2026-12-20T21:34:47.213Z] [INFO]   ⏱️ Next check in:          120 seconds...
+[2026-12-20T21:34:47.213Z] [INFO] 
+[2026-12-20T21:36:47.340Z] [STDOUT] [HIVE-MIND SOLVE] {"phase":"watch","check":2,"blocker":"checking","blockerLabel":"the next GitHub check","detail":null,"since":"2026-12-20T21:32:23.281Z","deadline":"2026-12-21T21:32:23.281Z","at":"2026-12-20T21:36:47.319Z"}
+[2026-12-20T21:36:52.074Z] [INFO] 🔍 Check #2:                 2026-12-20T21:36:47.318Z
+[2026-12-20T21:36:54.855Z] [VERBOSE] [VERBOSE] /merge: PR #131 detailed CI status: pending
+[2026-12-20T21:36:54.876Z] [VERBOSE] [VERBOSE] /merge:   Total: 38, Passed: 11, Failed: 0, Approval required: 0, Cancelled: 0, Stale: 0, Pending: 5, Queued: 22
+[2026-12-20T21:36:54.882Z] [INFO] [VERBOSE] /merge: 27 check-run(s) still running/queued on PR #131 HEAD https://github.com/link-foundation/package-registry-manager/pull/131/commits/b0da09733f0b52390327121d78f3bc256f3fb0d6:
+[2026-12-20T21:36:54.883Z] [VERBOSE] [2026-12-20T21:36:54.883Z] [VERBOSE] /merge: 27 check-run(s) still running/queued on PR #131 HEAD https://github.com/link-foundation/package-registry-manager/pull/131/commits/b0da09733f0b52390327121d78f3bc256f3fb0d6:
+[2026-12-20T21:36:54.885Z] [INFO] [VERBOSE] /merge:   - JavaScript (Node 24 on windows-latest): in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987330
+[2026-12-20T21:36:54.885Z] [VERBOSE] [2026-12-20T21:36:54.885Z] [VERBOSE] /merge:   - JavaScript (Node 24 on windows-latest): in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987330
+[2026-12-20T21:36:54.886Z] [INFO] [VERBOSE] /merge:   - Build windows-arm64: in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156391811242
+[2026-12-20T21:36:54.887Z] [VERBOSE] [2026-12-20T21:36:54.887Z] [VERBOSE] /merge:   - Build windows-arm64: in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156391811242
+[2026-12-20T21:36:54.888Z] [INFO] [VERBOSE] /merge:   - Build linux-x64: in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156391811111
+[2026-12-20T21:36:54.889Z] [VERBOSE] [2026-12-20T21:36:54.888Z] [VERBOSE] /merge:   - Build linux-x64: in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156391811111
+[2026-12-20T21:36:54.890Z] [INFO] [VERBOSE] /merge:   - Build windows-x64: in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156391811077
+[2026-12-20T21:36:54.891Z] [VERBOSE] [2026-12-20T21:36:54.891Z] [VERBOSE] /merge:   - Build windows-x64: in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156391811077
+[2026-12-20T21:36:54.891Z] [INFO] [VERBOSE] /merge:   - Build macos-arm64: in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156391811005
+[2026-12-20T21:36:54.892Z] [VERBOSE] [2026-12-20T21:36:54.891Z] [VERBOSE] /merge:   - Build macos-arm64: in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156391811005
+[2026-12-20T21:36:54.892Z] [INFO] [VERBOSE] /merge:   - Pipeline Status: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744644/job/156393051817
+[2026-12-20T21:36:54.893Z] [VERBOSE] [2026-12-20T21:36:54.892Z] [VERBOSE] /merge:   - Pipeline Status: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744644/job/156393051817
+[2026-12-20T21:36:54.894Z] [INFO] [VERBOSE] /merge:   - JavaScript (Node 24 on macos-latest): queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987375
+[2026-12-20T21:36:54.894Z] [VERBOSE] [2026-12-20T21:36:54.894Z] [VERBOSE] /merge:   - JavaScript (Node 24 on macos-latest): queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987375
+[2026-12-20T21:36:54.896Z] [INFO] [VERBOSE] /merge:   - JavaScript (Node 26 on ubuntu-24.04): queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987302
+[2026-12-20T21:36:54.896Z] [VERBOSE] [2026-12-20T21:36:54.896Z] [VERBOSE] /merge:   - JavaScript (Node 26 on ubuntu-24.04): queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987302
+[2026-12-20T21:36:54.897Z] [INFO] [VERBOSE] /merge:   - JavaScript (Node 26 on macos-latest): queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987285
+[2026-12-20T21:36:54.897Z] [VERBOSE] [2026-12-20T21:36:54.897Z] [VERBOSE] /merge:   - JavaScript (Node 26 on macos-latest): queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987285
+[2026-12-20T21:36:54.897Z] [INFO] [VERBOSE] /merge:   - JavaScript (Node 26 on windows-latest): queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987284
+[2026-12-20T21:36:54.898Z] [VERBOSE] [2026-12-20T21:36:54.898Z] [VERBOSE] /merge:   - JavaScript (Node 26 on windows-latest): queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987284
+[2026-12-20T21:36:54.898Z] [INFO] [VERBOSE] /merge:   - JavaScript (Node 24 on ubuntu-24.04): queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987277
+[2026-12-20T21:36:54.899Z] [VERBOSE] [2026-12-20T21:36:54.898Z] [VERBOSE] /merge:   - JavaScript (Node 24 on ubuntu-24.04): queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987277
+[2026-12-20T21:36:54.899Z] [INFO] [VERBOSE] /merge:   - Validate Documentation: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987262
+[2026-12-20T21:36:54.900Z] [VERBOSE] [2026-12-20T21:36:54.900Z] [VERBOSE] /merge:   - Validate Documentation: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987262
+[2026-12-20T21:36:54.900Z] [INFO] [VERBOSE] /merge:   - JavaScript (Node 22 on ubuntu-24.04): queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987251
+[2026-12-20T21:36:54.900Z] [VERBOSE] [2026-12-20T21:36:54.900Z] [VERBOSE] /merge:   - JavaScript (Node 22 on ubuntu-24.04): queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987251
+[2026-12-20T21:36:54.901Z] [INFO] [VERBOSE] /merge:   - Docker Image Build Check: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987226
+[2026-12-20T21:36:54.901Z] [VERBOSE] [2026-12-20T21:36:54.901Z] [VERBOSE] /merge:   - Docker Image Build Check: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987226
+[2026-12-20T21:36:54.902Z] [INFO] [VERBOSE] /merge:   - Fresh Merge Simulation: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987159
+[2026-12-20T21:36:54.902Z] [VERBOSE] [2026-12-20T21:36:54.902Z] [VERBOSE] /merge:   - Fresh Merge Simulation: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987159
+[2026-12-20T21:36:54.902Z] [INFO] [VERBOSE] /merge:   - Changelog Fragment Check: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987141
+[2026-12-20T21:36:54.903Z] [VERBOSE] [2026-12-20T21:36:54.903Z] [VERBOSE] /merge:   - Changelog Fragment Check: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987141
+[2026-12-20T21:36:54.904Z] [INFO] [VERBOSE] /merge:   - Cargo.lock Guard: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987124
+[2026-12-20T21:36:54.905Z] [VERBOSE] [2026-12-20T21:36:54.905Z] [VERBOSE] /merge:   - Cargo.lock Guard: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987124
+[2026-12-20T21:36:54.905Z] [INFO] [VERBOSE] /merge:   - Pipeline Status: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744622/job/156392558558
+[2026-12-20T21:36:54.906Z] [VERBOSE] [2026-12-20T21:36:54.905Z] [VERBOSE] /merge:   - Pipeline Status: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744622/job/156392558558
+[2026-12-20T21:36:54.906Z] [INFO] [VERBOSE] /merge:   - Pipeline Status: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744607/job/156392413007
+[2026-12-20T21:36:54.906Z] [VERBOSE] [2026-12-20T21:36:54.906Z] [VERBOSE] /merge:   - Pipeline Status: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744607/job/156392413007
+[2026-12-20T21:36:54.907Z] [INFO] [VERBOSE] /merge:   - Version Modification Check: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156391811709
+[2026-12-20T21:36:54.907Z] [VERBOSE] [2026-12-20T21:36:54.907Z] [VERBOSE] /merge:   - Version Modification Check: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156391811709
+[2026-12-20T21:36:54.944Z] [INFO] [VERBOSE] /merge:   - Secrets Scan: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156391811653
+[2026-12-20T21:36:54.945Z] [VERBOSE] [2026-12-20T21:36:54.945Z] [VERBOSE] /merge:   - Secrets Scan: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156391811653
+[2026-12-20T21:36:54.946Z] [INFO] [VERBOSE] /merge:   - Build macos-x64: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156391811171
+[2026-12-20T21:36:54.946Z] [VERBOSE] [2026-12-20T21:36:54.946Z] [VERBOSE] /merge:   - Build macos-x64: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156391811171
+[2026-12-20T21:36:54.946Z] [INFO] [VERBOSE] /merge:   - Cargo audit: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744635/job/156391811032
+[2026-12-20T21:36:54.947Z] [VERBOSE] [2026-12-20T21:36:54.947Z] [VERBOSE] /merge:   - Cargo audit: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744635/job/156391811032
+[2026-12-20T21:36:54.947Z] [INFO] [VERBOSE] /merge:   - Build linux-arm64: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156391810799
+[2026-12-20T21:36:54.947Z] [VERBOSE] [2026-12-20T21:36:54.947Z] [VERBOSE] /merge:   - Build linux-arm64: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156391810799
+[2026-12-20T21:36:54.948Z] [INFO] [VERBOSE] /merge:   - Dependency Review: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744635/job/156391810734
+[2026-12-20T21:36:54.948Z] [VERBOSE] [2026-12-20T21:36:54.948Z] [VERBOSE] /merge:   - Dependency Review: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744635/job/156391810734
+[2026-12-20T21:36:54.949Z] [INFO] [VERBOSE] /merge:   - CodeQL (javascript-typescript): queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744635/job/156391810725
+[2026-12-20T21:36:54.949Z] [VERBOSE] [2026-12-20T21:36:54.949Z] [VERBOSE] /merge:   - CodeQL (javascript-typescript): queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744635/job/156391810725
+[2026-12-20T21:36:54.949Z] [INFO] [VERBOSE] /merge:   - CodeQL (rust): queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744635/job/156391810704
+[2026-12-20T21:36:54.950Z] [VERBOSE] [2026-12-20T21:36:54.950Z] [VERBOSE] /merge:   - CodeQL (rust): queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744635/job/156391810704
+[2026-12-20T21:36:55.942Z] [VERBOSE] [VERBOSE] /merge: PR #131 mergeable: true, state: UNSTABLE, isDraft: false
+[2026-12-20T21:36:55.945Z] [STDOUT] [HIVE-MIND SOLVE] {"phase":"watch","check":2,"blocker":"ci_pending","blockerLabel":"CI","detail":"CI/CD checks are still running or queued","since":"2026-12-20T21:32:23.281Z","deadline":"2026-12-21T21:32:23.281Z","at":"2026-12-20T21:36:55.944Z"}
+[2026-12-20T21:37:05.642Z] [WARNING] ⚠️  Pull request #131 diff is 13.5 MB - measuring it is slow and memory-hungry; check whether logs or build output were committed to the branch
+[2026-12-20T21:37:05.644Z] [INFO]   ⏳ Waiting for CI:         CI/CD checks are still running or queued
+[2026-12-20T21:37:05.645Z] [INFO]                            JavaScript (Node 24 on windows-latest) [in_progress] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987330
+[2026-12-20T21:37:05.646Z] [INFO]                            Build windows-arm64 [in_progress] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156391811242
+[2026-12-20T21:37:05.647Z] [INFO]                            Build linux-x64 [in_progress] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156391811111
+[2026-12-20T21:37:05.648Z] [INFO]                            Build windows-x64 [in_progress] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156391811077
+[2026-12-20T21:37:05.649Z] [INFO]                            Build macos-arm64 [in_progress] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156391811005
+[2026-12-20T21:37:05.649Z] [INFO]                            Pipeline Status [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744644/job/156393051817
+[2026-12-20T21:37:05.650Z] [INFO]                            JavaScript (Node 24 on macos-latest) [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987375
+[2026-12-20T21:37:05.651Z] [INFO]                            JavaScript (Node 26 on ubuntu-24.04) [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987302
+[2026-12-20T21:37:05.652Z] [INFO]                            JavaScript (Node 26 on macos-latest) [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987285
+[2026-12-20T21:37:05.655Z] [INFO]                            JavaScript (Node 26 on windows-latest) [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987284
+[2026-12-20T21:37:05.656Z] [INFO]                            JavaScript (Node 24 on ubuntu-24.04) [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987277
+[2026-12-20T21:37:05.657Z] [INFO]                            Validate Documentation [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987262
+[2026-12-20T21:37:05.658Z] [INFO]                            JavaScript (Node 22 on ubuntu-24.04) [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987251
+[2026-12-20T21:37:05.658Z] [INFO]                            Docker Image Build Check [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987226
+[2026-12-20T21:37:05.659Z] [INFO]                            Fresh Merge Simulation [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987159
+[2026-12-20T21:37:05.660Z] [INFO]                            Changelog Fragment Check [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987141
+[2026-12-20T21:37:05.660Z] [INFO]                            Cargo.lock Guard [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987124
+[2026-12-20T21:37:05.661Z] [INFO]                            Pipeline Status [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744622/job/156392558558
+[2026-12-20T21:37:05.661Z] [INFO]                            Pipeline Status [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744607/job/156392413007
+[2026-12-20T21:37:05.661Z] [INFO]                            Version Modification Check [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156391811709
+[2026-12-20T21:37:05.680Z] [INFO]                            Secrets Scan [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156391811653
+[2026-12-20T21:37:05.686Z] [INFO]                            Build macos-x64 [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156391811171
+[2026-12-20T21:37:05.687Z] [INFO]                            Cargo audit [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744635/job/156391811032
+[2026-12-20T21:37:05.687Z] [INFO]                            Build linux-arm64 [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156391810799
+[2026-12-20T21:37:05.688Z] [INFO]                            Dependency Review [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744635/job/156391810734
+[2026-12-20T21:37:05.688Z] [INFO]                            CodeQL (javascript-typescript) [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744635/job/156391810725
+[2026-12-20T21:37:05.689Z] [INFO]                            CodeQL (rust) [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744635/job/156391810704
+[2026-12-20T21:37:05.689Z] [INFO]   ⏱️ Next check in:          120 seconds...
+[2026-12-20T21:37:05.691Z] [INFO] 
+[2026-12-20T21:39:05.832Z] [STDOUT] [HIVE-MIND SOLVE] {"phase":"watch","check":3,"blocker":"checking","blockerLabel":"the next GitHub check","detail":null,"since":"2026-12-20T21:32:23.281Z","deadline":"2026-12-21T21:32:23.281Z","at":"2026-12-20T21:39:05.808Z"}
+[2026-12-20T21:39:10.509Z] [INFO] 🔍 Check #3:                 2026-12-20T21:39:05.807Z
+[2026-12-20T21:39:13.331Z] [VERBOSE] [VERBOSE] /merge: PR #131 detailed CI status: pending
+[2026-12-20T21:39:13.350Z] [VERBOSE] [VERBOSE] /merge:   Total: 38, Passed: 13, Failed: 0, Approval required: 0, Cancelled: 0, Stale: 0, Pending: 5, Queued: 20
+[2026-12-20T21:39:13.365Z] [INFO] [VERBOSE] /merge: 25 check-run(s) still running/queued on PR #131 HEAD https://github.com/link-foundation/package-registry-manager/pull/131/commits/b0da09733f0b52390327121d78f3bc256f3fb0d6:
+[2026-12-20T21:39:13.365Z] [VERBOSE] [2026-12-20T21:39:13.365Z] [VERBOSE] /merge: 25 check-run(s) still running/queued on PR #131 HEAD https://github.com/link-foundation/package-registry-manager/pull/131/commits/b0da09733f0b52390327121d78f3bc256f3fb0d6:
+[2026-12-20T21:39:13.366Z] [INFO] [VERBOSE] /merge:   - Build windows-arm64: in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156391811242
+[2026-12-20T21:39:13.367Z] [VERBOSE] [2026-12-20T21:39:13.367Z] [VERBOSE] /merge:   - Build windows-arm64: in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156391811242
+[2026-12-20T21:39:13.368Z] [INFO] [VERBOSE] /merge:   - Build macos-x64: in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156391811171
+[2026-12-20T21:39:13.370Z] [VERBOSE] [2026-12-20T21:39:13.369Z] [VERBOSE] /merge:   - Build macos-x64: in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156391811171
+[2026-12-20T21:39:13.370Z] [INFO] [VERBOSE] /merge:   - Build linux-x64: in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156391811111
+[2026-12-20T21:39:13.370Z] [VERBOSE] [2026-12-20T21:39:13.370Z] [VERBOSE] /merge:   - Build linux-x64: in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156391811111
+[2026-12-20T21:39:13.371Z] [INFO] [VERBOSE] /merge:   - Build windows-x64: in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156391811077
+[2026-12-20T21:39:13.372Z] [VERBOSE] [2026-12-20T21:39:13.372Z] [VERBOSE] /merge:   - Build windows-x64: in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156391811077
+[2026-12-20T21:39:13.372Z] [INFO] [VERBOSE] /merge:   - Build macos-arm64: in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156391811005
+[2026-12-20T21:39:13.373Z] [VERBOSE] [2026-12-20T21:39:13.373Z] [VERBOSE] /merge:   - Build macos-arm64: in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156391811005
+[2026-12-20T21:39:13.373Z] [INFO] [VERBOSE] /merge:   - Pipeline Status: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744644/job/156393051817
+[2026-12-20T21:39:13.374Z] [VERBOSE] [2026-12-20T21:39:13.374Z] [VERBOSE] /merge:   - Pipeline Status: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744644/job/156393051817
+[2026-12-20T21:39:13.375Z] [INFO] [VERBOSE] /merge:   - JavaScript (Node 24 on macos-latest): queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987375
+[2026-12-20T21:39:13.375Z] [VERBOSE] [2026-12-20T21:39:13.375Z] [VERBOSE] /merge:   - JavaScript (Node 24 on macos-latest): queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987375
+[2026-12-20T21:39:13.375Z] [INFO] [VERBOSE] /merge:   - JavaScript (Node 26 on ubuntu-24.04): queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987302
+[2026-12-20T21:39:13.376Z] [VERBOSE] [2026-12-20T21:39:13.376Z] [VERBOSE] /merge:   - JavaScript (Node 26 on ubuntu-24.04): queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987302
+[2026-12-20T21:39:13.376Z] [INFO] [VERBOSE] /merge:   - JavaScript (Node 26 on macos-latest): queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987285
+[2026-12-20T21:39:13.377Z] [VERBOSE] [2026-12-20T21:39:13.377Z] [VERBOSE] /merge:   - JavaScript (Node 26 on macos-latest): queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987285
+[2026-12-20T21:39:13.377Z] [INFO] [VERBOSE] /merge:   - JavaScript (Node 26 on windows-latest): queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987284
+[2026-12-20T21:39:13.377Z] [VERBOSE] [2026-12-20T21:39:13.377Z] [VERBOSE] /merge:   - JavaScript (Node 26 on windows-latest): queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987284
+[2026-12-20T21:39:13.378Z] [INFO] [VERBOSE] /merge:   - JavaScript (Node 24 on ubuntu-24.04): queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987277
+[2026-12-20T21:39:13.378Z] [VERBOSE] [2026-12-20T21:39:13.378Z] [VERBOSE] /merge:   - JavaScript (Node 24 on ubuntu-24.04): queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987277
+[2026-12-20T21:39:13.379Z] [INFO] [VERBOSE] /merge:   - Validate Documentation: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987262
+[2026-12-20T21:39:13.379Z] [VERBOSE] [2026-12-20T21:39:13.379Z] [VERBOSE] /merge:   - Validate Documentation: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987262
+[2026-12-20T21:39:13.380Z] [INFO] [VERBOSE] /merge:   - JavaScript (Node 22 on ubuntu-24.04): queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987251
+[2026-12-20T21:39:13.381Z] [VERBOSE] [2026-12-20T21:39:13.381Z] [VERBOSE] /merge:   - JavaScript (Node 22 on ubuntu-24.04): queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987251
+[2026-12-20T21:39:13.381Z] [INFO] [VERBOSE] /merge:   - Docker Image Build Check: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987226
+[2026-12-20T21:39:13.382Z] [VERBOSE] [2026-12-20T21:39:13.382Z] [VERBOSE] /merge:   - Docker Image Build Check: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987226
+[2026-12-20T21:39:13.382Z] [INFO] [VERBOSE] /merge:   - Fresh Merge Simulation: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987159
+[2026-12-20T21:39:13.383Z] [VERBOSE] [2026-12-20T21:39:13.383Z] [VERBOSE] /merge:   - Fresh Merge Simulation: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987159
+[2026-12-20T21:39:13.384Z] [INFO] [VERBOSE] /merge:   - Changelog Fragment Check: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987141
+[2026-12-20T21:39:13.384Z] [VERBOSE] [2026-12-20T21:39:13.384Z] [VERBOSE] /merge:   - Changelog Fragment Check: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987141
+[2026-12-20T21:39:13.385Z] [INFO] [VERBOSE] /merge:   - Cargo.lock Guard: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987124
+[2026-12-20T21:39:13.385Z] [VERBOSE] [2026-12-20T21:39:13.385Z] [VERBOSE] /merge:   - Cargo.lock Guard: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987124
+[2026-12-20T21:39:13.386Z] [INFO] [VERBOSE] /merge:   - Pipeline Status: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744607/job/156392413007
+[2026-12-20T21:39:13.386Z] [VERBOSE] [2026-12-20T21:39:13.386Z] [VERBOSE] /merge:   - Pipeline Status: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744607/job/156392413007
+[2026-12-20T21:39:13.387Z] [INFO] [VERBOSE] /merge:   - Version Modification Check: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156391811709
+[2026-12-20T21:39:13.387Z] [VERBOSE] [2026-12-20T21:39:13.387Z] [VERBOSE] /merge:   - Version Modification Check: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156391811709
+[2026-12-20T21:39:13.429Z] [INFO] [VERBOSE] /merge:   - Secrets Scan: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156391811653
+[2026-12-20T21:39:13.429Z] [VERBOSE] [2026-12-20T21:39:13.429Z] [VERBOSE] /merge:   - Secrets Scan: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156391811653
+[2026-12-20T21:39:13.430Z] [INFO] [VERBOSE] /merge:   - Cargo audit: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744635/job/156391811032
+[2026-12-20T21:39:13.430Z] [VERBOSE] [2026-12-20T21:39:13.430Z] [VERBOSE] /merge:   - Cargo audit: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744635/job/156391811032
+[2026-12-20T21:39:13.431Z] [INFO] [VERBOSE] /merge:   - Build linux-arm64: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156391810799
+[2026-12-20T21:39:13.431Z] [VERBOSE] [2026-12-20T21:39:13.431Z] [VERBOSE] /merge:   - Build linux-arm64: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156391810799
+[2026-12-20T21:39:13.432Z] [INFO] [VERBOSE] /merge:   - Dependency Review: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744635/job/156391810734
+[2026-12-20T21:39:13.432Z] [VERBOSE] [2026-12-20T21:39:13.432Z] [VERBOSE] /merge:   - Dependency Review: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744635/job/156391810734
+[2026-12-20T21:39:13.432Z] [INFO] [VERBOSE] /merge:   - CodeQL (javascript-typescript): queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744635/job/156391810725
+[2026-12-20T21:39:13.433Z] [VERBOSE] [2026-12-20T21:39:13.433Z] [VERBOSE] /merge:   - CodeQL (javascript-typescript): queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744635/job/156391810725
+[2026-12-20T21:39:13.433Z] [INFO] [VERBOSE] /merge:   - CodeQL (rust): queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744635/job/156391810704
+[2026-12-20T21:39:13.433Z] [VERBOSE] [2026-12-20T21:39:13.433Z] [VERBOSE] /merge:   - CodeQL (rust): queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744635/job/156391810704
+[2026-12-20T21:39:14.391Z] [VERBOSE] [VERBOSE] /merge: PR #131 mergeable: true, state: UNSTABLE, isDraft: false
+[2026-12-20T21:39:14.395Z] [STDOUT] [HIVE-MIND SOLVE] {"phase":"watch","check":3,"blocker":"ci_pending","blockerLabel":"CI","detail":"CI/CD checks are still running or queued","since":"2026-12-20T21:32:23.281Z","deadline":"2026-12-21T21:32:23.281Z","at":"2026-12-20T21:39:14.393Z"}
+[2026-12-20T21:39:25.395Z] [WARNING] ⚠️  Pull request #131 diff is 13.5 MB - measuring it is slow and memory-hungry; check whether logs or build output were committed to the branch
+[2026-12-20T21:39:25.396Z] [INFO]   ⏳ Waiting for CI:         CI/CD checks are still running or queued
+[2026-12-20T21:39:25.397Z] [INFO]                            Build windows-arm64 [in_progress] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156391811242
+[2026-12-20T21:39:25.398Z] [INFO]                            Build macos-x64 [in_progress] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156391811171
+[2026-12-20T21:39:25.399Z] [INFO]                            Build linux-x64 [in_progress] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156391811111
+[2026-12-20T21:39:25.400Z] [INFO]                            Build windows-x64 [in_progress] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156391811077
+[2026-12-20T21:39:25.401Z] [INFO]                            Build macos-arm64 [in_progress] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156391811005
+[2026-12-20T21:39:25.401Z] [INFO]                            Pipeline Status [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744644/job/156393051817
+[2026-12-20T21:39:25.402Z] [INFO]                            JavaScript (Node 24 on macos-latest) [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987375
+[2026-12-20T21:39:25.402Z] [INFO]                            JavaScript (Node 26 on ubuntu-24.04) [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987302
+[2026-12-20T21:39:25.403Z] [INFO]                            JavaScript (Node 26 on macos-latest) [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987285
+[2026-12-20T21:39:25.403Z] [INFO]                            JavaScript (Node 26 on windows-latest) [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987284
+[2026-12-20T21:39:25.404Z] [INFO]                            JavaScript (Node 24 on ubuntu-24.04) [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987277
+[2026-12-20T21:39:25.405Z] [INFO]                            Validate Documentation [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987262
+[2026-12-20T21:39:25.405Z] [INFO]                            JavaScript (Node 22 on ubuntu-24.04) [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987251
+[2026-12-20T21:39:25.405Z] [INFO]                            Docker Image Build Check [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987226
+[2026-12-20T21:39:25.406Z] [INFO]                            Fresh Merge Simulation [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987159
+[2026-12-20T21:39:25.407Z] [INFO]                            Changelog Fragment Check [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987141
+[2026-12-20T21:39:25.407Z] [INFO]                            Cargo.lock Guard [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987124
+[2026-12-20T21:39:25.407Z] [INFO]                            Pipeline Status [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744607/job/156392413007
+[2026-12-20T21:39:25.408Z] [INFO]                            Version Modification Check [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156391811709
+[2026-12-20T21:39:25.409Z] [INFO]                            Secrets Scan [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156391811653
+[2026-12-20T21:39:25.409Z] [INFO]                            Cargo audit [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744635/job/156391811032
+[2026-12-20T21:39:25.410Z] [INFO]                            Build linux-arm64 [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156391810799
+[2026-12-20T21:39:25.410Z] [INFO]                            Dependency Review [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744635/job/156391810734
+[2026-12-20T21:39:25.411Z] [INFO]                            CodeQL (javascript-typescript) [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744635/job/156391810725
+[2026-12-20T21:39:25.411Z] [INFO]                            CodeQL (rust) [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744635/job/156391810704
+[2026-12-20T21:39:25.412Z] [INFO]   ⏱️ Next check in:          120 seconds...
+[2026-12-20T21:39:25.412Z] [INFO] 
+[2026-12-20T21:41:25.531Z] [STDOUT] [HIVE-MIND SOLVE] {"phase":"watch","check":4,"blocker":"checking","blockerLabel":"the next GitHub check","detail":null,"since":"2026-12-20T21:32:23.281Z","deadline":"2026-12-21T21:32:23.281Z","at":"2026-12-20T21:41:25.516Z"}
+[2026-12-20T21:41:30.015Z] [INFO] 🔍 Check #4:                 2026-12-20T21:41:25.515Z
+[2026-12-20T21:41:32.615Z] [VERBOSE] [VERBOSE] /merge: PR #131 detailed CI status: pending
+[2026-12-20T21:41:32.626Z] [VERBOSE] [VERBOSE] /merge:   Total: 38, Passed: 15, Failed: 0, Approval required: 0, Cancelled: 0, Stale: 0, Pending: 7, Queued: 16
+[2026-12-20T21:41:32.629Z] [INFO] [VERBOSE] /merge: 23 check-run(s) still running/queued on PR #131 HEAD https://github.com/link-foundation/package-registry-manager/pull/131/commits/b0da09733f0b52390327121d78f3bc256f3fb0d6:
+[2026-12-20T21:41:32.630Z] [VERBOSE] [2026-12-20T21:41:32.629Z] [VERBOSE] /merge: 23 check-run(s) still running/queued on PR #131 HEAD https://github.com/link-foundation/package-registry-manager/pull/131/commits/b0da09733f0b52390327121d78f3bc256f3fb0d6:
+[2026-12-20T21:41:32.630Z] [INFO] [VERBOSE] /merge:   - JavaScript (Node 26 on macos-latest): in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987285
+[2026-12-20T21:41:32.631Z] [VERBOSE] [2026-12-20T21:41:32.630Z] [VERBOSE] /merge:   - JavaScript (Node 26 on macos-latest): in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987285
+[2026-12-20T21:41:32.668Z] [INFO] [VERBOSE] /merge:   - Secrets Scan: in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156391811653
+[2026-12-20T21:41:32.669Z] [VERBOSE] [2026-12-20T21:41:32.669Z] [VERBOSE] /merge:   - Secrets Scan: in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156391811653
+[2026-12-20T21:41:32.671Z] [INFO] [VERBOSE] /merge:   - Build windows-arm64: in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156391811242
+[2026-12-20T21:41:32.672Z] [VERBOSE] [2026-12-20T21:41:32.672Z] [VERBOSE] /merge:   - Build windows-arm64: in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156391811242
+[2026-12-20T21:41:32.673Z] [INFO] [VERBOSE] /merge:   - Build macos-x64: in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156391811171
+[2026-12-20T21:41:32.673Z] [VERBOSE] [2026-12-20T21:41:32.673Z] [VERBOSE] /merge:   - Build macos-x64: in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156391811171
+[2026-12-20T21:41:32.675Z] [INFO] [VERBOSE] /merge:   - Build linux-x64: in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156391811111
+[2026-12-20T21:41:32.675Z] [VERBOSE] [2026-12-20T21:41:32.675Z] [VERBOSE] /merge:   - Build linux-x64: in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156391811111
+[2026-12-20T21:41:32.676Z] [INFO] [VERBOSE] /merge:   - Build windows-x64: in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156391811077
+[2026-12-20T21:41:32.676Z] [VERBOSE] [2026-12-20T21:41:32.676Z] [VERBOSE] /merge:   - Build windows-x64: in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156391811077
+[2026-12-20T21:41:32.677Z] [INFO] [VERBOSE] /merge:   - Build linux-arm64: in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156391810799
+[2026-12-20T21:41:32.677Z] [VERBOSE] [2026-12-20T21:41:32.677Z] [VERBOSE] /merge:   - Build linux-arm64: in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156391810799
+[2026-12-20T21:41:32.678Z] [INFO] [VERBOSE] /merge:   - Pipeline Status: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744644/job/156393051817
+[2026-12-20T21:41:32.678Z] [VERBOSE] [2026-12-20T21:41:32.678Z] [VERBOSE] /merge:   - Pipeline Status: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744644/job/156393051817
+[2026-12-20T21:41:32.678Z] [INFO] [VERBOSE] /merge:   - JavaScript (Node 24 on macos-latest): queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987375
+[2026-12-20T21:41:32.679Z] [VERBOSE] [2026-12-20T21:41:32.679Z] [VERBOSE] /merge:   - JavaScript (Node 24 on macos-latest): queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987375
+[2026-12-20T21:41:32.680Z] [INFO] [VERBOSE] /merge:   - JavaScript (Node 26 on ubuntu-24.04): queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987302
+[2026-12-20T21:41:32.680Z] [VERBOSE] [2026-12-20T21:41:32.680Z] [VERBOSE] /merge:   - JavaScript (Node 26 on ubuntu-24.04): queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987302
+[2026-12-20T21:41:32.681Z] [INFO] [VERBOSE] /merge:   - JavaScript (Node 26 on windows-latest): queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987284
+[2026-12-20T21:41:32.682Z] [VERBOSE] [2026-12-20T21:41:32.681Z] [VERBOSE] /merge:   - JavaScript (Node 26 on windows-latest): queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987284
+[2026-12-20T21:41:32.682Z] [INFO] [VERBOSE] /merge:   - JavaScript (Node 24 on ubuntu-24.04): queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987277
+[2026-12-20T21:41:32.683Z] [VERBOSE] [2026-12-20T21:41:32.683Z] [VERBOSE] /merge:   - JavaScript (Node 24 on ubuntu-24.04): queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987277
+[2026-12-20T21:41:32.683Z] [INFO] [VERBOSE] /merge:   - Validate Documentation: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987262
+[2026-12-20T21:41:32.684Z] [VERBOSE] [2026-12-20T21:41:32.684Z] [VERBOSE] /merge:   - Validate Documentation: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987262
+[2026-12-20T21:41:32.685Z] [INFO] [VERBOSE] /merge:   - JavaScript (Node 22 on ubuntu-24.04): queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987251
+[2026-12-20T21:41:32.685Z] [VERBOSE] [2026-12-20T21:41:32.685Z] [VERBOSE] /merge:   - JavaScript (Node 22 on ubuntu-24.04): queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987251
+[2026-12-20T21:41:32.686Z] [INFO] [VERBOSE] /merge:   - Docker Image Build Check: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987226
+[2026-12-20T21:41:32.687Z] [VERBOSE] [2026-12-20T21:41:32.686Z] [VERBOSE] /merge:   - Docker Image Build Check: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987226
+[2026-12-20T21:41:32.687Z] [INFO] [VERBOSE] /merge:   - Fresh Merge Simulation: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987159
+[2026-12-20T21:41:32.687Z] [VERBOSE] [2026-12-20T21:41:32.687Z] [VERBOSE] /merge:   - Fresh Merge Simulation: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987159
+[2026-12-20T21:41:32.688Z] [INFO] [VERBOSE] /merge:   - Changelog Fragment Check: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987141
+[2026-12-20T21:41:32.689Z] [VERBOSE] [2026-12-20T21:41:32.689Z] [VERBOSE] /merge:   - Changelog Fragment Check: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987141
+[2026-12-20T21:41:32.690Z] [INFO] [VERBOSE] /merge:   - Cargo.lock Guard: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987124
+[2026-12-20T21:41:32.690Z] [VERBOSE] [2026-12-20T21:41:32.690Z] [VERBOSE] /merge:   - Cargo.lock Guard: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987124
+[2026-12-20T21:41:32.691Z] [INFO] [VERBOSE] /merge:   - Version Modification Check: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156391811709
+[2026-12-20T21:41:32.691Z] [VERBOSE] [2026-12-20T21:41:32.691Z] [VERBOSE] /merge:   - Version Modification Check: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156391811709
+[2026-12-20T21:41:32.691Z] [INFO] [VERBOSE] /merge:   - Cargo audit: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744635/job/156391811032
+[2026-12-20T21:41:32.692Z] [VERBOSE] [2026-12-20T21:41:32.692Z] [VERBOSE] /merge:   - Cargo audit: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744635/job/156391811032
+[2026-12-20T21:41:32.692Z] [INFO] [VERBOSE] /merge:   - Dependency Review: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744635/job/156391810734
+[2026-12-20T21:41:32.693Z] [VERBOSE] [2026-12-20T21:41:32.693Z] [VERBOSE] /merge:   - Dependency Review: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744635/job/156391810734
+[2026-12-20T21:41:32.693Z] [INFO] [VERBOSE] /merge:   - CodeQL (javascript-typescript): queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744635/job/156391810725
+[2026-12-20T21:41:32.694Z] [VERBOSE] [2026-12-20T21:41:32.694Z] [VERBOSE] /merge:   - CodeQL (javascript-typescript): queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744635/job/156391810725
+[2026-12-20T21:41:32.694Z] [INFO] [VERBOSE] /merge:   - CodeQL (rust): queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744635/job/156391810704
+[2026-12-20T21:41:32.695Z] [VERBOSE] [2026-12-20T21:41:32.694Z] [VERBOSE] /merge:   - CodeQL (rust): queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744635/job/156391810704
+[2026-12-20T21:41:33.620Z] [VERBOSE] [VERBOSE] /merge: PR #131 mergeable: true, state: UNSTABLE, isDraft: false
+[2026-12-20T21:41:33.621Z] [STDOUT] [HIVE-MIND SOLVE] {"phase":"watch","check":4,"blocker":"ci_pending","blockerLabel":"CI","detail":"CI/CD checks are still running or queued","since":"2026-12-20T21:32:23.281Z","deadline":"2026-12-21T21:32:23.281Z","at":"2026-12-20T21:41:33.621Z"}
+[2026-12-20T21:41:42.758Z] [WARNING] ⚠️  Pull request #131 diff is 13.5 MB - measuring it is slow and memory-hungry; check whether logs or build output were committed to the branch
+[2026-12-20T21:41:42.760Z] [INFO]   ⏳ Waiting for CI:         CI/CD checks are still running or queued
+[2026-12-20T21:41:42.761Z] [INFO]                            JavaScript (Node 26 on macos-latest) [in_progress] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987285
+[2026-12-20T21:41:42.783Z] [INFO]                            Secrets Scan [in_progress] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156391811653
+[2026-12-20T21:41:42.794Z] [INFO]                            Build windows-arm64 [in_progress] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156391811242
+[2026-12-20T21:41:42.795Z] [INFO]                            Build macos-x64 [in_progress] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156391811171
+[2026-12-20T21:41:42.795Z] [INFO]                            Build linux-x64 [in_progress] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156391811111
+[2026-12-20T21:41:42.796Z] [INFO]                            Build windows-x64 [in_progress] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156391811077
+[2026-12-20T21:41:42.797Z] [INFO]                            Build linux-arm64 [in_progress] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156391810799
+[2026-12-20T21:41:42.797Z] [INFO]                            Pipeline Status [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744644/job/156393051817
+[2026-12-20T21:41:42.798Z] [INFO]                            JavaScript (Node 24 on macos-latest) [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987375
+[2026-12-20T21:41:42.799Z] [INFO]                            JavaScript (Node 26 on ubuntu-24.04) [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987302
+[2026-12-20T21:41:42.799Z] [INFO]                            JavaScript (Node 26 on windows-latest) [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987284
+[2026-12-20T21:41:42.800Z] [INFO]                            JavaScript (Node 24 on ubuntu-24.04) [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987277
+[2026-12-20T21:41:42.800Z] [INFO]                            Validate Documentation [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987262
+[2026-12-20T21:41:42.801Z] [INFO]                            JavaScript (Node 22 on ubuntu-24.04) [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987251
+[2026-12-20T21:41:42.801Z] [INFO]                            Docker Image Build Check [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987226
+[2026-12-20T21:41:42.802Z] [INFO]                            Fresh Merge Simulation [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987159
+[2026-12-20T21:41:42.802Z] [INFO]                            Changelog Fragment Check [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987141
+[2026-12-20T21:41:42.803Z] [INFO]                            Cargo.lock Guard [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987124
+[2026-12-20T21:41:42.804Z] [INFO]                            Version Modification Check [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156391811709
+[2026-12-20T21:41:42.804Z] [INFO]                            Cargo audit [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744635/job/156391811032
+[2026-12-20T21:41:42.805Z] [INFO]                            Dependency Review [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744635/job/156391810734
+[2026-12-20T21:41:42.805Z] [INFO]                            CodeQL (javascript-typescript) [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744635/job/156391810725
+[2026-12-20T21:41:42.806Z] [INFO]                            CodeQL (rust) [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744635/job/156391810704
+[2026-12-20T21:41:42.806Z] [INFO]   ⏱️ Next check in:          120 seconds...
+[2026-12-20T21:41:42.808Z] [INFO] 
+[2026-12-20T21:43:42.930Z] [STDOUT] [HIVE-MIND SOLVE] {"phase":"watch","check":5,"blocker":"checking","blockerLabel":"the next GitHub check","detail":null,"since":"2026-12-20T21:32:23.281Z","deadline":"2026-12-21T21:32:23.281Z","at":"2026-12-20T21:43:42.910Z"}
+[2026-12-20T21:43:47.529Z] [INFO] 🔍 Check #5:                 2026-12-20T21:43:42.910Z
+[2026-12-20T21:43:50.160Z] [VERBOSE] [VERBOSE] /merge: PR #131 detailed CI status: pending
+[2026-12-20T21:43:50.172Z] [VERBOSE] [VERBOSE] /merge:   Total: 38, Passed: 23, Failed: 0, Approval required: 0, Cancelled: 0, Stale: 0, Pending: 9, Queued: 6
+[2026-12-20T21:43:50.176Z] [INFO] [VERBOSE] /merge: 15 check-run(s) still running/queued on PR #131 HEAD https://github.com/link-foundation/package-registry-manager/pull/131/commits/b0da09733f0b52390327121d78f3bc256f3fb0d6:
+[2026-12-20T21:43:50.177Z] [VERBOSE] [2026-12-20T21:43:50.177Z] [VERBOSE] /merge: 15 check-run(s) still running/queued on PR #131 HEAD https://github.com/link-foundation/package-registry-manager/pull/131/commits/b0da09733f0b52390327121d78f3bc256f3fb0d6:
+[2026-12-20T21:43:50.178Z] [INFO] [VERBOSE] /merge:   - JavaScript (Node 26 on ubuntu-24.04): in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987302
+[2026-12-20T21:43:50.178Z] [VERBOSE] [2026-12-20T21:43:50.178Z] [VERBOSE] /merge:   - JavaScript (Node 26 on ubuntu-24.04): in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987302
+[2026-12-20T21:43:50.179Z] [INFO] [VERBOSE] /merge:   - JavaScript (Node 26 on windows-latest): in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987284
+[2026-12-20T21:43:50.179Z] [VERBOSE] [2026-12-20T21:43:50.179Z] [VERBOSE] /merge:   - JavaScript (Node 26 on windows-latest): in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987284
+[2026-12-20T21:43:50.180Z] [INFO] [VERBOSE] /merge:   - JavaScript (Node 24 on ubuntu-24.04): in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987277
+[2026-12-20T21:43:50.181Z] [VERBOSE] [2026-12-20T21:43:50.181Z] [VERBOSE] /merge:   - JavaScript (Node 24 on ubuntu-24.04): in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987277
+[2026-12-20T21:43:50.181Z] [INFO] [VERBOSE] /merge:   - JavaScript (Node 22 on ubuntu-24.04): in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987251
+[2026-12-20T21:43:50.182Z] [VERBOSE] [2026-12-20T21:43:50.181Z] [VERBOSE] /merge:   - JavaScript (Node 22 on ubuntu-24.04): in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987251
+[2026-12-20T21:43:50.182Z] [INFO] [VERBOSE] /merge:   - Version Modification Check: in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156391811709
+[2026-12-20T21:43:50.183Z] [VERBOSE] [2026-12-20T21:43:50.182Z] [VERBOSE] /merge:   - Version Modification Check: in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156391811709
+[2026-12-20T21:43:50.183Z] [INFO] [VERBOSE] /merge:   - Build windows-arm64: in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156391811242
+[2026-12-20T21:43:50.184Z] [VERBOSE] [2026-12-20T21:43:50.183Z] [VERBOSE] /merge:   - Build windows-arm64: in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156391811242
+[2026-12-20T21:43:50.184Z] [INFO] [VERBOSE] /merge:   - Build macos-x64: in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156391811171
+[2026-12-20T21:43:50.185Z] [VERBOSE] [2026-12-20T21:43:50.185Z] [VERBOSE] /merge:   - Build macos-x64: in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156391811171
+[2026-12-20T21:43:50.185Z] [INFO] [VERBOSE] /merge:   - Build linux-arm64: in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156391810799
+[2026-12-20T21:43:50.186Z] [VERBOSE] [2026-12-20T21:43:50.185Z] [VERBOSE] /merge:   - Build linux-arm64: in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156391810799
+[2026-12-20T21:43:50.186Z] [INFO] [VERBOSE] /merge:   - CodeQL (rust): in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744635/job/156391810704
+[2026-12-20T21:43:50.186Z] [VERBOSE] [2026-12-20T21:43:50.186Z] [VERBOSE] /merge:   - CodeQL (rust): in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744635/job/156391810704
+[2026-12-20T21:43:50.187Z] [INFO] [VERBOSE] /merge:   - Validate Documentation: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987262
+[2026-12-20T21:43:50.187Z] [VERBOSE] [2026-12-20T21:43:50.187Z] [VERBOSE] /merge:   - Validate Documentation: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987262
+[2026-12-20T21:43:50.188Z] [INFO] [VERBOSE] /merge:   - Docker Image Build Check: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987226
+[2026-12-20T21:43:50.188Z] [VERBOSE] [2026-12-20T21:43:50.188Z] [VERBOSE] /merge:   - Docker Image Build Check: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987226
+[2026-12-20T21:43:50.189Z] [INFO] [VERBOSE] /merge:   - Fresh Merge Simulation: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987159
+[2026-12-20T21:43:50.189Z] [VERBOSE] [2026-12-20T21:43:50.189Z] [VERBOSE] /merge:   - Fresh Merge Simulation: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987159
+[2026-12-20T21:43:50.190Z] [INFO] [VERBOSE] /merge:   - Changelog Fragment Check: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987141
+[2026-12-20T21:43:50.190Z] [VERBOSE] [2026-12-20T21:43:50.190Z] [VERBOSE] /merge:   - Changelog Fragment Check: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987141
+[2026-12-20T21:43:50.190Z] [INFO] [VERBOSE] /merge:   - Cargo.lock Guard: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987124
+[2026-12-20T21:43:50.190Z] [VERBOSE] [2026-12-20T21:43:50.190Z] [VERBOSE] /merge:   - Cargo.lock Guard: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987124
+[2026-12-20T21:43:50.191Z] [INFO] [VERBOSE] /merge:   - Cargo audit: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744635/job/156391811032
+[2026-12-20T21:43:50.191Z] [VERBOSE] [2026-12-20T21:43:50.191Z] [VERBOSE] /merge:   - Cargo audit: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744635/job/156391811032
+[2026-12-20T21:43:51.129Z] [VERBOSE] [VERBOSE] /merge: PR #131 mergeable: true, state: UNSTABLE, isDraft: false
+[2026-12-20T21:43:51.131Z] [STDOUT] [HIVE-MIND SOLVE] {"phase":"watch","check":5,"blocker":"ci_pending","blockerLabel":"CI","detail":"CI/CD checks are still running or queued","since":"2026-12-20T21:32:23.281Z","deadline":"2026-12-21T21:32:23.281Z","at":"2026-12-20T21:43:51.130Z"}
+[2026-12-20T21:44:02.618Z] [WARNING] ⚠️  Pull request #131 diff is 13.5 MB - measuring it is slow and memory-hungry; check whether logs or build output were committed to the branch
+[2026-12-20T21:44:02.620Z] [INFO]   ⏳ Waiting for CI:         CI/CD checks are still running or queued
+[2026-12-20T21:44:02.622Z] [INFO]                            JavaScript (Node 26 on ubuntu-24.04) [in_progress] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987302
+[2026-12-20T21:44:02.623Z] [INFO]                            JavaScript (Node 26 on windows-latest) [in_progress] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987284
+[2026-12-20T21:44:02.624Z] [INFO]                            JavaScript (Node 24 on ubuntu-24.04) [in_progress] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987277
+[2026-12-20T21:44:02.625Z] [INFO]                            JavaScript (Node 22 on ubuntu-24.04) [in_progress] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987251
+[2026-12-20T21:44:02.626Z] [INFO]                            Version Modification Check [in_progress] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156391811709
+[2026-12-20T21:44:02.627Z] [INFO]                            Build windows-arm64 [in_progress] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156391811242
+[2026-12-20T21:44:02.627Z] [INFO]                            Build macos-x64 [in_progress] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156391811171
+[2026-12-20T21:44:02.628Z] [INFO]                            Build linux-arm64 [in_progress] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156391810799
+[2026-12-20T21:44:02.628Z] [INFO]                            CodeQL (rust) [in_progress] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744635/job/156391810704
+[2026-12-20T21:44:02.629Z] [INFO]                            Validate Documentation [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987262
+[2026-12-20T21:44:02.630Z] [INFO]                            Docker Image Build Check [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987226
+[2026-12-20T21:44:02.630Z] [INFO]                            Fresh Merge Simulation [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987159
+[2026-12-20T21:44:02.631Z] [INFO]                            Changelog Fragment Check [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987141
+[2026-12-20T21:44:02.631Z] [INFO]                            Cargo.lock Guard [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987124
+[2026-12-20T21:44:02.632Z] [INFO]                            Cargo audit [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744635/job/156391811032
+[2026-12-20T21:44:02.633Z] [INFO]   ⏱️ Next check in:          120 seconds...
+[2026-12-20T21:44:02.633Z] [INFO] 
+[2026-12-20T21:46:02.742Z] [STDOUT] [HIVE-MIND SOLVE] {"phase":"watch","check":6,"blocker":"checking","blockerLabel":"the next GitHub check","detail":null,"since":"2026-12-20T21:32:23.281Z","deadline":"2026-12-21T21:32:23.281Z","at":"2026-12-20T21:46:02.732Z"}
+[2026-12-20T21:46:07.305Z] [INFO] 🔍 Check #6:                 2026-12-20T21:46:02.731Z
+[2026-12-20T21:46:09.980Z] [VERBOSE] [VERBOSE] /merge: PR #131 detailed CI status: pending
+[2026-12-20T21:46:09.991Z] [VERBOSE] [VERBOSE] /merge:   Total: 45, Passed: 33, Failed: 0, Approval required: 0, Cancelled: 0, Stale: 0, Pending: 4, Queued: 8
+[2026-12-20T21:46:09.995Z] [INFO] [VERBOSE] /merge: 12 check-run(s) still running/queued on PR #131 HEAD https://github.com/link-foundation/package-registry-manager/pull/131/commits/b0da09733f0b52390327121d78f3bc256f3fb0d6:
+[2026-12-20T21:46:09.995Z] [VERBOSE] [2026-12-20T21:46:09.995Z] [VERBOSE] /merge: 12 check-run(s) still running/queued on PR #131 HEAD https://github.com/link-foundation/package-registry-manager/pull/131/commits/b0da09733f0b52390327121d78f3bc256f3fb0d6:
+[2026-12-20T21:46:09.996Z] [INFO] [VERBOSE] /merge:   - Test (windows-latest): in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156395988545
+[2026-12-20T21:46:09.996Z] [VERBOSE] [2026-12-20T21:46:09.996Z] [VERBOSE] /merge:   - Test (windows-latest): in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156395988545
+[2026-12-20T21:46:09.997Z] [INFO] [VERBOSE] /merge:   - Build macos-x64: in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156391811171
+[2026-12-20T21:46:09.997Z] [VERBOSE] [2026-12-20T21:46:09.997Z] [VERBOSE] /merge:   - Build macos-x64: in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156391811171
+[2026-12-20T21:46:09.997Z] [INFO] [VERBOSE] /merge:   - Build linux-arm64: in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156391810799
+[2026-12-20T21:46:09.998Z] [VERBOSE] [2026-12-20T21:46:09.998Z] [VERBOSE] /merge:   - Build linux-arm64: in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156391810799
+[2026-12-20T21:46:09.998Z] [INFO] [VERBOSE] /merge:   - CodeQL (rust): in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744635/job/156391810704
+[2026-12-20T21:46:09.999Z] [VERBOSE] [2026-12-20T21:46:09.998Z] [VERBOSE] /merge:   - CodeQL (rust): in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744635/job/156391810704
+[2026-12-20T21:46:09.999Z] [INFO] [VERBOSE] /merge:   - Release Script Tests: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156395988347
+[2026-12-20T21:46:09.999Z] [VERBOSE] [2026-12-20T21:46:09.999Z] [VERBOSE] /merge:   - Release Script Tests: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156395988347
+[2026-12-20T21:46:10.000Z] [INFO] [VERBOSE] /merge:   - Test (ubuntu-latest): queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156395988296
+[2026-12-20T21:46:10.000Z] [VERBOSE] [2026-12-20T21:46:10.000Z] [VERBOSE] /merge:   - Test (ubuntu-latest): queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156395988296
+[2026-12-20T21:46:10.001Z] [INFO] [VERBOSE] /merge:   - Browser Parity Smoke Test: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156395988272
+[2026-12-20T21:46:10.001Z] [VERBOSE] [2026-12-20T21:46:10.001Z] [VERBOSE] /merge:   - Browser Parity Smoke Test: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156395988272
+[2026-12-20T21:46:10.001Z] [INFO] [VERBOSE] /merge:   - Lint and Format Check: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156395988256
+[2026-12-20T21:46:10.002Z] [VERBOSE] [2026-12-20T21:46:10.001Z] [VERBOSE] /merge:   - Lint and Format Check: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156395988256
+[2026-12-20T21:46:10.002Z] [INFO] [VERBOSE] /merge:   - Test (macos-latest): queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156395988255
+[2026-12-20T21:46:10.002Z] [VERBOSE] [2026-12-20T21:46:10.002Z] [VERBOSE] /merge:   - Test (macos-latest): queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156395988255
+[2026-12-20T21:46:10.002Z] [INFO] [VERBOSE] /merge:   - Code Coverage: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156395988184
+[2026-12-20T21:46:10.003Z] [VERBOSE] [2026-12-20T21:46:10.003Z] [VERBOSE] /merge:   - Code Coverage: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156395988184
+[2026-12-20T21:46:10.003Z] [INFO] [VERBOSE] /merge:   - Validate Documentation: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987262
+[2026-12-20T21:46:10.003Z] [VERBOSE] [2026-12-20T21:46:10.003Z] [VERBOSE] /merge:   - Validate Documentation: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987262
+[2026-12-20T21:46:10.004Z] [INFO] [VERBOSE] /merge:   - Fresh Merge Simulation: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987159
+[2026-12-20T21:46:10.004Z] [VERBOSE] [2026-12-20T21:46:10.004Z] [VERBOSE] /merge:   - Fresh Merge Simulation: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987159
+[2026-12-20T21:46:10.918Z] [VERBOSE] [VERBOSE] /merge: PR #131 mergeable: true, state: UNSTABLE, isDraft: false
+[2026-12-20T21:46:10.919Z] [STDOUT] [HIVE-MIND SOLVE] {"phase":"watch","check":6,"blocker":"ci_pending","blockerLabel":"CI","detail":"CI/CD checks are still running or queued","since":"2026-12-20T21:32:23.281Z","deadline":"2026-12-21T21:32:23.281Z","at":"2026-12-20T21:46:10.919Z"}
+[2026-12-20T21:46:25.469Z] [WARNING] ⚠️  Pull request #131 diff is 13.5 MB - measuring it is slow and memory-hungry; check whether logs or build output were committed to the branch
+[2026-12-20T21:46:25.474Z] [INFO]   ⏳ Waiting for CI:         CI/CD checks are still running or queued
+[2026-12-20T21:46:25.475Z] [INFO]                            Test (windows-latest) [in_progress] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156395988545
+[2026-12-20T21:46:25.477Z] [INFO]                            Build macos-x64 [in_progress] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156391811171
+[2026-12-20T21:46:25.478Z] [INFO]                            Build linux-arm64 [in_progress] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156391810799
+[2026-12-20T21:46:25.479Z] [INFO]                            CodeQL (rust) [in_progress] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744635/job/156391810704
+[2026-12-20T21:46:25.479Z] [INFO]                            Release Script Tests [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156395988347
+[2026-12-20T21:46:25.480Z] [INFO]                            Test (ubuntu-latest) [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156395988296
+[2026-12-20T21:46:25.481Z] [INFO]                            Browser Parity Smoke Test [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156395988272
+[2026-12-20T21:46:25.482Z] [INFO]                            Lint and Format Check [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156395988256
+[2026-12-20T21:46:25.482Z] [INFO]                            Test (macos-latest) [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156395988255
+[2026-12-20T21:46:25.483Z] [INFO]                            Code Coverage [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156395988184
+[2026-12-20T21:46:25.483Z] [INFO]                            Validate Documentation [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987262
+[2026-12-20T21:46:25.483Z] [INFO]                            Fresh Merge Simulation [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987159
+[2026-12-20T21:46:25.484Z] [INFO]   ⏱️ Next check in:          120 seconds...
+[2026-12-20T21:46:25.485Z] [INFO] 
+[2026-12-20T21:48:25.661Z] [STDOUT] [HIVE-MIND SOLVE] {"phase":"watch","check":7,"blocker":"checking","blockerLabel":"the next GitHub check","detail":null,"since":"2026-12-20T21:32:23.281Z","deadline":"2026-12-21T21:32:23.281Z","at":"2026-12-20T21:48:25.632Z"}
+[2026-12-20T21:48:30.579Z] [INFO] 🔍 Check #7:                 2026-12-20T21:48:25.631Z
+[2026-12-20T21:48:33.395Z] [VERBOSE] [VERBOSE] /merge: PR #131 detailed CI status: pending
+[2026-12-20T21:48:33.413Z] [VERBOSE] [VERBOSE] /merge:   Total: 46, Passed: 37, Failed: 0, Approval required: 0, Cancelled: 0, Stale: 0, Pending: 6, Queued: 3
+[2026-12-20T21:48:33.418Z] [INFO] [VERBOSE] /merge: 9 check-run(s) still running/queued on PR #131 HEAD https://github.com/link-foundation/package-registry-manager/pull/131/commits/b0da09733f0b52390327121d78f3bc256f3fb0d6:
+[2026-12-20T21:48:33.418Z] [VERBOSE] [2026-12-20T21:48:33.418Z] [VERBOSE] /merge: 9 check-run(s) still running/queued on PR #131 HEAD https://github.com/link-foundation/package-registry-manager/pull/131/commits/b0da09733f0b52390327121d78f3bc256f3fb0d6:
+[2026-12-20T21:48:33.419Z] [INFO] [VERBOSE] /merge:   - Test (windows-latest): in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156395988545
+[2026-12-20T21:48:33.420Z] [VERBOSE] [2026-12-20T21:48:33.419Z] [VERBOSE] /merge:   - Test (windows-latest): in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156395988545
+[2026-12-20T21:48:33.421Z] [INFO] [VERBOSE] /merge:   - Test (ubuntu-latest): in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156395988296
+[2026-12-20T21:48:33.421Z] [VERBOSE] [2026-12-20T21:48:33.421Z] [VERBOSE] /merge:   - Test (ubuntu-latest): in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156395988296
+[2026-12-20T21:48:33.421Z] [INFO] [VERBOSE] /merge:   - Browser Parity Smoke Test: in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156395988272
+[2026-12-20T21:48:33.423Z] [VERBOSE] [2026-12-20T21:48:33.422Z] [VERBOSE] /merge:   - Browser Parity Smoke Test: in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156395988272
+[2026-12-20T21:48:33.423Z] [INFO] [VERBOSE] /merge:   - Code Coverage: in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156395988184
+[2026-12-20T21:48:33.423Z] [VERBOSE] [2026-12-20T21:48:33.423Z] [VERBOSE] /merge:   - Code Coverage: in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156395988184
+[2026-12-20T21:48:33.424Z] [INFO] [VERBOSE] /merge:   - Fresh Merge Simulation: in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987159
+[2026-12-20T21:48:33.424Z] [VERBOSE] [2026-12-20T21:48:33.424Z] [VERBOSE] /merge:   - Fresh Merge Simulation: in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987159
+[2026-12-20T21:48:33.425Z] [INFO] [VERBOSE] /merge:   - Build macos-x64: in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156391811171
+[2026-12-20T21:48:33.425Z] [VERBOSE] [2026-12-20T21:48:33.425Z] [VERBOSE] /merge:   - Build macos-x64: in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156391811171
+[2026-12-20T21:48:33.426Z] [INFO] [VERBOSE] /merge:   - Release Script Tests: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156395988347
+[2026-12-20T21:48:33.426Z] [VERBOSE] [2026-12-20T21:48:33.426Z] [VERBOSE] /merge:   - Release Script Tests: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156395988347
+[2026-12-20T21:48:33.427Z] [INFO] [VERBOSE] /merge:   - Lint and Format Check: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156395988256
+[2026-12-20T21:48:33.427Z] [VERBOSE] [2026-12-20T21:48:33.427Z] [VERBOSE] /merge:   - Lint and Format Check: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156395988256
+[2026-12-20T21:48:33.428Z] [INFO] [VERBOSE] /merge:   - Test (macos-latest): queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156395988255
+[2026-12-20T21:48:33.428Z] [VERBOSE] [2026-12-20T21:48:33.428Z] [VERBOSE] /merge:   - Test (macos-latest): queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156395988255
+[2026-12-20T21:48:34.413Z] [VERBOSE] [VERBOSE] /merge: PR #131 mergeable: true, state: UNSTABLE, isDraft: false
+[2026-12-20T21:48:34.416Z] [STDOUT] [HIVE-MIND SOLVE] {"phase":"watch","check":7,"blocker":"ci_pending","blockerLabel":"CI","detail":"CI/CD checks are still running or queued","since":"2026-12-20T21:32:23.281Z","deadline":"2026-12-21T21:32:23.281Z","at":"2026-12-20T21:48:34.415Z"}
+[2026-12-20T21:48:45.869Z] [WARNING] ⚠️  Pull request #131 diff is 13.5 MB - measuring it is slow and memory-hungry; check whether logs or build output were committed to the branch
+[2026-12-20T21:48:45.871Z] [INFO]   ⏳ Waiting for CI:         CI/CD checks are still running or queued
+[2026-12-20T21:48:45.872Z] [INFO]                            Test (windows-latest) [in_progress] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156395988545
+[2026-12-20T21:48:45.873Z] [INFO]                            Test (ubuntu-latest) [in_progress] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156395988296
+[2026-12-20T21:48:45.874Z] [INFO]                            Browser Parity Smoke Test [in_progress] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156395988272
+[2026-12-20T21:48:45.875Z] [INFO]                            Code Coverage [in_progress] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156395988184
+[2026-12-20T21:48:45.876Z] [INFO]                            Fresh Merge Simulation [in_progress] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987159
+[2026-12-20T21:48:45.876Z] [INFO]                            Build macos-x64 [in_progress] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156391811171
+[2026-12-20T21:48:45.877Z] [INFO]                            Release Script Tests [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156395988347
+[2026-12-20T21:48:45.877Z] [INFO]                            Lint and Format Check [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156395988256
+[2026-12-20T21:48:45.878Z] [INFO]                            Test (macos-latest) [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156395988255
+[2026-12-20T21:48:45.879Z] [INFO]   ⏱️ Next check in:          120 seconds...
+[2026-12-20T21:48:45.879Z] [INFO] 
+[2026-12-20T21:50:45.924Z] [STDOUT] [HIVE-MIND SOLVE] {"phase":"watch","check":8,"blocker":"checking","blockerLabel":"the next GitHub check","detail":null,"since":"2026-12-20T21:32:23.281Z","deadline":"2026-12-21T21:32:23.281Z","at":"2026-12-20T21:50:45.903Z"}
+[2026-12-20T21:50:50.617Z] [INFO] 🔍 Check #8:                 2026-12-20T21:50:45.901Z
+[2026-12-20T21:50:53.345Z] [VERBOSE] [VERBOSE] /merge: PR #131 detailed CI status: pending
+[2026-12-20T21:50:53.365Z] [VERBOSE] [VERBOSE] /merge:   Total: 48, Passed: 41, Failed: 0, Approval required: 0, Cancelled: 0, Stale: 0, Pending: 5, Queued: 2
+[2026-12-20T21:50:53.371Z] [INFO] [VERBOSE] /merge: 7 check-run(s) still running/queued on PR #131 HEAD https://github.com/link-foundation/package-registry-manager/pull/131/commits/b0da09733f0b52390327121d78f3bc256f3fb0d6:
+[2026-12-20T21:50:53.372Z] [VERBOSE] [2026-12-20T21:50:53.372Z] [VERBOSE] /merge: 7 check-run(s) still running/queued on PR #131 HEAD https://github.com/link-foundation/package-registry-manager/pull/131/commits/b0da09733f0b52390327121d78f3bc256f3fb0d6:
+[2026-12-20T21:50:53.373Z] [INFO] [VERBOSE] /merge:   - Test (windows-latest): in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156395988545
+[2026-12-20T21:50:53.373Z] [VERBOSE] [2026-12-20T21:50:53.373Z] [VERBOSE] /merge:   - Test (windows-latest): in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156395988545
+[2026-12-20T21:50:53.373Z] [INFO] [VERBOSE] /merge:   - Release Script Tests: in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156395988347
+[2026-12-20T21:50:53.374Z] [VERBOSE] [2026-12-20T21:50:53.374Z] [VERBOSE] /merge:   - Release Script Tests: in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156395988347
+[2026-12-20T21:50:53.374Z] [INFO] [VERBOSE] /merge:   - Test (ubuntu-latest): in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156395988296
+[2026-12-20T21:50:53.375Z] [VERBOSE] [2026-12-20T21:50:53.375Z] [VERBOSE] /merge:   - Test (ubuntu-latest): in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156395988296
+[2026-12-20T21:50:53.375Z] [INFO] [VERBOSE] /merge:   - Test (macos-latest): in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156395988255
+[2026-12-20T21:50:53.376Z] [VERBOSE] [2026-12-20T21:50:53.376Z] [VERBOSE] /merge:   - Test (macos-latest): in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156395988255
+[2026-12-20T21:50:53.376Z] [INFO] [VERBOSE] /merge:   - Fresh Merge Simulation: in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987159
+[2026-12-20T21:50:53.377Z] [VERBOSE] [2026-12-20T21:50:53.377Z] [VERBOSE] /merge:   - Fresh Merge Simulation: in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987159
+[2026-12-20T21:50:53.377Z] [INFO] [VERBOSE] /merge:   - Pipeline Status: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156397872560
+[2026-12-20T21:50:53.378Z] [VERBOSE] [2026-12-20T21:50:53.378Z] [VERBOSE] /merge:   - Pipeline Status: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156397872560
+[2026-12-20T21:50:53.378Z] [INFO] [VERBOSE] /merge:   - Lint and Format Check: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156395988256
+[2026-12-20T21:50:53.379Z] [VERBOSE] [2026-12-20T21:50:53.378Z] [VERBOSE] /merge:   - Lint and Format Check: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156395988256
+[2026-12-20T21:50:54.309Z] [VERBOSE] [VERBOSE] /merge: PR #131 mergeable: true, state: UNSTABLE, isDraft: false
+[2026-12-20T21:50:54.314Z] [STDOUT] [HIVE-MIND SOLVE] {"phase":"watch","check":8,"blocker":"ci_pending","blockerLabel":"CI","detail":"CI/CD checks are still running or queued","since":"2026-12-20T21:32:23.281Z","deadline":"2026-12-21T21:32:23.281Z","at":"2026-12-20T21:50:54.313Z"}
+[2026-12-20T21:51:05.673Z] [WARNING] ⚠️  Pull request #131 diff is 13.5 MB - measuring it is slow and memory-hungry; check whether logs or build output were committed to the branch
+[2026-12-20T21:51:05.674Z] [INFO]   ⏳ Waiting for CI:         CI/CD checks are still running or queued
+[2026-12-20T21:51:05.675Z] [INFO]                            Test (windows-latest) [in_progress] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156395988545
+[2026-12-20T21:51:05.676Z] [INFO]                            Release Script Tests [in_progress] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156395988347
+[2026-12-20T21:51:05.677Z] [INFO]                            Test (ubuntu-latest) [in_progress] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156395988296
+[2026-12-20T21:51:05.678Z] [INFO]                            Test (macos-latest) [in_progress] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156395988255
+[2026-12-20T21:51:05.679Z] [INFO]                            Fresh Merge Simulation [in_progress] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156392987159
+[2026-12-20T21:51:05.679Z] [INFO]                            Pipeline Status [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156397872560
+[2026-12-20T21:51:05.680Z] [INFO]                            Lint and Format Check [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156395988256
+[2026-12-20T21:51:05.681Z] [INFO]   ⏱️ Next check in:          120 seconds...
+[2026-12-20T21:51:05.682Z] [INFO] 
+[2026-12-20T21:53:05.845Z] [STDOUT] [HIVE-MIND SOLVE] {"phase":"watch","check":9,"blocker":"checking","blockerLabel":"the next GitHub check","detail":null,"since":"2026-12-20T21:32:23.281Z","deadline":"2026-12-21T21:32:23.281Z","at":"2026-12-20T21:53:05.817Z"}
+[2026-12-20T21:53:10.069Z] [INFO] 🔍 Check #9:                 2026-12-20T21:53:05.815Z
+[2026-12-20T21:53:12.088Z] [VERBOSE] [VERBOSE] /merge: PR #131 detailed CI status: pending
+[2026-12-20T21:53:12.101Z] [VERBOSE] [VERBOSE] /merge:   Total: 48, Passed: 45, Failed: 0, Approval required: 0, Cancelled: 0, Stale: 0, Pending: 3, Queued: 0
+[2026-12-20T21:53:12.106Z] [INFO] [VERBOSE] /merge: 3 check-run(s) still running/queued on PR #131 HEAD https://github.com/link-foundation/package-registry-manager/pull/131/commits/b0da09733f0b52390327121d78f3bc256f3fb0d6:
+[2026-12-20T21:53:12.106Z] [VERBOSE] [2026-12-20T21:53:12.106Z] [VERBOSE] /merge: 3 check-run(s) still running/queued on PR #131 HEAD https://github.com/link-foundation/package-registry-manager/pull/131/commits/b0da09733f0b52390327121d78f3bc256f3fb0d6:
+[2026-12-20T21:53:12.107Z] [INFO] [VERBOSE] /merge:   - Pipeline Status: in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156397872560
+[2026-12-20T21:53:12.108Z] [VERBOSE] [2026-12-20T21:53:12.107Z] [VERBOSE] /merge:   - Pipeline Status: in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156397872560
+[2026-12-20T21:53:12.108Z] [INFO] [VERBOSE] /merge:   - Test (windows-latest): in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156395988545
+[2026-12-20T21:53:12.109Z] [VERBOSE] [2026-12-20T21:53:12.108Z] [VERBOSE] /merge:   - Test (windows-latest): in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156395988545
+[2026-12-20T21:53:12.109Z] [INFO] [VERBOSE] /merge:   - Test (macos-latest): in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156395988255
+[2026-12-20T21:53:12.110Z] [VERBOSE] [2026-12-20T21:53:12.110Z] [VERBOSE] /merge:   - Test (macos-latest): in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156395988255
+[2026-12-20T21:53:12.749Z] [VERBOSE] [VERBOSE] /merge: PR #131 mergeable: true, state: UNSTABLE, isDraft: false
+[2026-12-20T21:53:12.751Z] [STDOUT] [HIVE-MIND SOLVE] {"phase":"watch","check":9,"blocker":"ci_pending","blockerLabel":"CI","detail":"CI/CD checks are still running or queued","since":"2026-12-20T21:32:23.281Z","deadline":"2026-12-21T21:32:23.281Z","at":"2026-12-20T21:53:12.750Z"}
+[2026-12-20T21:53:21.837Z] [WARNING] ⚠️  Pull request #131 diff is 13.5 MB - measuring it is slow and memory-hungry; check whether logs or build output were committed to the branch
+[2026-12-20T21:53:21.839Z] [INFO]   ⏳ Waiting for CI:         CI/CD checks are still running or queued
+[2026-12-20T21:53:21.842Z] [INFO]                            Pipeline Status [in_progress] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603/job/156397872560
+[2026-12-20T21:53:21.843Z] [INFO]                            Test (windows-latest) [in_progress] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156395988545
+[2026-12-20T21:53:21.844Z] [INFO]                            Test (macos-latest) [in_progress] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156395988255
+[2026-12-20T21:53:21.846Z] [INFO]   ⏱️ Next check in:          120 seconds...
+[2026-12-20T21:53:21.847Z] [INFO] 
+[2026-12-20T21:55:21.980Z] [STDOUT] [HIVE-MIND SOLVE] {"phase":"watch","check":10,"blocker":"checking","blockerLabel":"the next GitHub check","detail":null,"since":"2026-12-20T21:32:23.281Z","deadline":"2026-12-21T21:32:23.281Z","at":"2026-12-20T21:55:21.971Z"}
+[2026-12-20T21:55:27.005Z] [INFO] 🔍 Check #10:                2026-12-20T21:55:21.970Z
+[2026-12-20T21:55:29.733Z] [VERBOSE] [VERBOSE] /merge: PR #131 detailed CI status: pending
+[2026-12-20T21:55:29.758Z] [VERBOSE] [VERBOSE] /merge:   Total: 49, Passed: 48, Failed: 0, Approval required: 0, Cancelled: 0, Stale: 0, Pending: 0, Queued: 1
+[2026-12-20T21:55:29.770Z] [INFO] [VERBOSE] /merge: 1 check-run(s) still running/queued on PR #131 HEAD https://github.com/link-foundation/package-registry-manager/pull/131/commits/b0da09733f0b52390327121d78f3bc256f3fb0d6:
+[2026-12-20T21:55:29.772Z] [VERBOSE] [2026-12-20T21:55:29.771Z] [VERBOSE] /merge: 1 check-run(s) still running/queued on PR #131 HEAD https://github.com/link-foundation/package-registry-manager/pull/131/commits/b0da09733f0b52390327121d78f3bc256f3fb0d6:
+[2026-12-20T21:55:29.777Z] [INFO] [VERBOSE] /merge:   - Build Package: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156398887260
+[2026-12-20T21:55:29.778Z] [VERBOSE] [2026-12-20T21:55:29.777Z] [VERBOSE] /merge:   - Build Package: queued (waiting for a runner) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156398887260
+[2026-12-20T21:55:30.746Z] [VERBOSE] [VERBOSE] /merge: PR #131 mergeable: true, state: UNSTABLE, isDraft: false
+[2026-12-20T21:55:30.751Z] [STDOUT] [HIVE-MIND SOLVE] {"phase":"watch","check":10,"blocker":"ci_pending","blockerLabel":"CI","detail":"Build Package [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156398887260","since":"2026-12-20T21:32:23.281Z","deadline":"2026-12-21T21:32:23.281Z","at":"2026-12-20T21:55:30.749Z"}
+[2026-12-20T21:55:41.534Z] [WARNING] ⚠️  Pull request #131 diff is 13.5 MB - measuring it is slow and memory-hungry; check whether logs or build output were committed to the branch
+[2026-12-20T21:55:41.536Z] [INFO]   ⏳ Waiting for CI:         Build Package [queued] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156398887260
+[2026-12-20T21:55:41.537Z] [INFO]   ⏱️ Next check in:          120 seconds...
+[2026-12-20T21:55:41.538Z] [INFO] 
+[2026-12-20T21:57:41.677Z] [STDOUT] [HIVE-MIND SOLVE] {"phase":"watch","check":11,"blocker":"checking","blockerLabel":"the next GitHub check","detail":null,"since":"2026-12-20T21:32:23.281Z","deadline":"2026-12-21T21:32:23.281Z","at":"2026-12-20T21:57:41.657Z"}
+[2026-12-20T21:57:46.696Z] [INFO] 🔍 Check #11:                2026-12-20T21:57:41.654Z
+[2026-12-20T21:57:49.618Z] [VERBOSE] [VERBOSE] /merge: PR #131 detailed CI status: pending
+[2026-12-20T21:57:49.638Z] [VERBOSE] [VERBOSE] /merge:   Total: 49, Passed: 48, Failed: 0, Approval required: 0, Cancelled: 0, Stale: 0, Pending: 1, Queued: 0
+[2026-12-20T21:57:49.644Z] [INFO] [VERBOSE] /merge: 1 check-run(s) still running/queued on PR #131 HEAD https://github.com/link-foundation/package-registry-manager/pull/131/commits/b0da09733f0b52390327121d78f3bc256f3fb0d6:
+[2026-12-20T21:57:49.645Z] [VERBOSE] [2026-12-20T21:57:49.645Z] [VERBOSE] /merge: 1 check-run(s) still running/queued on PR #131 HEAD https://github.com/link-foundation/package-registry-manager/pull/131/commits/b0da09733f0b52390327121d78f3bc256f3fb0d6:
+[2026-12-20T21:57:49.646Z] [INFO] [VERBOSE] /merge:   - Build Package: in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156398887260
+[2026-12-20T21:57:49.647Z] [VERBOSE] [2026-12-20T21:57:49.647Z] [VERBOSE] /merge:   - Build Package: in_progress (currently executing) — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156398887260
+[2026-12-20T21:57:50.692Z] [VERBOSE] [VERBOSE] /merge: PR #131 mergeable: true, state: UNSTABLE, isDraft: false
+[2026-12-20T21:57:50.695Z] [STDOUT] [HIVE-MIND SOLVE] {"phase":"watch","check":11,"blocker":"ci_pending","blockerLabel":"CI","detail":"Build Package [in_progress] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156398887260","since":"2026-12-20T21:32:23.281Z","deadline":"2026-12-21T21:32:23.281Z","at":"2026-12-20T21:57:50.693Z"}
+[2026-12-20T21:58:01.706Z] [WARNING] ⚠️  Pull request #131 diff is 13.5 MB - measuring it is slow and memory-hungry; check whether logs or build output were committed to the branch
+[2026-12-20T21:58:01.710Z] [INFO]   ⏳ Waiting for CI:         Build Package [in_progress] — https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926/job/156398887260
+[2026-12-20T21:58:01.712Z] [INFO]   ⏱️ Next check in:          120 seconds...
+[2026-12-20T21:58:01.714Z] [INFO] 
+[2026-12-20T22:00:01.852Z] [STDOUT] [HIVE-MIND SOLVE] {"phase":"watch","check":12,"blocker":"checking","blockerLabel":"the next GitHub check","detail":null,"since":"2026-12-20T21:32:23.281Z","deadline":"2026-12-21T21:32:23.281Z","at":"2026-12-20T22:00:01.829Z"}
+[2026-12-20T22:00:06.856Z] [INFO] 🔍 Check #12:                2026-12-20T22:00:01.829Z
+[2026-12-20T22:00:09.809Z] [VERBOSE] [VERBOSE] /merge: PR #131 detailed CI status: success
+[2026-12-20T22:00:09.827Z] [VERBOSE] [VERBOSE] /merge:   Total: 56, Passed: 56, Failed: 0, Approval required: 0, Cancelled: 0, Stale: 0, Pending: 0, Queued: 0
+[2026-12-20T22:00:10.827Z] [VERBOSE] [VERBOSE] /merge: Found 6 workflow run(s) for https://github.com/link-foundation/package-registry-manager/commit/b0da09733f0b52390327121d78f3bc256f3fb0d6
+[2026-12-20T22:00:10.828Z] [VERBOSE] [VERBOSE] /merge:   - Security [completed/success]: https://github.com/link-foundation/package-registry-manager/actions/runs/50682744635
+[2026-12-20T22:00:10.829Z] [VERBOSE] [VERBOSE] /merge:   - Broken Link Checker [completed/success]: https://github.com/link-foundation/package-registry-manager/actions/runs/50682744622
+[2026-12-20T22:00:10.830Z] [VERBOSE] [VERBOSE] /merge:   - Upstream Dependencies [completed/success]: https://github.com/link-foundation/package-registry-manager/actions/runs/50682744607
+[2026-12-20T22:00:10.833Z] [VERBOSE] [VERBOSE] /merge:   - Workflows [completed/success]: https://github.com/link-foundation/package-registry-manager/actions/runs/50682744644
+[2026-12-20T22:00:10.834Z] [VERBOSE] [VERBOSE] /merge:   - Desktop Release [completed/success]: https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603
+[2026-12-20T22:00:10.835Z] [VERBOSE] [VERBOSE] /merge:   - CI/CD Pipeline [completed/success]: https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926
+[2026-12-20T22:00:11.750Z] [VERBOSE] [VERBOSE] /merge: PR #131 mergeable: true, state: CLEAN, isDraft: false
+[2026-12-20T22:00:11.753Z] [STDOUT] [HIVE-MIND SOLVE] {"phase":"watch","check":12,"blocker":"none","blockerLabel":"nothing (no merge blockers)","detail":null,"since":"2026-12-20T21:32:23.281Z","deadline":"2026-12-21T21:32:23.281Z","at":"2026-12-20T22:00:11.751Z"}
+[2026-12-20T22:00:22.775Z] [WARNING] ⚠️  Pull request #131 diff is 13.5 MB - measuring it is slow and memory-hungry; check whether logs or build output were committed to the branch
+[2026-12-20T22:00:22.778Z] [INFO]   🔍 Multi-mechanism CI consensus check: Waiting 10s then verifying...
+[2026-12-20T22:00:34.737Z] [VERBOSE] [VERBOSE] /merge: PR #131 detailed CI status: success
+[2026-12-20T22:00:34.755Z] [VERBOSE] [VERBOSE] /merge:   Total: 56, Passed: 56, Failed: 0, Approval required: 0, Cancelled: 0, Stale: 0, Pending: 0, Queued: 0
+[2026-12-20T22:00:35.572Z] [VERBOSE] [VERBOSE] /merge: Found 6 workflow run(s) for https://github.com/link-foundation/package-registry-manager/commit/b0da09733f0b52390327121d78f3bc256f3fb0d6
+[2026-12-20T22:00:35.574Z] [VERBOSE] [VERBOSE] /merge:   - Security [completed/success]: https://github.com/link-foundation/package-registry-manager/actions/runs/50682744635
+[2026-12-20T22:00:35.575Z] [VERBOSE] [VERBOSE] /merge:   - Broken Link Checker [completed/success]: https://github.com/link-foundation/package-registry-manager/actions/runs/50682744622
+[2026-12-20T22:00:35.576Z] [VERBOSE] [VERBOSE] /merge:   - Upstream Dependencies [completed/success]: https://github.com/link-foundation/package-registry-manager/actions/runs/50682744607
+[2026-12-20T22:00:35.577Z] [VERBOSE] [VERBOSE] /merge:   - Workflows [completed/success]: https://github.com/link-foundation/package-registry-manager/actions/runs/50682744644
+[2026-12-20T22:00:35.578Z] [VERBOSE] [VERBOSE] /merge:   - Desktop Release [completed/success]: https://github.com/link-foundation/package-registry-manager/actions/runs/50682744603
+[2026-12-20T22:00:35.578Z] [VERBOSE] [VERBOSE] /merge:   - CI/CD Pipeline [completed/success]: https://github.com/link-foundation/package-registry-manager/actions/runs/50682744926
+[2026-12-20T22:00:35.582Z] [VERBOSE] [VERBOSE] consensus: CheckRuns=true(success), WorkflowRuns=true(6), AllCommits=skip, RepoActions=skip → AGREE
+[2026-12-20T22:00:35.584Z] [INFO]   ✅ All CI mechanisms agree: CheckRuns=success, WorkflowRuns=complete(6), RepoActions=skipped
+[2026-12-20T22:00:35.585Z] [INFO] ✅ PR IS MERGEABLE!          
+[2026-12-20T22:00:36.958Z] [INFO] 🔗 Ensuring PR #131 links issue #130 before merging...
+[2026-12-20T22:00:42.978Z] [INFO] Issue links verified for 1 issue(s) on PR #131
+[2026-12-20T22:00:42.983Z] [INFO] Requirements report check skipped: it is experimental and off by default (--requirements-report or HIVE_MIND_REQUIREMENTS_REPORT=true enables it)
+[2026-12-20T22:00:42.985Z] [INFO] 🔀 Auto-merging PR...        
+[2026-12-20T22:00:47.614Z] [STDOUT] Issue links verified for 1 issue(s) on PR #131
+[2026-12-20T22:00:47.616Z] [STDOUT] Requirements report check skipped: it is experimental and off by default (--requirements-report or HIVE_MIND_REQUIREMENTS_REPORT=true enables it)
+[2026-12-20T22:00:54.168Z] [STDOUT] 🔒 Closed by GitHub: link-foundation/package-registry-manager#130
+[2026-12-20T22:00:54.169Z] [VERBOSE] [VERBOSE] /merge: Successfully merged PR #131
+[2026-12-20T22:00:54.178Z] [INFO] 🎉 PR MERGED SUCCESSFULLY!   
+[2026-12-20T22:00:54.180Z] [INFO]    Pull request:           #131 has been auto-merged
+[2026-12-20T22:00:54.181Z] [INFO]    Linked issues:          🔒 Closed by GitHub: link-foundation/package-registry-manager#130
+[2026-12-20T22:00:55.614Z] [STDOUT] [HIVE-MIND SOLVE] {"phase":"finished","decision":"success","reason":"auto-merged","check":12,"since":"2026-12-20T21:32:23.281Z","at":"2026-12-20T22:00:55.612Z"}
+[2026-12-20T22:00:55.621Z] [INFO] 
+[2026-12-20T22:00:55.621Z] [INFO] 📁 Keeping directory (auto-cleanup is off by default for public repositories): /tmp/gh-issue-solver-1797789657472
+[2026-12-20T22:00:55.949Z] [INFO] 🧹 Pruned 2 build cache directories (314M) from the kept workspace: /tmp/gh-issue-solver-1797789657472/.ruff_cache, /tmp/gh-issue-solver-1797789657472/rust/target
+[2026-12-20T22:00:55.960Z] [INFO] 
+[2026-12-20T22:00:55.960Z] [INFO] 📁 Complete log file: /home/box/solve-2026-12-20T18-00-33-706Z.log
+[2026-12-20T22:00:55.960Z] [INFO] 
+[2026-12-20T22:00:55.960Z] [INFO] 🔍 Active Node.js handles at exit (2 handles, 1 requests):
+[2026-12-20T22:00:55.961Z] [INFO]    Handle: Socket (fd=2)
+[2026-12-20T22:00:55.962Z] [INFO]    Handle: Socket (fd=1)
+[2026-12-20T22:00:55.963Z] [INFO]    Request: FSReqPromise
+[2026-12-20T22:00:55.968Z] [INFO] 📈 Resource usage (solve exit 0):
+[2026-12-20T22:00:55.968Z] [INFO]    CPU load: 0.40 0.42 0.50 (12 CPUs)
+[2026-12-20T22:00:55.968Z] [INFO]    Memory: 5.5 GB available / 7.7 GB total (2.2 GB used)
+[2026-12-20T22:00:55.968Z] [INFO]    Process RSS: 298 MB, V8 heap: 85 MB used of 1.0 GB limit (8.2%)
+[2026-12-20T22:00:55.968Z] [INFO]    Disk (/): 369.1 GB available / 452.1 GB total (13.3% used)
+[2026-12-20T22:00:55.968Z] [INFO]    Container memory (cgroup v2): 1.3 GB used of 1.9 GB limit, peak 1.9 GB; processes killed by the OOM killer so far: 1
+[2026-12-20T22:00:55.968Z] [INFO]    ⚠️  The kernel OOM killer has killed 1 process(es) in this container's cgroup; memory.events oom=1
+[2026-12-20T22:00:55.968Z] [INFO] 📈 [RESOURCES] phase=solve_exit ts=2026-12-20T22%3A00%3A55.964Z load1=0.4 load5=0.42 load15=0.5 cpuCount=12 memTotalBytes=8319238144 memAvailableBytes=5931352064 memUsedBytes=2387886080 processRssBytes=312049664 processHeapUsedBytes=89141512 processHeapTotalBytes=92364800 processExternalBytes=6164065 processHeapLimitBytes=1090256896 processHeapUsedPercent=8.17619336571479 diskPath=%2F diskTotalBytes=485473984512 diskAvailableBytes=396281778176 diskUsedBytes=64456249344 diskUsedPercent=13.276972896661318 mem=5.5%20GB%20available%20%2F%207.7%20GB%20total heap=85%20MB%20used%20of%201.0%20GB%20limit%20(8.2%25) disk=369.1%20GB%20available%20%2F%20452.1%20GB%20total cgroupVersion=2 cgroupMemLimitBytes=2079809536 cgroupMemCurrentBytes=1448275968 cgroupMemPeakBytes=2079854592 cgroupOomEvents=1 cgroupOomKills=1
+[2026-12-20T22:00:55.970Z] [INFO] 
+[2026-12-20T22:00:55.971Z] [INFO] ✅ Process completed
+[2026-12-20T22:00:55.971Z] [INFO] 📁 Full log file: /home/box/solve-2026-12-20T18-00-33-706Z.log
+[2026-12-20T22:00:55.972Z] [INFO] 🔍 Development log finalize: issue #130, PR #131, branch issue-130-b8fe95344c78, session 01a2949e-3253-7fe0-873f-b95e8b7d9bc5, log slice from byte 0
