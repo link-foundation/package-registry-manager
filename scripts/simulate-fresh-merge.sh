@@ -10,7 +10,7 @@
 #
 # Environment:
 #   GITHUB_BASE_REF - base branch name (set automatically for pull_request events)
-#   FRESH_MERGE_CHECKS - optional space-separated override of the commands to run
+#   FRESH_MERGE_CHECKS - optional newline-separated override of the commands to run
 #   FRESH_MERGE_FETCH_ATTEMPTS - retries for the base fetch before giving up (default 5)
 #   FRESH_MERGE_RETRY_DELAY_SECONDS - base of the linear backoff between fetch attempts (default 5)
 set -euo pipefail
@@ -88,12 +88,12 @@ echo "Merge succeeded. Running checks on the merged tree..."
 
 status=0
 if [ -n "${FRESH_MERGE_CHECKS:-}" ]; then
-  # shellcheck disable=SC2086
-  for check in ${FRESH_MERGE_CHECKS}; do
+  while IFS= read -r check; do
+    [ -n "$check" ] || continue
     echo "::group::${check}"
-    eval "${check}" || status=1
+    bash -e -o pipefail -c "$check" || status=1
     echo "::endgroup::"
-  done
+  done <<<"$FRESH_MERGE_CHECKS"
 else
   echo "::group::cargo fmt --manifest-path rust/Cargo.toml --all -- --check"
   cargo fmt --manifest-path rust/Cargo.toml --all -- --check || status=1
@@ -118,7 +118,7 @@ else
 fi
 
 if [ "${status}" -ne 0 ]; then
-  echo "::error::Checks failed on the simulated merge with origin/${BASE_REF} even though they pass on the pull request head. This is a semantic merge conflict."
+  echo "::error::Checks failed on the simulated merge with origin/${BASE_REF} Review the failed steps above and compare with the pull request head."
 fi
 
 git checkout --force - >/dev/null 2>&1 || true
