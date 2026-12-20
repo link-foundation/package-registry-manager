@@ -41,8 +41,8 @@
   },
   "dependencies": {
     "@link-foundation/gh-manager": "https://codeload.github.com/link-foundation/gh-manager/tar.gz/cab12f0404d1bc90c72eacea533ce3d5ae8f4894",
-    "browser-commander": "^0.35.1",
-    "command-stream": "^3.0.1",
+    "browser-commander": "^0.37.2",
+    "command-stream": "^4.0.1",
     "playwright": "^1.63.0",
     "selenium-webdriver": "^4.50.0",
     "yaml": "^2.9.1"
@@ -53,8 +53,5 @@
     "eslint-config-prettier": "^10.1.8",
     "jscpd": "^5.4.0",
     "prettier": "^3.9.9"
-  },
-  "overrides": {
-    "cross-spawn": "7.1.2"
   }
 }
