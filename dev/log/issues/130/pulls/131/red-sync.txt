@@ -1,0 +1,26 @@
+running 1 test
+test ci::workflow_release::status::pipeline_status_script_handles_all_conclusions ... FAILED
+
+failures:
+
+---- ci::workflow_release::status::pipeline_status_script_handles_all_conclusions stdout ----
+
+thread 'ci::workflow_release::status::pipeline_status_script_handles_all_conclusions' (47321) panicked at ../../../rust/tests/unit/ci-cd/workflow_release/status.rs:149:9:
+assertion `left == right` failed: cancelled on main but superseded by a newer commit: stdout=Failed jobs:    <none>
+Cancelled jobs: test
+This run tests 0000000000000000000000000000000000000000; main is at 1111111111111111111111111111111111111111.
+  test: it sets cancel-in-progress: true
+::notice title=Cancelled jobs in a superseded run::test. These jobs set cancel-in-progress: true, so their cancellation is explained.
+All required jobs succeeded or were legitimately skipped.
+ stderr=
+  left: true
+ right: false
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    ci::workflow_release::status::pipeline_status_script_handles_all_conclusions
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 253 filtered out; finished in 0.53s
+
+error: test failed, to rerun pass `--lib`

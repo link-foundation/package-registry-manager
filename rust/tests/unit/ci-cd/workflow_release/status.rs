@@ -73,8 +73,8 @@ fn pipeline_status_gate_covers_every_other_job() {
 fn pipeline_status_script_handles_all_conclusions() {
     /// (case name, `NEEDS_JSON`, `IS_MAIN`, extra env, expected success)
     type StatusCase<'a> = (&'a str, &'a str, &'a str, &'a [(&'a str, &'a str)], bool);
-    // Issue #156: a cancelled job on main is a hidden timeout only when this
-    // run was still the branch head; a superseded run's cancellation is churn.
+    // Main jobs never cancel each other. Only PR synchronize jobs may be
+    // superseded, so do not inherit the event that invoked this test.
     let cases: [StatusCase; 6] = [
         (
             "success",
@@ -140,7 +140,29 @@ fn pipeline_status_script_handles_all_conclusions() {
             .arg("scripts/check-pipeline-status.sh")
             .current_dir(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(".."))
             .env("NEEDS_JSON", needs_json)
-            .env("IS_MAIN", is_main);
+            .env("IS_MAIN", is_main)
+            .env(
+                "GITHUB_EVENT_NAME",
+                if is_main == "true" {
+                    "push"
+                } else {
+                    "pull_request"
+                },
+            )
+            .env_remove("GITHUB_EVENT_PATH")
+            .env(
+                "GITHUB_REF",
+                if is_main == "true" {
+                    "refs/heads/main"
+                } else {
+                    "refs/pull/7/merge"
+                },
+            )
+            .env("WORKFLOW_FILE", ".github/workflows/release.yml")
+            .env_remove("RUN_SHA")
+            .env_remove("BRANCH_HEAD_SHA")
+            .env_remove("HEAD_REF")
+            .env_remove("REQUIRE_REGISTRIES");
         for (key, value) in extra_env {
             command.env(key, value);
         }

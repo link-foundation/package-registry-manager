@@ -1,0 +1,4 @@
+running 1 test
+test ci::workflow_release::status::pipeline_status_script_handles_all_conclusions ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 253 filtered out; finished in 0.59s
