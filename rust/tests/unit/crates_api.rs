@@ -10,7 +10,6 @@ use std::time::Duration;
 
 use anyhow::{bail, Result};
 use browser_commander::BrowserProfile;
-use chrono::{DateTime, Utc};
 use package_registry_manager::automation::expired_cookies;
 use package_registry_manager::browser_options::{parse_import_scope, ImportScope};
 use package_registry_manager::crates_api::{
@@ -26,6 +25,7 @@ use package_registry_manager::sign_in_import::{
 use package_registry_manager::tokens::TokenState;
 use package_registry_manager::Registry;
 use serde_json::{json, Value};
+use time::OffsetDateTime;
 
 use crate::tokens::crate_package;
 
@@ -45,8 +45,8 @@ fn publisher() -> TrustedPublisherPrefill {
     }
 }
 
-fn now() -> DateTime<Utc> {
-    "2026-10-04T12:00:00.000Z".parse().expect("timestamp")
+fn now() -> OffsetDateTime {
+    time::macros::datetime!(2026-10-04 12:00 UTC)
 }
 
 fn me(verified: bool) -> Value {

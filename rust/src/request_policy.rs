@@ -21,12 +21,14 @@ pub fn retry_delay(value: Option<&str>, attempt: u32) -> Duration {
         .map(Duration::from_secs)
         .or_else(|| {
             value
-                .and_then(|value| chrono::DateTime::parse_from_rfc2822(value).ok())
-                .and_then(|until| {
-                    (until.with_timezone(&chrono::Utc) - chrono::Utc::now())
-                        .to_std()
-                        .ok()
+                .and_then(|value| {
+                    time::OffsetDateTime::parse(
+                        value,
+                        &time::format_description::well_known::Rfc2822,
+                    )
+                    .ok()
                 })
+                .and_then(|until| (until - time::OffsetDateTime::now_utc()).try_into().ok())
         })
         .unwrap_or_default();
     Duration::from_secs(1_u64 << attempt.min(10)).max(seconds)

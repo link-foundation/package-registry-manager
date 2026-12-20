@@ -5,108 +5,59 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { test } from "node:test";
 
-function finding(id, name, version) {
-  return { advisory: { id }, package: { name, version } };
-}
+const cookie = {
+  advisory: { id: "RUSTSEC-2026-0594" },
+  package: { name: "cookie", version: "0.16.2", source: "registry+https://github.com/rust-lang/crates.io-index" },
+};
+const report = (list, warnings = {}) => JSON.stringify({
+  vulnerabilities: { found: list.length > 0, count: list.length, list }, warnings,
+});
 
-const sqlite = finding("RUSTSEC-2026-0459", "libsqlite3-sys", "0.38.2");
-const chrono = finding("RUSTSEC-2026-0543", "chrono", "0.4.45");
-const cookie = finding("RUSTSEC-2026-0594", "cookie", "0.16.2");
-
-function auditReport(list, warnings) {
-  return JSON.stringify({
-    vulnerabilities: { found: list.length > 0, count: list.length, list },
-    warnings,
-  });
-}
-
-const baseline = auditReport([sqlite, cookie], { unmaintained: [chrono] });
-
-function runAudit(t, event, report = baseline, status = 1) {
+function audit(t, { event = "push", json = report([cookie]), status = 1, features = [], metadataStatus = 0 } = {}) {
   const bin = mkdtempSync(join(tmpdir(), "prm-audit-test-"));
   t.after(() => rmSync(bin, { recursive: true, force: true }));
-  writeFileSync(
-    join(bin, "cargo"),
-    `#!/usr/bin/env bash
-[[ "$*" == 'audit --file rust/Cargo.lock --deny warnings --json' ]] || exit 42
-[[ "$RUST_LOG" == warn ]] || exit 42
-printf '%s\\n' "$AUDIT_TEST_REPORT"
-exit "$AUDIT_TEST_STATUS"
-`,
-    { mode: 0o755 },
-  );
+  writeFileSync(join(bin, "cargo"), `#!/usr/bin/env bash
+case "$*" in
+  'audit --file rust/Cargo.lock --deny warnings --json')
+    printf '%s\\n' "$REPORT"; exit "$STATUS" ;;
+  'metadata --locked --all-features --format-version 1 --manifest-path rust/Cargo.toml')
+    printf '%s\\n' "$GRAPH"; exit "$GRAPH_STATUS" ;;
+  *) exit 42 ;;
+esac
+`, { mode: 0o755 });
   const result = spawnSync("bash", ["scripts/audit-cargo-lock.sh"], {
-    encoding: "utf8",
+    encoding: "utf8", timeout: 5000,
     env: {
-      ...process.env,
-      PATH: `${bin}${delimiter}${process.env.PATH}`,
-      GITHUB_EVENT_NAME: event,
-      AUDIT_TEST_REPORT: report,
-      AUDIT_TEST_STATUS: String(status),
+      ...process.env, PATH: `${bin}${delimiter}${process.env.PATH}`, GITHUB_EVENT_NAME: event,
+      REPORT: json, STATUS: String(status), GRAPH_STATUS: String(metadataStatus),
+      GRAPH: JSON.stringify({
+        packages: [{ ...cookie.package, id: "old" }, { ...cookie.package, version: "0.18.3", id: "new" }],
+        resolve: { nodes: [{ id: "old", features }, { id: "new", features: ["private"] }] },
+      }),
     },
   });
   assert.ifError(result.error);
   return result;
 }
 
-test("PR audit passes with the exact baseline, including after either fix lands", (t) => {
-  for (const report of [
-    baseline,
-    auditReport([sqlite], {}),
-    auditReport([sqlite, cookie], { unmaintained: [chrono] }),
-    auditReport([], { unmaintained: [chrono] }),
-  ]) {
-    const result = runAudit(t, "pull_request", report);
+test("only the uncompiled private-cookie finding is inapplicable on every event", (t) => {
+  for (const event of ["pull_request", "push", "schedule", "workflow_dispatch"]) {
+    const result = audit(t, { event });
     assert.equal(result.status, 0, result.stderr);
-    assert.ok(result.stdout.includes(report));
-    assert.match(
-      result.stdout,
-      /::warning title=Temporary Cargo audit exception/,
-    );
+    assert.match(result.stdout, /RUSTSEC-2026-0594.*private/);
+    assert.equal(audit(t, { event, features: ["private"] }).status, 1);
   }
 });
 
-test("the default branch, scheduled audits, and manual releases stay strict", (t) => {
-  for (const event of ["push", "schedule", "workflow_dispatch"]) {
-    const result = runAudit(t, event);
-    assert.equal(result.status, 1);
-    assert.match(
-      result.stdout,
-      /::error title=Upgrade Browser Commander.*to crates.io/,
-    );
-    assert.match(
-      result.stdout,
-      /::error title=Upgrade Command Stream.*to crates.io/,
-    );
-    assert.match(
-      result.stdout,
-      /::error title=Upgrade Fantoccini.*cookie 0\.16/,
-    );
-  }
-});
-
-test("additional advisories and changed versions still fail PR audits", (t) => {
-  const additional = finding("RUSTSEC-2026-9999", "other-crate", "1.0.0");
-  for (const report of [
-    auditReport([sqlite, cookie, additional], { unmaintained: [chrono] }),
-    auditReport([sqlite, cookie], {
-      unmaintained: [chrono],
-      unsound: [additional],
-    }),
-    auditReport(
-      [finding("RUSTSEC-2026-0459", "libsqlite3-sys", "0.38.3"), cookie],
-      {},
-    ),
-    auditReport([sqlite, finding("RUSTSEC-2026-0594", "cookie", "0.16.3")], {}),
-  ]) {
-    const result = runAudit(t, "pull_request", report);
-    assert.equal(result.status, 1);
-    assert.doesNotMatch(result.stdout, /Temporary Cargo audit exception/);
-  }
-});
-
-test("audit errors fail closed and a clean strict audit passes", (t) => {
-  assert.equal(runAudit(t, "pull_request", "", 1).status, 1);
-  assert.equal(runAudit(t, "pull_request", baseline, 2).status, 2);
-  assert.equal(runAudit(t, "push", auditReport([], {}), 0).status, 0);
+test("PRs reject stale exceptions, other warnings, tool failures and incomplete evidence", (t) => {
+  for (const options of [
+    { json: report([{ advisory: { id: "RUSTSEC-2026-0459" }, package: { name: "libsqlite3-sys", version: "0.38.2" } }]) },
+    { json: report([cookie], { unmaintained: [{ advisory: { id: "RUSTSEC-2026-0543" } }] }) },
+    { json: report([cookie, cookie]) },
+    { json: report([{ ...cookie, package: { ...cookie.package, version: "0.16.3" } }]) },
+    { json: report([cookie], { yanked: [cookie] }) },
+    { status: 2 }, { metadataStatus: 1 }, { features: null }, { json: "" },
+    { json: "{}", status: 0 }, { status: 0 }, { json: report([]) },
+  ]) assert.notEqual(audit(t, { event: "pull_request", ...options }).status, 0, JSON.stringify(options));
+  assert.equal(audit(t, { json: report([]), status: 0 }).status, 0);
 });

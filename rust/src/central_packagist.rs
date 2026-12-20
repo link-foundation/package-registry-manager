@@ -494,9 +494,9 @@ async fn central_expiry(
     let date = values
         .first()
         .and_then(Value::as_str)
-        .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok());
+        .and_then(|s| crate::timestamps::parse(s).ok());
     if values.len() == 2 && values[0] == values[1] && date.is_some() {
-        json!({"status":"recorded","expires_at":values[0],"expired":date.is_some_and(|d| d <= chrono::Utc::now())})
+        json!({"status":"recorded","expires_at":values[0],"expired":date.is_some_and(|d| d <= time::OffsetDateTime::now_utc())})
     } else {
         json!({"status":"unknown","reason":"existing encrypted token lifetime is unreadable; no expiry was invented"})
     }

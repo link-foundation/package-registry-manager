@@ -1,5 +1,5 @@
 use anyhow::{bail, Result};
-use chrono::{Duration, Utc};
+use time::{Duration, OffsetDateTime};
 
 #[test]
 fn unbounded_token_identifiers_cannot_prove_revocation() {
@@ -47,15 +47,23 @@ fn oidc_and_builtin_credentials_take_precedence() {
 #[test]
 fn rotation_detects_missing_expiring_and_rejected_credentials() {
     let mut state = CredentialMetadata::default();
-    assert!(needs_rotation(&state, Utc::now()));
+    assert!(needs_rotation(&state, OffsetDateTime::now_utc()));
     state.present = true;
-    state.expires_at = Some((Utc::now() + Duration::days(30)).to_rfc3339());
-    assert!(!needs_rotation(&state, Utc::now()));
+    state.expires_at = Some(
+        (OffsetDateTime::now_utc() + Duration::days(30))
+            .format(&time::format_description::well_known::Rfc3339)
+            .unwrap(),
+    );
+    assert!(!needs_rotation(&state, OffsetDateTime::now_utc()));
     state.valid = Some(false);
-    assert!(needs_rotation(&state, Utc::now()));
+    assert!(needs_rotation(&state, OffsetDateTime::now_utc()));
     state.valid = Some(true);
-    state.expires_at = Some((Utc::now() + Duration::days(2)).to_rfc3339());
-    assert!(needs_rotation(&state, Utc::now()));
+    state.expires_at = Some(
+        (OffsetDateTime::now_utc() + Duration::days(2))
+            .format(&time::format_description::well_known::Rfc3339)
+            .unwrap(),
+    );
+    assert!(needs_rotation(&state, OffsetDateTime::now_utc()));
 }
 struct Host {
     calls: Vec<String>,
@@ -68,7 +76,9 @@ impl CredentialAdapter for Host {
         Ok(Credential {
             value: "sensitive".into(),
             id: "new".into(),
-            expires_at: (Utc::now() + Duration::days(30)).to_rfc3339(),
+            expires_at: (OffsetDateTime::now_utc() + Duration::days(30))
+                .format(&time::format_description::well_known::Rfc3339)
+                .unwrap(),
         })
     }
     async fn store(&mut self, credential: &Credential) -> Result<()> {

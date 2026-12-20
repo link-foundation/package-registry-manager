@@ -7,8 +7,8 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 use anyhow::{bail, Result};
-use chrono::NaiveTime;
 use regex::Regex;
+use time::Time;
 
 use crate::auth_urls::{CommandOutput, ANSI_PATTERN};
 
@@ -52,16 +52,16 @@ pub enum LinkKind {
 /// The deadline printed with a sign-in or approval link, such as
 /// "Sign in within about 5 minutes (until 19:05).".
 #[must_use]
-pub fn approval_deadline(kind: LinkKind, now: NaiveTime) -> String {
-    let window = chrono::Duration::from_std(APPROVAL_WINDOW).unwrap_or_default();
-    let (until, _) = now.overflowing_add_signed(window);
+pub fn approval_deadline(kind: LinkKind, now: Time) -> String {
+    let until = now + APPROVAL_WINDOW;
     let action = match kind {
         LinkKind::Login => "Sign in",
         LinkKind::Approve => "Approve",
     };
     format!(
-        "{action} within about 5 minutes (until {}).",
-        until.format("%H:%M")
+        "{action} within about 5 minutes (until {:02}:{:02}).",
+        until.hour(),
+        until.minute()
     )
 }
 

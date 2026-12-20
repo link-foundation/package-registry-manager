@@ -148,8 +148,8 @@ impl Session<'_> {
         if pair["revoked"] == true
             || pair["expires_at"]
                 .as_str()
-                .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
-                .is_some_and(|expiry| expiry <= chrono::Utc::now())
+                .and_then(|s| crate::timestamps::parse(s).ok())
+                .is_some_and(|expiry| expiry <= time::OffsetDateTime::now_utc())
         {
             return Ok(
                 json!({"status":"unverified","reason":"Central returned a revoked or expired token; nothing was stored","stop":true}),

@@ -432,7 +432,10 @@ pub async fn offer_workflow(
     )
     .await?;
     run(repository, "git", &["fetch", "origin", &base], verbose).await?;
-    let branch = format!("prm/publish-jobs-{}", chrono::Utc::now().timestamp_millis());
+    let branch = format!(
+        "prm/publish-jobs-{}",
+        time::OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000
+    );
     let temporary = tempfile::tempdir()?;
     let checkout = temporary.path().join("checkout");
     let checkout_text = checkout.to_string_lossy();
@@ -462,7 +465,10 @@ pub async fn offer_workflow(
         if migration {
             for directory in ["changelog.d","rust/changelog.d","js/changelog.d"] {
                 if fs::symlink_metadata(checkout.join(directory)).is_ok_and(|metadata| metadata.is_dir()) {
-                    files.insert(format!("{directory}/{}_trusted_publishing.md",chrono::Utc::now().format("%Y%m%d_%H%M%S")),"---\nbump: patch\n---\n\n### Changed\n- Publish through GitHub Actions trusted publishing with token secrets retained as fallback.\n".into());
+                    let stamp = time::OffsetDateTime::now_utc().format(time::macros::format_description!(
+                        "[year][month][day]_[hour][minute][second]"
+                    ))?;
+                    files.insert(format!("{directory}/{stamp}_trusted_publishing.md"),"---\nbump: patch\n---\n\n### Changed\n- Publish through GitHub Actions trusted publishing with token secrets retained as fallback.\n".into());
                 }
             }
         }

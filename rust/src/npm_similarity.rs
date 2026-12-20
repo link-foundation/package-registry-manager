@@ -70,7 +70,7 @@ pub async fn free_alternatives(
             .get(format!(
                 "{base}/{}?_={}",
                 npm_name(&candidate),
-                chrono::Utc::now().timestamp_millis()
+                time::OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000
             ))
             .header("Cache-Control", "no-cache, no-store")
             .send()

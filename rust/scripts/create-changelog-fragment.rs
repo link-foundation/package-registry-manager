@@ -8,16 +8,16 @@
 //!
 //! ```cargo
 //! [dependencies]
-//! chrono = "0.4"
+//! time = { version = "0.3.55", features = ["formatting", "macros"] }
 //! getrandom = "0.2"
 //! ```
 
-use chrono::Utc;
 use getrandom::getrandom;
 use std::env;
 use std::fs;
 use std::path::Path;
 use std::process::exit;
+use time::OffsetDateTime;
 
 fn get_arg(name: &str) -> Option<String> {
     let args: Vec<String> = env::args().collect();
@@ -71,7 +71,11 @@ fn get_category(bump_type: &str) -> &'static str {
 }
 
 fn generate_timestamp() -> String {
-    Utc::now().format("%Y%m%d%H%M%S").to_string()
+    OffsetDateTime::now_utc()
+        .format(time::macros::format_description!(
+            "[year][month][day][hour][minute][second]"
+        ))
+        .expect("UTC timestamp")
 }
 
 fn generate_stop_commands_token() -> Result<String, String> {

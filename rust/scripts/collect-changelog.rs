@@ -13,15 +13,15 @@
 //! ```cargo
 //! [dependencies]
 //! regex = "1"
-//! chrono = "0.4"
+//! time = { version = "0.3.55", features = ["formatting", "macros"] }
 //! ```
 
+use regex::Regex;
 use std::env;
 use std::fs;
 use std::path::Path;
 use std::process::exit;
-use chrono::Utc;
-use regex::Regex;
+use time::OffsetDateTime;
 
 const INSERT_MARKER: &str = "<!-- changelog-insert-here -->";
 
@@ -137,7 +137,7 @@ fn collect_fragments(changelog_dir: &str) -> String {
 }
 
 fn update_changelog(changelog_file: &str, version: &str, fragments: &str) {
-    let date_str = Utc::now().format("%Y-%m-%d").to_string();
+    let date_str = OffsetDateTime::now_utc().date().to_string();
     let new_entry = format!("\n## [{}] - {}\n\n{}\n", version, date_str, fragments);
 
     if Path::new(changelog_file).exists() {
@@ -158,7 +158,8 @@ fn update_changelog(changelog_file: &str, version: &str, fragments: &str) {
             }
 
             if let Some(idx) = insert_index {
-                let mut new_lines: Vec<String> = lines[..idx].iter().map(|s| s.to_string()).collect();
+                let mut new_lines: Vec<String> =
+                    lines[..idx].iter().map(|s| s.to_string()).collect();
                 new_lines.push(new_entry.clone());
                 new_lines.extend(lines[idx..].iter().map(|s| s.to_string()));
                 content = new_lines.join("\n");

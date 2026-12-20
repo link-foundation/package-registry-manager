@@ -146,8 +146,8 @@ pub async fn cycle_credential_with(
         if candidate.value.is_empty()
             || candidate.id.is_empty()
             || (!candidate.expires_at.is_empty()
-                && !chrono::DateTime::parse_from_rfc3339(&candidate.expires_at)
-                    .is_ok_and(|date| date > chrono::Utc::now()))
+                && !crate::timestamps::parse(&candidate.expires_at)
+                    .is_ok_and(|date| date > time::OffsetDateTime::now_utc()))
         {
             candidate.value.clear();
             bail!("registry returned no usable credential");

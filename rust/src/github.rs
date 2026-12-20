@@ -307,8 +307,10 @@ async fn github_api(endpoint: &str, cwd: &Path) -> Result<(u16, Value, bool)> {
                 .filter(|_| quota_exhausted)
                 .and_then(|value| value.parse::<i64>().ok())
                 .map_or(0, |reset| {
-                    u64::try_from(reset.saturating_sub(chrono::Utc::now().timestamp()))
-                        .unwrap_or_default()
+                    u64::try_from(
+                        reset.saturating_sub(time::OffsetDateTime::now_utc().unix_timestamp()),
+                    )
+                    .unwrap_or_default()
                 });
             let wait = github_retry_delay(retry_after, attempt)
                 .max(std::time::Duration::from_secs(reset_wait));

@@ -149,7 +149,7 @@ pub async fn run(args: &Args) -> Result<()> {
             &tokens,
             &scan.report.github_owner,
             i64::from(days),
-            chrono::Utc::now(),
+            time::OffsetDateTime::now_utc(),
         )?;
         if matches!(args.command, Commands::Inspect) && matches!(args.format, OutputFormat::Text) {
             let report = ScanReport {

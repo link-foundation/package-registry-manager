@@ -98,7 +98,15 @@ impl Session<'_> {
             let mut next = urls.recv().await;
             while let Some((url, kind)) = next {
                 linked = true;
-                println!("{}", approval_deadline(kind, chrono::Local::now().time()));
+                println!(
+                    "{}",
+                    approval_deadline(
+                        kind,
+                        time::OffsetDateTime::now_local()
+                            .unwrap_or_else(|_| time::OffsetDateTime::now_utc())
+                            .time()
+                    )
+                );
                 if kind == LinkKind::Approve {
                     println!("{TWO_FACTOR_HINT}");
                 }
