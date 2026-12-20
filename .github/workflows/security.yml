@@ -4,12 +4,18 @@ on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   schedule:
     - cron: '0 6 * * 1'
 
 # Keep the workflow read-only unless a job explicitly needs an additional scope.
 permissions:
   contents: read
+
+env:
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: init.defaultBranch
+  GIT_CONFIG_VALUE_0: main
 
 jobs:
   cargo-audit:
@@ -18,7 +24,7 @@ jobs:
     timeout-minutes: 10
     concurrency:
       group: check-${{ github.workflow }}-${{ github.ref }}-cargo-audit
-      cancel-in-progress: true
+      cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -39,13 +45,35 @@ jobs:
         # release ("we shipped a vulnerability") is exactly such a warning.
         run: bash scripts/audit-cargo-lock.sh
 
+  npm-audit:
+    name: npm audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 26
+          package-manager-cache: false
+      - run: npm run audit --prefix js
+      - run: npm audit --prefix .github/secretlint --package-lock-only --audit-level=high
+      - name: Require dependency graph on main
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BASE_SHA: ${{ github.event.before }}
+        run: bash scripts/check-dependency-graph.sh "$BASE_SHA" "$GITHUB_SHA" --require
+
   codeql:
     name: CodeQL (${{ matrix.language }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
     concurrency:
       group: check-${{ github.workflow }}-${{ github.ref }}-codeql-${{ matrix.language }}
-      cancel-in-progress: true
+      cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
     permissions:
       contents: read
       security-events: write
@@ -61,10 +89,24 @@ jobs:
       - uses: github/codeql-action/init@v4
         with:
           languages: ${{ matrix.language }}
+          build-mode: none
+          config-file: ${{ matrix.language == 'rust' && './.github/codeql/codeql-config.yml' || '' }}
+          trap-caching: false
 
-      - uses: github/codeql-action/autobuild@v4
+      - name: Test SARIF gate
+        run: node --test scripts/check-codeql-results.test.mjs
+      - run: mkdir -- "${RUNNER_TEMP}/codeql-interpreter"
 
       - uses: github/codeql-action/analyze@v4
+        env:
+          CODEQL_ACTION_EXTRA_OPTIONS: >-
+            {"database":{"interpret-results":["--logdir=${{ runner.temp }}/codeql-interpreter"]}}
+        with:
+          output: codeql-results
+
+      - name: Reject incomplete analysis and unresolved findings
+        if: ${{ !cancelled() }}
+        run: node scripts/check-codeql-results.mjs codeql-results "${RUNNER_TEMP}/codeql-interpreter"
 
   dependency-review:
     name: Dependency Review
@@ -73,7 +115,7 @@ jobs:
     timeout-minutes: 10
     concurrency:
       group: check-${{ github.workflow }}-${{ github.ref }}-dependency-review
-      cancel-in-progress: true
+      cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
     permissions:
       contents: read
       pull-requests: write
@@ -86,29 +128,15 @@ jobs:
         id: dependency-graph
         env:
           GH_TOKEN: ${{ github.token }}
-          GH_API_URL: ${{ github.api_url }}
-          REPOSITORY: ${{ github.repository }}
-        run: |
-          status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
-            --header "Authorization: Bearer $GH_TOKEN" \
-            --header "Accept: application/vnd.github+json" \
-            --header "X-GitHub-Api-Version: 2022-11-28" \
-            "$GH_API_URL/repos/$REPOSITORY/dependency-graph/sbom")"
-          if [[ "$status" == 200 ]]; then
-            echo "available=true" >> "$GITHUB_OUTPUT"
-          elif [[ "$status" == 404 ]]; then
-            echo "available=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::Dependency review skipped because the repository dependency graph is disabled"
-          else
-            echo "::error::Dependency graph capability check returned HTTP $status"
-            exit 1
-          fi
+          REPO: ${{ github.repository }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: bash scripts/check-dependency-graph.sh "$BASE_SHA" "$HEAD_SHA"
 
       - uses: actions/dependency-review-action@v5
-        if: steps.dependency-graph.outputs.available == 'true'
+        if: steps.dependency-graph.outputs.enabled == 'true'
         with:
           fail-on-severity: high
-          allow-ghsas: GHSA-vfj7-8cjw-p6xm # Mitigated by command-stream; see audit-ignore.txt.
           comment-summary-in-pr: on-failure
 
   # Terminal status gate (issue #156): GitHub reports jobs killed by
@@ -119,6 +147,7 @@ jobs:
     name: Pipeline Status
     needs:
       - cargo-audit
+      - npm-audit
       - codeql
       - dependency-review
     if: ${{ !cancelled() }}

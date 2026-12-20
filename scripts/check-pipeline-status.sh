@@ -11,12 +11,13 @@ VERBOSE="${PIPELINE_STATUS_VERBOSE:-0}"
 trace() { [ "$VERBOSE" = "1" ] && echo "[pipeline-status] $*" >&2 || true; }
 
 run_is_superseded() {
-  local head="${BRANCH_HEAD_SHA:-}"
+  local head="${BRANCH_HEAD_SHA:-}" ref="refs/heads/${BRANCH_NAME}"
+  if [[ "${GITHUB_REF:-}" == refs/pull/*/merge ]]; then ref="$GITHUB_REF"; fi
   if [ -z "${RUN_SHA:-}" ]; then
     echo "RUN_SHA is unset; cannot prove this run was superseded." >&2; return 1
   fi
   if [ -z "$head" ]; then
-    head="$(git ls-remote "$GIT_REMOTE" "refs/heads/${BRANCH_NAME}" 2>/dev/null | awk 'NR == 1 { print $1 }')"
+    head="$(git ls-remote "$GIT_REMOTE" "$ref" 2>/dev/null | awk 'NR == 1 { print $1 }')"
   fi
   if [ -z "$head" ]; then
     echo "Could not resolve the head of ${BRANCH_NAME}; cannot prove this run was superseded." >&2; return 1
@@ -105,7 +106,7 @@ if [ -n "$cancelled" ]; then
   done < <(classify_cancellations "$cancelled_lines" "$superseded")
   superseded_jobs="$(join_names "$superseded_lines")"; overrun_jobs="$(join_names "$overrun_lines")"
   if [ -n "$superseded_jobs" ]; then
-    echo "::warning title=Cancelled jobs in a superseded run::${superseded_jobs}. These jobs set cancel-in-progress: true, so their cancellation is explained."
+    echo "::notice title=Cancelled jobs in a superseded run::${superseded_jobs}. These jobs set cancel-in-progress: true, so their cancellation is explained."
   fi
   if [ -n "$overrun_jobs" ]; then
     echo "::error title=Pipeline has cancelled jobs::${overrun_jobs}. No supersede accounts for these cancellations; inspect each for 'has exceeded the maximum execution time'."

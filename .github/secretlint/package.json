@@ -1,0 +1,11 @@
+{
+  "private": true,
+  "description": "Locked CI credential scanner",
+  "devDependencies": {
+    "@secretlint/core": "14.1.0",
+    "@secretlint/source-creator": "14.1.0"
+  },
+  "engines": {
+    "node": ">=26.13.1"
+  }
+}

@@ -209,7 +209,7 @@ fn security_workflow_scans_rust_javascript_actions_and_pull_request_dependencies
     assert!(codeql.contains("language: [rust, javascript-typescript, actions]"));
     assert!(codeql.contains("uses: github/codeql-action/init@v4"));
     assert!(codeql.contains("languages: ${{ matrix.language }}"));
-    assert!(codeql.contains("uses: github/codeql-action/autobuild@v4"));
+    assert!(codeql.contains("build-mode: none"));
     assert!(codeql.contains("uses: github/codeql-action/analyze@v4"));
 
     let dependency_review = job_block(&workflow, "dependency-review");
@@ -217,10 +217,10 @@ fn security_workflow_scans_rust_javascript_actions_and_pull_request_dependencies
     assert!(dependency_review.contains("timeout-minutes: 10"));
     assert!(dependency_review.contains("pull-requests: write"));
     let graph_check = step_block(dependency_review, "Check dependency graph availability");
-    assert!(graph_check.contains("/dependency-graph/sbom"));
-    assert!(graph_check.contains("available=true"));
+    assert!(graph_check.contains("bash scripts/check-dependency-graph.sh"));
+    assert!(graph_check.contains("github.event.pull_request.head.sha"));
     assert!(dependency_review.contains("uses: actions/dependency-review-action@v5"));
-    assert!(dependency_review.contains("if: steps.dependency-graph.outputs.available == 'true'"));
+    assert!(dependency_review.contains("if: steps.dependency-graph.outputs.enabled == 'true'"));
     assert!(dependency_review.contains("fail-on-severity: high"));
     assert!(dependency_review.contains("comment-summary-in-pr: on-failure"));
 }
@@ -271,7 +271,7 @@ fn links_workflow_checks_documentation_with_archive_fallback() {
 
     let link_checker = job_block(&workflow, "link-checker");
     assert!(link_checker.contains("timeout-minutes: 10"));
-    assert!(link_checker.contains("cancel-in-progress: true"));
+    assert!(link_checker.contains("cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}"));
     assert!(link_checker.contains("uses: lycheeverse/lychee-action@v2"));
     assert!(link_checker.contains("node --test scripts/check-web-archive.test.mjs"));
     assert!(link_checker.contains("node --test scripts/recheck-broken-links.test.mjs"));

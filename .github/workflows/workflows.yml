@@ -5,11 +5,17 @@ on:
     branches: [main]
     paths: ['.github/**']
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths: ['.github/**']
 
 # Keep the workflow read-only unless a job explicitly needs an additional scope.
 permissions:
   contents: read
+
+env:
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: init.defaultBranch
+  GIT_CONFIG_VALUE_0: main
 
 jobs:
   actionlint:
@@ -18,7 +24,7 @@ jobs:
     timeout-minutes: 10
     concurrency:
       group: check-${{ github.workflow }}-${{ github.ref }}-actionlint
-      cancel-in-progress: true
+      cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -51,7 +57,7 @@ jobs:
       contents: read
     concurrency:
       group: check-${{ github.workflow }}-${{ github.ref }}-zizmor
-      cancel-in-progress: true
+      cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
     steps:
       - uses: actions/checkout@v6
         with:

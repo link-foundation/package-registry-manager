@@ -108,7 +108,7 @@ else
   echo "::endgroup::"
 
   echo "::group::npm ci"
-  npm ci --ignore-scripts --prefix js || status=1
+  npm ci --engine-strict --ignore-scripts --prefix js || status=1
   echo "::endgroup::"
 
   echo "::group::npm check and test"
