@@ -8,10 +8,10 @@ from pathlib import Path
 
 output = Path("dev/log/issues/130/pulls/131")
 runs = []
-for log in sorted(Path("ci-logs").glob("[0-9]*.log")):
+logs = Path("ci-logs")
+for log in sorted([*logs.glob("[0-9]*.log"), *logs.glob("job-*.log")]):
     if not log.stat().st_size:
         continue
-    metadata = json.loads(log.with_suffix(".json").read_text())
     lines = []
     with log.open() as stream:
         while chunk := list(islice(stream, 1500)):
@@ -47,6 +47,9 @@ for log in sorted(Path("ci-logs").glob("[0-9]*.log")):
         (output / f"{log.stem}.{first + 1:05d}.log.gz").write_bytes(compressed)
 
     archive(0, len(lines))
+    if log.stem.startswith("job-"):
+        continue
+    metadata = json.loads(log.with_suffix(".json").read_text())
     runs.append(
         dict(
             id=log.stem,

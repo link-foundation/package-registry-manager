@@ -28,11 +28,11 @@ pub fn render(command: &CommandSpec) -> String {
         .join(" ")
 }
 
-pub(crate) fn is_yes(answer: &str) -> bool {
+pub fn is_yes(answer: &str) -> bool {
     matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes")
 }
 
-pub(crate) fn prompt(message: &str) -> Result<String> {
+pub fn prompt(message: &str) -> Result<String> {
     eprint!("{message}");
     io::stderr().flush()?;
     let mut answer = String::new();

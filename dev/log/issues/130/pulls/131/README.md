@@ -21,6 +21,7 @@ All December dates below are in 2026 UTC. Line numbers use the concatenated logs
 | 10:59 · 50616359250 and 12:31 · 50625474730 | Desktop and upstream checks passed. Neither proves RustSec applicability or registry readiness. | Retain native builds and upstream checks. Protect writers across workflows. |
 | 18:01 · 50660327832, 50660327842, 50660327893, 50660327938 | The draft passed Security despite main's failures. Desktop was cancelled. A synthetic merge SHA compared to a branch SHA can misclassify current runs as superseded. | Compare PR head to its pull ref, parse the actual event action, and test that a current or unevaluable cancellation fails. |
 | 18:18 · [50662214154](https://github.com/link-foundation/package-registry-manager/actions/runs/50662214154) | The first strict install exposed cached Node 26.13.1 (job 156329565256, 174 and 196–203, [excerpt](node-engine.txt)). | Require ^26.14.0 for installation, check the locked browser engine and test on the existing compatibility runtimes. |
+| 18:27 · job 156329564975 | Clippy rejected four redundant pub(crate) declarations inside private modules at lines 1283–1329. The Rust test suites passed. | Keep the modules private and preserve the original setup re-export boundary. Run Clippy on the merge. The four job-prefixed archives include this log and the three Ubuntu install failures. |
 
 ## Dependency decisions
 
