@@ -310,3 +310,98 @@ test("selected Firefox executable resolves Windows catalogue paths without readi
   );
   assert.equal(executable, "D:\\Programs\\LibreWolf\\librewolf.exe");
 });
+
+test("two setup batches share a dedicated browser and check the saved session once per batch", async (t) => {
+  const { executePlans } = await import("../src/setup-batch.mjs");
+  const profile = await mkdtemp(path.join(os.tmpdir(), "prm-slot-"));
+  t.after(() => rm(profile, { recursive: true, force: true }));
+  const tabs = new Set();
+  const events = [];
+  const context = {
+    pages: () => [...tabs],
+    newPage(url = "about:blank") {
+      const tab = {
+        context: () => context,
+        url: () => url,
+        goto(target) {
+          assert.notEqual(target, "about:blank");
+          events.push("goto");
+          url = target;
+        },
+        close: () => tabs.delete(tab),
+        evaluate() {
+          events.push("me");
+          return {
+            status: 200,
+            body: { user: { login: "maintainer", email_verified: true } },
+          };
+        },
+      };
+      tabs.add(tab);
+      return tab;
+    },
+  };
+  let endpoint;
+  const connection = () => ({
+    page: context.newPage(),
+    detach() {
+      assert.deepEqual(
+        context.pages().map((tab) => tab.url()),
+        ["https://crates.io/"],
+      );
+      events.push("detach");
+    },
+  });
+  const deps = {
+    runningEndpoint: () => endpoint,
+    launchRealBrowser() {
+      events.push("launch");
+      endpoint = "ws://127.0.0.1:1234/devtools/browser/mock";
+      return connection();
+    },
+    connectBrowser({ wsEndpoint }) {
+      assert.equal(wsEndpoint, endpoint);
+      events.push("attach");
+      return connection();
+    },
+  };
+  for (let i = 0; i < 2; i++) {
+    await executePlans(
+      ["one", "two"].map((name) => ({
+        mode: "attach",
+        registry: "crates-io",
+        repository: {
+          root: profile,
+          github_owner: "org",
+          github_repository: name,
+        },
+        package: { name, publishable: true, manifest: "Cargo.toml" },
+        steps: [{ id: "crates-sign-in", kind: "api", title: name }],
+      })),
+      {
+        execute: true,
+        repository: profile,
+        browserProfile: profile,
+        browserOptions: {
+          ...parseBrowserOptions({ channel: "chrome" }),
+          keepOpen: true,
+        },
+        connectAutomation: (options) => connectAutomation(options, deps),
+        prompt: () => assert.fail("unexpected import"),
+      },
+    );
+  }
+  assert.deepEqual(events, [
+    "launch",
+    "goto",
+    "goto",
+    "me",
+    "goto",
+    "detach",
+    "attach",
+    "goto",
+    "me",
+    "goto",
+    "detach",
+  ]);
+});

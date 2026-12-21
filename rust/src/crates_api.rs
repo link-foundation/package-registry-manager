@@ -268,6 +268,73 @@ pub async fn sign_in(
     Ok(session)
 }
 
+/// Collect all pages of authenticated settings. Never interpret a failed GET as an empty list.
+#[allow(clippy::future_not_send)]
+pub(crate) async fn settings(
+    crate_name: &str,
+    mut evaluate: impl AsyncFnMut(String) -> Result<Value>,
+) -> Result<Vec<crate::model::PublisherIdentity>> {
+    let mut publishers = Vec::new();
+    let mut query = format!(
+        "?crate={}",
+        crate::registry_state::encode_uri_component(crate_name)
+    );
+    let mut seen = std::collections::BTreeSet::new();
+    while !query.is_empty() {
+        if !query.starts_with('?') || seen.len() >= 100 || !seen.insert(query.clone()) {
+            bail!("invalid crates.io publisher pagination");
+        }
+        let response = evaluate(page_fetch_script(
+            "GET",
+            &format!("/api/v1/trusted_publishing/github_configs{query}"),
+            None,
+        ))
+        .await?;
+        if response["status"] != 200 || !response["body"]["github_configs"].is_array() {
+            bail!("could not read crates.io trusted publishers");
+        }
+        publishers.extend(crate::repository_identity::publisher_identities(
+            &response["body"],
+        ));
+        response["body"]["meta"]["next_page"]
+            .as_str()
+            .unwrap_or_default()
+            .clone_into(&mut query);
+    }
+    Ok(publishers)
+}
+
+#[allow(clippy::future_not_send)]
+async fn configured(
+    host: &mut impl CratesHost,
+    name: &str,
+    publisher: &TrustedPublisherPrefill,
+) -> Result<bool> {
+    Ok(
+        settings(name, async |script: String| host.evaluate(&script).await)
+            .await?
+            .iter()
+            .any(|entry| crate::repository_identity::publisher_matches(entry, publisher)),
+    )
+}
+
+#[allow(clippy::future_not_send)]
+async fn confirm(
+    host: &mut impl CratesHost,
+    name: &str,
+    publisher: &TrustedPublisherPrefill,
+    status: u16,
+    body: &Value,
+) -> Result<bool> {
+    if !report_attach(status, body) {
+        return Ok(false);
+    }
+    if !configured(host, name, publisher).await? {
+        bail!("crates.io did not return the requested publisher after attachment");
+    }
+    Ok(true)
+}
+
 /// Attaches the trusted publisher with the page's session cookie, for a crate
 /// that already exists or when the token could not. Returns whether it worked.
 #[allow(clippy::future_not_send)] // The browser adapter is intentionally !Sync.
@@ -276,6 +343,9 @@ pub async fn attach_with_session(
     crate_name: &str,
     publisher: &TrustedPublisherPrefill,
 ) -> Result<bool> {
+    if configured(host, crate_name, publisher).await? {
+        return Ok(true);
+    }
     let answer = host
         .evaluate(&page_fetch_script(
             "POST",
@@ -283,10 +353,14 @@ pub async fn attach_with_session(
             Some(&github_config_request(crate_name, publisher)),
         ))
         .await?;
-    Ok(report_attach(
+    confirm(
+        host,
+        crate_name,
+        publisher,
         u16::try_from(answer["status"].as_u64().unwrap_or_default()).unwrap_or_default(),
         &answer["body"],
-    ))
+    )
+    .await
 }
 
 fn report_attach(status: u16, body: &Value) -> bool {
@@ -361,6 +435,9 @@ async fn publish_and_attach(
     let Some(publisher) = publisher else {
         return Ok(false);
     };
+    if configured(host, crate_name, publisher).await? {
+        return Ok(true);
+    }
     let (status, body) = host
         .token_call(
             "POST",
@@ -369,7 +446,7 @@ async fn publish_and_attach(
             Some(&github_config_request(crate_name, publisher)),
         )
         .await;
-    Ok(report_attach(status, &body))
+    confirm(host, crate_name, publisher, status, &body).await
 }
 
 /// Revokes the token with `DELETE /api/v1/tokens/current`, falls back to the
@@ -412,4 +489,54 @@ async fn revoke(host: &mut impl CratesHost, secret: &Secret, token_id: &Value) -
             "the first-publish token still authenticates on crates.io; revoke it at {CRATES_TOKENS_URL}"
         ),
     }
+}
+
+/// Check current settings once per published crate using a dedicated session.
+#[allow(clippy::future_not_send)]
+pub async fn verify_inspection(
+    inspection: &mut crate::model::Inspection,
+    browser: &crate::browser_options::BrowserOptions,
+    profile: &Path,
+    verbose: bool,
+) -> Result<()> {
+    let mut packages = inspection
+        .packages
+        .iter_mut()
+        .filter(|p| {
+            p.registry == crate::model::Registry::CratesIo && p.exists_on_registry == Some(true)
+        })
+        .peekable();
+    if packages.peek().is_none() {
+        return Ok(());
+    }
+    let mut page =
+        crate::automation::Automation::connect(browser, profile, verbose, &["crates.io"]).await?;
+    let result = async {
+        page.goto(CRATES_IO_URL).await?;
+        let mut cache = BTreeMap::new();
+        for package in packages {
+            let entries = match cache.entry(package.name.clone()) {
+                std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
+                std::collections::btree_map::Entry::Vacant(entry) => entry.insert(
+                    settings(&package.name, async |script: String| {
+                        page.evaluate(&script).await
+                    })
+                    .await?,
+                ),
+            };
+            package.configured_publishers = Some(entries.clone());
+            package.publisher_settings_reason = None;
+            let urls = package.manifest_urls.clone();
+            crate::repository_identity::compare_repositories(
+                package,
+                &inspection.repository,
+                &urls,
+            );
+            crate::repository_identity::verify_publisher_settings(package, &inspection.repository);
+        }
+        anyhow::Ok(())
+    }
+    .await;
+    page.close().await;
+    result
 }

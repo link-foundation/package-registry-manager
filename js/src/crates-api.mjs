@@ -4,6 +4,10 @@
 // child process, used to attach the trusted publisher, then revoked and the
 // revocation verified. The token never reaches the DOM, the terminal, the
 // clipboard, or cargo's credentials file.
+import {
+  publisherIdentities,
+  publisherMatches,
+} from "./repository-identity.mjs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 
@@ -209,11 +213,56 @@ async function tokenCall(base, token, method, apiPath, body, options) {
   }
 }
 
+/** Read complete authenticated settings, including later pages. */
+export async function readCratesPublishers(page, crate) {
+  const publishers = [];
+  let query = `?crate=${encodeURIComponent(crate)}`;
+  const seen = new Set();
+  while (query) {
+    if (!query.startsWith("?") || seen.has(query) || seen.size >= 100) {
+      throw new Error("invalid crates.io publisher pagination");
+    }
+    seen.add(query);
+    const response = await page.evaluate(
+      pageFetchScript(
+        "GET",
+        `/api/v1/trusted_publishing/github_configs${query}`,
+      ),
+    );
+    if (
+      response.status !== 200 ||
+      !Array.isArray(response.body?.github_configs)
+    ) {
+      throw new Error("could not read crates.io trusted publishers");
+    }
+    publishers.push(...publisherIdentities(response.body));
+    query = response.body.meta?.next_page;
+  }
+  return publishers;
+}
+
+async function configured(page, crate, publisher) {
+  const settings = await readCratesPublishers(page, crate);
+  return settings.some((entry) => publisherMatches(entry, publisher));
+}
+
+async function confirmStored(page, crate, publisher) {
+  if (!(await configured(page, crate, publisher))) {
+    throw new Error(
+      "crates.io did not return the requested publisher after attachment",
+    );
+  }
+  return true;
+}
+
 /**
  * Attaches the trusted publisher with the page's session cookie, for a crate
  * that already exists or when the token could not. Returns whether it worked.
  */
 export async function attachWithSession(page, crate, publisher) {
+  if (await configured(page, crate, publisher)) {
+    return true;
+  }
   const { status, body } = await page.evaluate(
     pageFetchScript(
       "POST",
@@ -221,7 +270,7 @@ export async function attachWithSession(page, crate, publisher) {
       githubConfigRequest(crate, publisher),
     ),
   );
-  return reportAttach(status, body);
+  return reportAttach(status, body) && confirmStored(page, crate, publisher);
 }
 
 function reportAttach(status, body) {
@@ -275,7 +324,9 @@ export async function firstPublish({
       throw new Error(`cargo exited with status ${result.code}`);
     }
     await waitForRegistry();
-    if (publisher) {
+    if (publisher && (await configured(page, crate, publisher))) {
+      attached = true;
+    } else if (publisher) {
       const answer = await tokenCall(
         base,
         secret.token,
@@ -284,7 +335,9 @@ export async function firstPublish({
         githubConfigRequest(crate, publisher),
         options,
       );
-      attached = reportAttach(answer.status, answer.body);
+      attached =
+        reportAttach(answer.status, answer.body) &&
+        (await confirmStored(page, crate, publisher));
     }
   } catch (error) {
     failure = error;
@@ -362,7 +415,10 @@ export async function runCratesApiStep(session, step) {
   switch (step.id) {
     case "crates-sign-in": {
       await page.goto(CRATES_IO_URL);
-      const saved = await readSession(page);
+      const saved = options.reads?.get(page) ?? (await readSession(page));
+      if (saved.signedIn && saved.emailVerified) {
+        options.reads?.set(page, saved);
+      }
       if (!saved.signedIn || !saved.emailVerified) {
         page = await session.visiblePage();
       }
@@ -373,7 +429,10 @@ export async function runCratesApiStep(session, step) {
           page = await session.automatedPage();
         }
       }
-      await signIn(page, options);
+      if (!saved.signedIn || !saved.emailVerified) {
+        const verified = await signIn(page, options);
+        options.reads?.set(page, verified);
+      }
       console.log(
         "Using your crates.io session to register trusted publishers; no action needed while API requests run.",
       );

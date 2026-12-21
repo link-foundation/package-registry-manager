@@ -157,6 +157,24 @@ pub fn inspect_manifest_repositories(inspection: &mut Inspection) {
         else {
             continue;
         };
+        let readme = Path::new(&inspection.repository.root)
+            .join(&package.manifest)
+            .with_file_name("README.md");
+        if contents.contains("-ai-driven-development-pipeline-template")
+            || std::fs::read_to_string(readme).is_ok_and(|text| {
+                text.lines().any(|line| {
+                    line.trim() == "# my-package"
+                        || (line.starts_with("# ")
+                            && line
+                                .trim()
+                                .ends_with("-ai-driven-development-pipeline-template"))
+                })
+            })
+        {
+            package
+                .audit
+                .insert("template_manifest".into(), Value::Bool(true));
+        }
         let urls = manifest_urls(&contents, &package.manifest);
         compare_repositories(package, &inspection.repository, &urls);
         if package
@@ -314,7 +332,7 @@ pub(crate) fn verify_publisher_settings(package: &mut Package, repository: &Repo
     if !matches!(
         package.registry,
         Registry::Npm | Registry::CratesIo | Registry::PyPi
-    ) || (!trusted && package.registry != Registry::Npm)
+    ) || (!trusted && package.registry == Registry::PyPi)
     {
         return;
     }
@@ -336,9 +354,14 @@ pub(crate) fn verify_publisher_settings(package: &mut Package, repository: &Repo
                     .any(|publisher| publisher_matches(publisher, &expected))
             });
     // A token-first npm release may already have the requested trust attached.
-    package.publisher_settings_verified = (trusted || verified).then_some(verified);
+    let known = package
+        .configured_publishers
+        .as_ref()
+        .is_some_and(|items| trusted || !items.is_empty())
+        || package.registry == Registry::PyPi;
+    package.publisher_settings_verified = known.then_some(verified);
     package.warnings.retain(|warning| warning != WARNING);
-    if trusted && !verified {
+    if known && !verified {
         package.warnings.push(WARNING.into());
     }
 }

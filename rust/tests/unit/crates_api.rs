@@ -98,6 +98,22 @@ impl CratesHost for FakeHost {
 
     async fn evaluate(&mut self, script: &str) -> Result<Value> {
         self.scripts.push(script.to_owned());
+        if script.contains("github_configs?crate=demo") {
+            let stored = self.calls.iter().any(|call| call.starts_with("POST "))
+                || self
+                    .scripts
+                    .iter()
+                    .any(|line| line.contains("github_configs") && line.contains("POST"));
+            let configs = if stored {
+                json!([github_config_request("demo", &publisher())["github_config"]])
+            } else {
+                json!([])
+            };
+            return Ok(json!({"status":200,"body":{"github_configs":configs}}));
+        }
+        if script.contains("github_configs") && script.contains("POST") {
+            return Ok(json!({"status":201}));
+        }
         if script == LOGIN_CLICK_SCRIPT {
             self.clicked = true;
             return Ok(json!(true));
@@ -227,7 +243,14 @@ async fn creates_the_token_in_the_page_hands_it_only_to_publish_attaches_revokes
         .expect("first publish");
     assert!(attached);
     assert_eq!(
-        host.scripts,
+        host.scripts
+            .iter()
+            .filter(|line| line.contains("github_configs?crate=demo"))
+            .count(),
+        2
+    );
+    assert_eq!(
+        host.scripts[..1],
         [page_fetch_script(
             "PUT",
             "/api/v1/me/tokens",
@@ -595,4 +618,25 @@ fn never_prints_the_token() {
     );
     assert!(!stdout.contains(TOKEN), "the token was printed: {stdout}");
     assert!(!stderr.contains(TOKEN), "the token was printed: {stderr}");
+}
+
+#[tokio::test]
+async fn authenticated_readback_prevents_duplicate_posts() {
+    let mut host = FakeHost::new();
+    for _ in 0..2 {
+        assert!(package_registry_manager::crates_api::attach_with_session(
+            &mut host,
+            "demo",
+            &publisher()
+        )
+        .await
+        .unwrap());
+    }
+    assert_eq!(
+        host.scripts
+            .iter()
+            .filter(|script| script.contains("POST"))
+            .count(),
+        1
+    );
 }

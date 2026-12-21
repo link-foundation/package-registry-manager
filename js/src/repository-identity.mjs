@@ -158,6 +158,22 @@ export async function inspectManifestRepositories(inspection) {
     if (contents === null) {
       continue;
     }
+    const readme = await readFile(
+      path.join(
+        inspection.repository.root,
+        path.dirname(packageInfo.manifest),
+        "README.md",
+      ),
+      "utf8",
+    ).catch(() => "");
+    if (
+      /[-\w]+-ai-driven-development-pipeline-template/i.test(contents) ||
+      /^#\s+(?:my-package|[\w-]+-ai-driven-development-pipeline-template)\s*$/im.test(
+        readme,
+      )
+    ) {
+      packageInfo.template_manifest = true;
+    }
     const urls = manifestUrls(contents, packageInfo.manifest);
     compareRepositories(packageInfo, inspection.repository, {
       ...packageInfo,
@@ -176,6 +192,17 @@ export async function inspectManifestRepositories(inspection) {
 
 /** Run read-only identity queries without opening a browser or exposing auth output. */
 export async function identityCommand(program, args, options = {}) {
+  const cache = options.probeReads;
+  if (cache) {
+    const key = JSON.stringify([options.repository, program, args]);
+    if (!cache.has(key)) {
+      cache.set(
+        key,
+        identityCommand(program, args, { ...options, probeReads: undefined }),
+      );
+    }
+    return cache.get(key);
+  }
   if (options.runIdentity) {
     return options.runIdentity(program, args);
   }
@@ -321,7 +348,7 @@ export function verifyPublisherSettings(item, repository) {
   );
   // A token-first npm release may already have the requested trust attached.
   // Missing settings alone still call for attach, not removal.
-  if (!item.trusted_publishing && item.registry !== "npm") {
+  if (!item.trusted_publishing && item.registry === "pypi") {
     return;
   }
   if (item.warnings) {
@@ -332,7 +359,12 @@ export function verifyPublisherSettings(item, repository) {
       delete item.warnings;
     }
   }
-  if (!item.trusted_publishing && !verified) {
+  if (
+    (item.registry !== "pypi" && !item.configured_publishers) ||
+    (!item.trusted_publishing &&
+      !verified &&
+      !item.configured_publishers?.length)
+  ) {
     delete item.publisher_settings_verified;
     return;
   }

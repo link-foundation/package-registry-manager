@@ -131,9 +131,6 @@ async function browserSocket(port) {
 
 /** A recorded WebSocket ID prevents attaching to a different browser on a reused port. */
 export async function runningEndpoint(profile, configuredPort) {
-  if (configuredPort) {
-    return browserSocket(configuredPort);
-  }
   const recorded = await readFile(path.join(profile, ENDPOINT_FILE), "utf8")
     .then((value) => value.trim())
     .catch(() => "");
@@ -146,14 +143,37 @@ export async function runningEndpoint(profile, configuredPort) {
   );
   for (const endpoint of [recorded, `ws://127.0.0.1:${port}${target}`]) {
     const match = BROWSER_SOCKET.exec(endpoint);
-    if (match && (await browserSocket(Number(match[1]))) === endpoint) {
+    if (
+      match &&
+      (!configuredPort || configuredPort === Number(match[1])) &&
+      (await browserSocket(Number(match[1]))) === endpoint
+    ) {
       return endpoint;
     }
   }
   // Chromium only writes DevToolsActivePort when it chooses the port itself.
   // Older CLI versions and external fixed-port launches leave neither file.
   const active = await processPort(profile).catch(() => undefined);
-  return active ? browserSocket(active) : undefined;
+  if (recorded) {
+    await forgetEndpoint(profile, Number(BROWSER_SOCKET.exec(recorded)?.[1]));
+  }
+  return active && (!configuredPort || configuredPort === active)
+    ? browserSocket(active)
+    : undefined;
+}
+
+export async function forgetEndpoint(profile, port) {
+  if (!port) {
+    return;
+  }
+  const target = path.join(profile, ENDPOINT_FILE);
+  const recorded = await readFile(target, "utf8").catch(() => "");
+  if (
+    Number(BROWSER_SOCKET.exec(recorded.trim())?.[1]) === port &&
+    (await browserSocket(port)) !== recorded.trim()
+  ) {
+    await rm(target, { force: true });
+  }
 }
 
 export async function rememberEndpoint(profile, port) {

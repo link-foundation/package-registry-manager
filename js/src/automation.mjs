@@ -12,6 +12,7 @@ import {
 import { connectWebDriverAutomation } from "./webdriver-automation.mjs";
 import {
   configuredCdpPort,
+  forgetEndpoint,
   isNpmPage,
   rememberEndpoint,
   runningEndpoint,
@@ -132,11 +133,17 @@ export function isSamePage(candidate, page) {
  * would otherwise accumulate across runs.
  */
 export async function closeExtraPages(page) {
-  const pages = page?.context?.()?.pages?.() ?? [];
+  const pages = [...(page?.context?.()?.pages?.() ?? [])];
   const hasWorkingPage = pages.includes(page);
+  let kept = false;
   let closed = 0;
   for (const candidate of pages) {
-    if (hasWorkingPage ? candidate === page : isSamePage(candidate, page)) {
+    if (
+      !kept &&
+      candidate.url?.() !== "about:blank" &&
+      (hasWorkingPage ? candidate === page : isSamePage(candidate, page))
+    ) {
+      kept = true;
       continue;
     }
     try {
@@ -190,6 +197,15 @@ export async function connectAutomation(
   { browser, profile, verbose = false, domains = [], headless = false },
   dependencies = {},
 ) {
+  if (browser.keepOpen) {
+    if (
+      browser.attach ||
+      findBrowserSource(browser.channel)?.controlProtocol !== "cdp"
+    ) {
+      throw new Error("--keep-browser-open needs a dedicated Chromium profile");
+    }
+    headless = false;
+  }
   if (browser.attach?.mode === "extension") {
     return connectExtension();
   }
@@ -200,6 +216,9 @@ export async function connectAutomation(
     );
   }
   const options = launchOptions(browser, profile, verbose, domains, headless);
+  options.args = [
+    domains.length ? `https://${domains[0]}/` : "chrome://version/",
+  ];
   let endpoint;
   if (!browser.attach) {
     assertDedicatedProfile(profile);
@@ -218,9 +237,35 @@ export async function connectAutomation(
         verbose,
       })
     : await (dependencies.launchRealBrowser ?? launchRealBrowser)(options);
-  const close = () => (endpoint ? connection.detach() : connection.close());
   let page = connection.page;
+  const context = page.context();
+  async function selectRealPage() {
+    if (page.url?.() === "about:blank") {
+      const existing = context
+        .pages()
+        .find((tab) => tab.url() !== "about:blank");
+      page = existing ?? (await context.newPage());
+      if (!existing) {
+        await page.goto(options.args[0]);
+      }
+    }
+  }
+  let closing;
+  const close = () =>
+    (closing ??= (async () => {
+      if (endpoint || browser.keepOpen) {
+        if (page?.url?.() === "about:blank") {
+          await closeExtraPages(page);
+        }
+        return connection.detach({ page: page ?? undefined });
+      }
+      await connection.close();
+      if (!browser.attach) {
+        await forgetEndpoint(profile, connection.remoteDebuggingPort);
+      }
+    })());
   try {
+    await selectRealPage();
     if (endpoint) {
       page = await reuseNpmPage(page);
       // A dedicated profile may keep tabs from an interrupted run; leave one.
@@ -240,6 +285,7 @@ export async function connectAutomation(
       await closeExtraPages(page);
     }
   } catch (error) {
+    await closeExtraPages(page).catch(() => {});
     await close();
     throw error;
   }
@@ -249,13 +295,29 @@ export async function connectAutomation(
   return {
     headless,
     reused: Boolean(endpoint),
-    goto: (url) => page.goto(url),
+    async goto(url) {
+      if (url === "about:blank") {
+        throw new Error("A real target URL is required");
+      }
+      if (!page || page.isClosed?.()) {
+        page = await context.newPage();
+      }
+      try {
+        return await page.goto(url);
+      } finally {
+        if (page.url?.() === "about:blank") {
+          await page.close().catch(() => {});
+        }
+      }
+    },
     click: (selector, options) => page.click(selector, options),
     pid: () => connection.pid?.(),
     evaluate: (script) => page.evaluate(script),
-    url: () => page.url(),
-    pages: () => page.context().pages(),
-    closed: () => Boolean(page.isClosed?.()),
+    url: () => page?.url() ?? "",
+    pages: () => context.pages(),
+    closed: () =>
+      context.browser?.()?.isConnected?.() === false ||
+      Boolean(page?.isClosed?.()),
     // A text-only Links Notation snapshot, for diagnosing a page that will not
     // progress without a screenshot.
     snapshot: (options = {}) => {
@@ -273,27 +335,23 @@ export async function connectAutomation(
       );
     },
     async closePage() {
-      // Keep the single tab and its browser; blank it so the next sign-in
-      // link reuses the same tab instead of piling up tabs per attempt.
-      if (typeof page.goto !== "function") {
-        return;
-      }
-      await page.goto("about:blank").catch(() => {});
-      await page.bringToFront?.().catch(() => {});
+      const previous = page;
+      page = null;
+      await previous?.close();
     },
     close,
     async addCookies(cookies) {
       if (cookies.length === 0) {
         return;
       }
-      await page.context().addCookies(cookies);
+      await context.addCookies(cookies);
     },
     async clearCookies(names) {
       for (const name of names) {
         const escaped = name.replaceAll(".", "\\.");
-        await page
-          .context()
-          .clearCookies({ domain: new RegExp(`(?:^|\\.)${escaped}$`) });
+        await context.clearCookies({
+          domain: new RegExp(`(?:^|\\.)${escaped}$`),
+        });
       }
     },
   };

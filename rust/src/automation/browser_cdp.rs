@@ -40,7 +40,7 @@ impl Drop for ConnectionHandler {
 }
 
 impl AttachedBrowser {
-    async fn connect(socket: String, tab: Option<&Tab>) -> Result<Self> {
+    async fn connect(socket: String, tab: Option<&Tab>, start: &str) -> Result<Self> {
         let (mut browser, mut events) = Browser::connect(socket).await?;
         let handler = ConnectionHandler(tokio::spawn(async move {
             while events.next().await.is_some() {}
@@ -58,7 +58,7 @@ impl AttachedBrowser {
                 }
             }
         } else {
-            browser.new_page("about:blank").await?
+            browser.new_page(start).await?
         };
         Ok(Self {
             page,
@@ -126,9 +126,7 @@ pub(super) async fn remember_endpoint(profile: &Path, port: u16) -> Result<()> {
 }
 
 async fn running_endpoint(profile: &Path, port: Option<u16>) -> Option<(u16, String)> {
-    if let Some(port) = port {
-        return Some((port, browser_socket(port).await?));
-    }
+    let requested = port;
     let recorded = std::fs::read_to_string(profile.join(ENDPOINT_FILE)).unwrap_or_default();
     let active = std::fs::read_to_string(profile.join("DevToolsActivePort")).unwrap_or_default();
     let mut lines = active.lines();
@@ -137,7 +135,9 @@ async fn running_endpoint(profile: &Path, port: Option<u16>) -> Option<(u16, Str
         _ => String::new(),
     };
     for endpoint in [recorded.trim(), &chrome] {
-        if let Some(port) = socket_port(endpoint) {
+        if let Some(port) =
+            socket_port(endpoint).filter(|value| requested.is_none_or(|wanted| wanted == *value))
+        {
             if let Some(socket) = browser_socket(port)
                 .await
                 .filter(|socket| socket == endpoint)
@@ -147,7 +147,12 @@ async fn running_endpoint(profile: &Path, port: Option<u16>) -> Option<(u16, Str
         }
     }
     // A browser launched with a fixed port may predate the recorded endpoint.
-    let port = process::debugging_port(profile).await?;
+    if !recorded.is_empty() && requested.is_none() {
+        let _ = std::fs::remove_file(profile.join(ENDPOINT_FILE));
+    }
+    let port = process::debugging_port(profile)
+        .await
+        .filter(|value| requested.is_none_or(|wanted| wanted == *value))?;
     Some((port, browser_socket(port).await?))
 }
 
@@ -172,6 +177,7 @@ pub(super) async fn attach(
     profile: &Path,
     port: Option<u16>,
     verbose: bool,
+    start: &str,
 ) -> Result<Option<Automation>> {
     let Some((port, socket)) = running_endpoint(profile, port).await else {
         return Ok(None);
@@ -181,11 +187,14 @@ pub(super) async fn attach(
     let target = tabs
         .iter()
         .find(|tab| npm_page(&tab.url))
-        .or_else(|| tabs.first());
-    let connection = tokio::time::timeout(ATTACH_TIMEOUT, AttachedBrowser::connect(socket, target))
-        .await
-        .context("timed out attaching to the running browser")?
-        .context("could not attach to the running browser")?;
+        .or_else(|| tabs.iter().find(|tab| tab.url != "about:blank"));
+    let connection = tokio::time::timeout(
+        ATTACH_TIMEOUT,
+        AttachedBrowser::connect(socket, target, start),
+    )
+    .await
+    .context("timed out attaching to the running browser")?
+    .context("could not attach to the running browser")?;
     close_duplicates(&client, port, tabs, connection.page.target_id().as_ref()).await;
     let _ = connection.page.bring_to_front().await;
     if verbose {
@@ -227,10 +236,7 @@ async fn page_tabs(client: &Client, port: u16) -> Result<Vec<Tab>> {
 
 async fn close_duplicates(client: &Client, port: u16, tabs: Vec<Tab>, selected: &str) {
     for tab in tabs {
-        if tab.id != selected
-            && npm_page(&tab.url)
-            && tab.id.bytes().all(|byte| byte.is_ascii_alphanumeric())
-        {
+        if tab.id != selected && tab.id.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
             // The tab may have closed while the browser was attaching.
             let _ = client
                 .get(format!("http://127.0.0.1:{port}/json/close/{}", tab.id))
@@ -238,4 +244,80 @@ async fn close_duplicates(client: &Client, port: u16, tabs: Vec<Tab>, selected: 
                 .await;
         }
     }
+}
+
+/// A normal launched browser has a kill-on-drop owner. For an explicitly
+/// persistent slot, spawn a separate process group and retain only CDP.
+pub(super) async fn start_slot(
+    profile: &Path,
+    mut options: browser_commander::browser::real_browser::RealBrowserOptions,
+    verbose: bool,
+    start: &str,
+) -> Result<Automation> {
+    use browser_commander::browser::{
+        real_browser::build_real_browser_args, system_browser::resolve_browser_executable,
+    };
+    use std::process::{Command, Stdio};
+    if options.migrate_from.is_some()
+        || options
+            .preferences
+            .as_object()
+            .is_some_and(|prefs| !prefs.is_empty())
+    {
+        anyhow::bail!("Seed the dedicated profile with imports and preferences before starting a persistent browser");
+    }
+    std::fs::create_dir_all(profile)?;
+    let executable = resolve_browser_executable(
+        options.browser_channel(),
+        options.executable_path.as_deref(),
+    )?;
+    let port = if let Some(port) = options.remote_debugging_port {
+        port
+    } else {
+        std::net::TcpListener::bind(("127.0.0.1", 0))?
+            .local_addr()?
+            .port()
+    };
+    options.remote_debugging_port = Some(port);
+    options.user_data_dir = Some(profile.canonicalize()?);
+    options.headless = false;
+    let mut command = Command::new(executable);
+    command
+        .args(build_real_browser_args(&options)?)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt as _;
+        command.process_group(0);
+    }
+    let mut child = command.spawn()?;
+    let ready = async {
+        for attempt in 0..30 {
+            if child.try_wait()?.is_some() {
+                anyhow::bail!("dedicated browser exited before CDP was ready");
+            }
+            if process::debugging_port(profile).await == Some(port)
+                && browser_socket(port).await.is_some()
+            {
+                remember_endpoint(profile, port).await?;
+                return attach(profile, Some(port), verbose, start)
+                    .await?
+                    .context("dedicated browser disappeared");
+            }
+            tokio::time::sleep(Duration::from_millis(50 * (attempt + 1).min(8))).await;
+        }
+        anyhow::bail!("dedicated browser did not expose a matching profile and CDP port")
+    }
+    .await;
+    if ready.is_err() {
+        let _ = child.kill();
+        let _ = child.wait();
+    } else {
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
+    }
+    ready
 }

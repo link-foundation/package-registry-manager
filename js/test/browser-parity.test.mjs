@@ -29,7 +29,7 @@ test(
       launchOptions(parseBrowserOptions(), profile),
     );
     try {
-      await session.page.goto("about:blank");
+      await session.page.goto("chrome://version/");
       assert.equal(await session.page.evaluate("navigator.webdriver"), false);
       // Allow PRM's window and startup settings and browser-commander's
       // session cookie persistence switch.

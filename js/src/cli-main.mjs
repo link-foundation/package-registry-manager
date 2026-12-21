@@ -108,6 +108,8 @@ Setup options:
                                   ${launchChannels().join(", ")}
   --browser-executable <path>     Installed browser executable to launch
                                   instead of the channel's
+  --verify-publishers             Read crates.io settings using the automated profile
+  --keep-browser-open             Leave dedicated Chromium running for reuse
   --browser-profile <path>        Dedicated automation profile, used to fill
                                   forms (default: per-user state directory)
   --browser-import <browser>[:<profile>]|default|auto
@@ -139,7 +141,7 @@ export async function main(args = process.argv.slice(2)) {
     strict: true,
     options: {
       ref: { type: "string" },
-      repository: { type: "string" },
+      repository: { type: "string", multiple: true },
       org: { type: "string" },
       user: { type: "string" },
       "secret-name": { type: "string" },
@@ -178,6 +180,8 @@ export async function main(args = process.argv.slice(2)) {
       manual: { type: "boolean", default: false },
       browser: { type: "string", default: "default" },
       "browser-channel": { type: "string", default: "chrome" },
+      "keep-browser-open": { type: "boolean" },
+      "verify-publishers": { type: "boolean" },
       "browser-profile": { type: "string" },
       "browser-executable": { type: "string" },
       "browser-import": { type: "string" },
@@ -219,11 +223,18 @@ export async function main(args = process.argv.slice(2)) {
     profileGiven: values["browser-profile"] !== undefined,
   });
 
+  browserOptions.keepOpen = values["keep-browser-open"];
   if (!values.org && !values.user) {
     Object.assign(values, await defaultScope(values));
   }
-  const repository = path.resolve(values.repository ?? ".");
+  const roots = [
+    ...new Set((values.repository ?? ["."]).map((root) => path.resolve(root))),
+  ];
+  const [repository] = roots;
   const command = positionals[0];
+  if (roots.length > 1 && (command !== "setup" || !values.all || values.ref)) {
+    throw new Error("Repeat --repository with setup --all and no --ref");
+  }
   const rotateToken = values["rotate-token"];
   if (
     values.migrate &&
@@ -383,9 +394,10 @@ export async function main(args = process.argv.slice(2)) {
         includeSkipped: values.verbose,
       })
     : await inspectRepository(repository, { includeSkipped: values.verbose });
+  values.probeReads = new Map();
   const inspection = values.offline
     ? discovered
-    : await probeRegistryState(discovered, { verbose: values.verbose });
+    : await inspectOnline(discovered, values, browserOptions);
   if (command === "inspect") {
     outputInspection(inspection, values.format);
     return;
@@ -495,6 +507,24 @@ export async function main(args = process.argv.slice(2)) {
   }
 
   const plans = buildPlans(inspection, registries, planOptions);
+  for (const root of roots.slice(1)) {
+    const local = await inspectRepository(root, {
+      includeSkipped: values.verbose,
+    });
+    const checked = values.offline
+      ? local
+      : await inspectOnline(local, values, browserOptions);
+    plans.push(
+      ...buildPlans(checked, registries, {
+        ...planOptions,
+        workflow: await workflowOverride(
+          root,
+          values.workflow,
+          values["add-publish-job"],
+        ),
+      }),
+    );
+  }
   const selected =
     values.all || (values.migrate && !values.package)
       ? plans.filter((plan) => plan.package.publishable)
@@ -504,6 +534,7 @@ export async function main(args = process.argv.slice(2)) {
     selected,
     {
       inspection,
+      accountScan: roots.length > 1,
       format: values.format,
       workflow: planOptions.workflow,
       publisherEnvironment: planOptions.publisherEnvironment,
@@ -533,6 +564,78 @@ export async function main(args = process.argv.slice(2)) {
     },
     values.all || values.migrate,
   );
+}
+
+async function inspectOnline(discovered, values, browser) {
+  const options = {
+    probeReads: values.probeReads,
+    verbose: values.verbose,
+    workflow: values.workflow,
+    publisherEnvironment: values.environment,
+  };
+  const profile = path.resolve(
+    values["browser-profile"] ??
+      defaultBrowserProfile({ channel: browser.channel }),
+  );
+  if (
+    values["no-browser"] ||
+    (values.registry?.length &&
+      !values.registry.map(parseRegistry).includes("crates-io"))
+  ) {
+    return probeRegistryState(discovered, options);
+  }
+  if (!values["verify-publishers"]) {
+    const { runningEndpoint, configuredCdpPort } =
+      await import("./browser-cdp.mjs");
+    if (
+      browser.attach ||
+      !discovered.packages.some((item) => item.registry === "crates-io") ||
+      !(await runningEndpoint(profile, configuredCdpPort()))
+    ) {
+      return probeRegistryState(discovered, options);
+    }
+  }
+  const { connectAutomation } = await import("./automation.mjs");
+  const { CRATES_IO_URL, readCratesPublishers } =
+    await import("./crates-api.mjs");
+  let connection;
+  const settings = values.probeReads;
+  async function read(name) {
+    connection ??= connectAutomation({
+      browser,
+      profile,
+      verbose: values.verbose,
+    }).then(async (page) => {
+      try {
+        await page.goto(CRATES_IO_URL);
+        return page;
+      } catch (error) {
+        await page.close();
+        throw error;
+      }
+    });
+    try {
+      return await readCratesPublishers(await connection, name);
+    } catch (error) {
+      if (values.verbose) {
+        console.error("Publisher settings unavailable:", error.message);
+      }
+    }
+  }
+  options.readCratesPublishers = (name) => {
+    if (!settings.has(name)) {
+      settings.set(name, read(name));
+    }
+    return settings.get(name);
+  };
+  try {
+    return await probeRegistryState(discovered, options);
+  } finally {
+    await connection?.then(
+      (page) => page.close(),
+      () => {},
+    );
+  }
 }
 
 async function statusReport({

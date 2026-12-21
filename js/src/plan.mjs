@@ -50,6 +50,37 @@ export function buildPlans(inspection, selected = [], options = {}) {
 }
 
 function buildPlan(inspection, packageInfo, options) {
+  const owners = packageInfo.registry_owners;
+  const owner =
+    packageInfo.registry_account ?? inspection.repository.github_owner;
+  let reason;
+  if (
+    packageInfo.repository_mismatches?.some(
+      ({ source }) => source === "manifest",
+    )
+  ) {
+    reason = "manifest repository mismatch";
+  } else if (
+    packageInfo.template_manifest ||
+    /^(my-package|my_package|.*-ai-driven-development-pipeline-template)$/i.test(
+      packageInfo.name.split("/").at(-1),
+    )
+  ) {
+    reason = "template placeholder";
+  } else if (
+    owners?.length &&
+    owner &&
+    !owners.some((name) => name?.toLowerCase() === owner.toLowerCase())
+  ) {
+    reason = "package maintained by another account";
+  }
+  if (reason) {
+    return {
+      ...basePlan(inspection, packageInfo, []),
+      skipped_reason: `Blocked: ${reason}. Rename the package and update repository in the manifest, then re-run setup.`,
+    };
+  }
+
   if (
     packageInfo.publishable &&
     ["docker-hub", "ghcr"].includes(packageInfo.registry) &&

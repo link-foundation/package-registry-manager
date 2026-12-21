@@ -41,6 +41,7 @@ export async function executePlans(plans, options, summary = true) {
   validateIdentities(plans);
   options = {
     ...options,
+    reads: new Map(),
     rotatedSecrets: options.rotatedSecrets ?? new Map(),
     recoveryChanges: new Map(),
     recoveryQueue: [],

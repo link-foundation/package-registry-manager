@@ -659,6 +659,7 @@ impl RegistryClient {
                 tasks.spawn(async move { (index, client.probe_package(&package).await) });
             }
         }
+        let mut npm_account = None;
         while let Some(result) = tasks.join_next().await {
             let Ok((index, state)) = result else {
                 continue;
@@ -678,6 +679,29 @@ impl RegistryClient {
             package.provenance_repositories = state.provenance_repositories;
             package.configured_publishers = state.configured_publishers;
             if package.registry == Registry::Npm && state.exists == Some(true) {
+                if package
+                    .audit
+                    .get("registry_owners")
+                    .and_then(Value::as_array)
+                    .is_some_and(|v| !v.is_empty())
+                {
+                    if npm_account.is_none() {
+                        npm_account = Some(
+                            identity_command(
+                                "npm",
+                                &["whoami", "--browser=false"],
+                                std::path::Path::new(&inspection.repository.root),
+                                self.verbose,
+                            )
+                            .await,
+                        );
+                    }
+                    if let Some(Some(account)) = &npm_account {
+                        package
+                            .audit
+                            .insert("registry_account".into(), Value::from(account.trim()));
+                    }
+                }
                 if let Some(output) = identity_command(
                     "npm",
                     &["trust", "list", &package.name, "--browser=false"],

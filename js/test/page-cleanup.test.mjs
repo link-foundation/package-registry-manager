@@ -39,8 +39,8 @@ test("extra blank tabs are closed when the working page is blank", async () => {
   const two = contextWith(pages, "two");
   two.url = () => "about:blank";
   pages.push(one, working, two);
-  assert.equal(await closeExtraPages(working), 2);
-  assert.deepEqual(pages, [working]);
+  assert.equal(await closeExtraPages(working), 3);
+  assert.deepEqual(pages, []);
 });
 
 test("a tab that closes during cleanup does not stop the others", async () => {

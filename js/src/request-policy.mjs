@@ -35,7 +35,14 @@ export const USER_AGENT =
  * `undefined` when the state cannot be determined.
  */
 export function getJson(url, options = {}) {
-  return registryDocument(url, options, "json");
+  const cache = options.probeReads;
+  if (!cache) {
+    return registryDocument(url, options, "json");
+  }
+  if (!cache.has(url)) {
+    cache.set(url, registryDocument(url, options, "json"));
+  }
+  return cache.get(url);
 }
 
 /** Retry both the GET and the body read. Only a 404 proves absence. */

@@ -1,5 +1,5 @@
 import { selectReleaseRun } from "./release-runs.mjs";
-import { pageFetchScript } from "./crates-api.mjs";
+import { pageFetchScript, readCratesPublishers } from "./crates-api.mjs";
 import {
   publisherIdentities,
   publisherMatches,
@@ -46,6 +46,9 @@ export function repairSteps(packageInfo, context, steps) {
       confirm: true,
     },
   ];
+  if (packageInfo.registry === "npm" && !packageInfo.configured_publishers) {
+    repairs.pop();
+  }
   if (
     packageInfo.repository_mismatches?.some(
       (finding) => finding.source === "manifest",
@@ -98,30 +101,7 @@ async function npmPublishers(session) {
 
 async function cratesPublishers(session) {
   const page = await session.automatedPage();
-  const publishers = [];
-  let query = `?crate=${encodeURIComponent(session.plan.package.name)}`;
-  const seen = new Set();
-  while (query) {
-    if (!query.startsWith("?") || seen.has(query)) {
-      throw new Error("invalid crates.io publisher pagination");
-    }
-    seen.add(query);
-    const response = await page.evaluate(
-      pageFetchScript(
-        "GET",
-        `/api/v1/trusted_publishing/github_configs${query}`,
-      ),
-    );
-    if (
-      response.status !== 200 ||
-      !Array.isArray(response.body?.github_configs)
-    ) {
-      throw new Error("could not read crates.io trusted publishers");
-    }
-    publishers.push(...publisherIdentities(response.body));
-    query = response.body.meta?.next_page;
-  }
-  return publishers;
+  return readCratesPublishers(page, session.plan.package.name);
 }
 
 /** PyPI exposes configured publishers only in the authenticated settings page. */

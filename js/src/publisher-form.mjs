@@ -314,7 +314,7 @@ export async function prepareLoginDevice(
     const working = isSamePage(candidate, page);
     const blank =
       typeof candidate.url === "function" && candidate.url() === "about:blank";
-    if (!working && blank) {
+    if (blank) {
       await candidate.close?.().catch(() => {});
       continue;
     }

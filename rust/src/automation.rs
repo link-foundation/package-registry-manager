@@ -22,6 +22,12 @@ use crate::profile::{default_browser_profile, ensure_profile_ignored};
 use crate::sign_in_import::IMPORT_CHOICES;
 
 mod browser_cdp;
+
+/// Whether setup should leave its dedicated Chromium process running.
+#[must_use]
+pub fn keep_browser_open() -> bool {
+    std::env::var("PRM_KEEP_BROWSER_OPEN").as_deref() == Ok("1")
+}
 use browser_cdp::AttachedBrowser;
 
 /// How long `--browser-attach extension` waits for the extension to connect.
@@ -231,8 +237,16 @@ impl Automation {
         ensure_profile_ignored(profile, verbose).await?;
         let port = browser_cdp::configured_port()?;
         options.remote_debugging_port = port;
-        if let Some(attached) = browser_cdp::attach(profile, port, verbose).await? {
+        let start = domains.first().map_or_else(
+            || "chrome://version/".to_owned(),
+            |domain| format!("https://{domain}/"),
+        );
+        options.args.push(start.clone());
+        if let Some(attached) = browser_cdp::attach(profile, port, verbose, &start).await? {
             return Ok(attached);
+        }
+        if keep_browser_open() {
+            return browser_cdp::start_slot(profile, options, verbose, &start).await;
         }
         let launched = Box::pin(launch_real_browser(options))
             .await

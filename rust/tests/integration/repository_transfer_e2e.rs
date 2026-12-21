@@ -26,7 +26,7 @@ fn commands(log: &[Value]) -> Vec<Vec<String>> {
 }
 
 #[test]
-fn transferred_manifest_creates_draft_pr_and_pauses_release_retry() {
+fn transferred_manifest_blocks_registry_changes_and_release_retry() {
     let temporary = TempDir::new().unwrap();
     let Some((repository, state)) = prepare(&temporary) else {
         return;
@@ -49,29 +49,14 @@ fn transferred_manifest_creates_draft_pr_and_pauses_release_retry() {
             ("FAKE_RELEASE_RUN", "failed-publish"),
         ],
     );
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("Rename the package"));
     let log = commands(&read_log(&state));
-    let proposal = log
-        .iter()
-        .find(|args| args.starts_with(&["gh".into(), "pr".into(), "create".into()]))
-        .unwrap();
-    assert!(proposal.contains(&"--draft".into()));
-    assert!(log
-        .iter()
-        .any(|args| args.starts_with(&["git".into(), "push".into()])));
-    assert!(log.iter().any(|args| args.starts_with(&[
-        "git".into(),
-        "worktree".into(),
-        "remove".into()
-    ])));
-    assert!(!log.iter().any(|args| args.contains(&"rerun".into())
-        || args.starts_with(&["gh".into(), "workflow".into(), "run".into()])));
+    assert!(!log.iter().flatten().any(|arg| matches!(
+        arg.as_str(),
+        "publish" | "revoke" | "rerun" | "push" | "login"
+    )));
     assert_eq!(fs::read_to_string(manifest).unwrap(), old_contents);
-    assert!(String::from_utf8_lossy(&output.stdout).contains("Release retries are paused"));
 }
 
 #[test]

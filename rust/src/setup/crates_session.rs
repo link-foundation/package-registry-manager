@@ -114,8 +114,9 @@ impl Session<'_> {
             );
         }
         if self.browser.is_none() {
-            self.browser_headless = self.options.browser_options.attach
-                != Some(crate::browser_options::AttachMode::Extension);
+            self.browser_headless = !crate::automation::keep_browser_open()
+                && self.options.browser_options.attach
+                    != Some(crate::browser_options::AttachMode::Extension);
         }
         let plan = self.plan;
         let crate_name = plan.package.name.as_str();
@@ -125,9 +126,10 @@ impl Session<'_> {
                 let mut host = PublishHost::new(self, step);
                 host.goto(CRATES_IO_URL).await?;
                 let saved = read_session(&mut host).await?;
-                if !saved.signed_in || !saved.email_verified {
-                    self.visible_automated().await?;
+                if saved.signed_in && saved.email_verified {
+                    return Ok(());
                 }
+                self.visible_automated().await?;
                 if !saved.signed_in {
                     // Whether imported or signed in by hand, the sign-in is this run's.
                     self.conditions.insert("crates-signed-in");
