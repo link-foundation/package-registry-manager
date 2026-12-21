@@ -284,15 +284,27 @@ pub(crate) async fn settings(
         if !query.starts_with('?') || seen.len() >= 100 || !seen.insert(query.clone()) {
             bail!("invalid crates.io publisher pagination");
         }
-        let response = evaluate(page_fetch_script(
+        let script = page_fetch_script(
             "GET",
             &format!("/api/v1/trusted_publishing/github_configs{query}"),
             None,
-        ))
-        .await?;
-        if response["status"] != 200 || !response["body"]["github_configs"].is_array() {
-            bail!("could not read crates.io trusted publishers");
-        }
+        );
+        let mut attempt = 0;
+        let response = loop {
+            if let Ok(response) = evaluate(script.clone()).await {
+                if response["status"] == 200 && response["body"]["github_configs"].is_array() {
+                    break response;
+                }
+                if response["status"] == 401 || response["status"] == 403 {
+                    bail!("not signed in to crates.io or access denied; run package-registry-manager inspect --verify-publishers --keep-browser-open and sign in with GitHub in that profile");
+                }
+            }
+            attempt += 1;
+            if attempt == 3 {
+                bail!("crates.io publisher settings temporarily unavailable after three attempts; retry shortly");
+            }
+            tokio::time::sleep(Duration::from_millis(attempt * 150)).await;
+        };
         publishers.extend(crate::repository_identity::publisher_identities(
             &response["body"],
         ));
@@ -499,6 +511,7 @@ pub async fn verify_inspection(
     profile: &Path,
     verbose: bool,
 ) -> Result<()> {
+    crate::setup::npm_settings::verify(inspection, browser, profile, verbose).await;
     let mut packages = inspection
         .packages
         .iter_mut()
@@ -517,19 +530,19 @@ pub async fn verify_inspection(
         for package in packages {
             let entries = match cache.entry(package.name.clone()) {
                 std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
-                std::collections::btree_map::Entry::Vacant(entry) => entry.insert(
-                    settings(&package.name, async |script: String| {
+                std::collections::btree_map::Entry::Vacant(entry) => {
+                    match settings(&package.name, async |script: String| {
                         page.evaluate(&script).await
                     })
                     .await
-                    .ok(),
-                ),
-            };
-            let Some(entries) = entries else {
-                package.publisher_settings_reason = Some(
-                    "publisher settings require an authenticated crates.io session".to_owned(),
-                );
-                continue;
+                    {
+                        Ok(entries) => entry.insert(entries),
+                        Err(error) => {
+                            package.publisher_settings_reason = Some(error.to_string());
+                            continue;
+                        }
+                    }
+                }
             };
             package.configured_publishers = Some(entries.clone());
             package.publisher_settings_reason = None;
@@ -546,4 +559,21 @@ pub async fn verify_inspection(
     .await;
     page.close().await;
     result
+}
+
+#[cfg(test)]
+mod settings_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn retry_failed_page_without_reporting_an_empty_list() {
+        let mut calls = 0;
+        let result = settings("demo",async |_| {
+            calls+=1;
+            if calls==1 {bail!("navigation");}
+            Ok(json!({"status":200,"body":{"github_configs":[{"repository":"owner/repo","workflow_filename":"release.yml"}]}}))
+        }).await.unwrap();
+        assert_eq!(calls, 2);
+        assert_eq!(result.len(), 1);
+    }
 }

@@ -54,9 +54,10 @@ export async function runProcess(session, step, mirror, extra) {
   // only start the window once the Mac is unlocked and can show the prompt.
   const result = await (npm
     ? withFreshLinks(run, {
+        log: session.options.log ?? console.log,
         ready: () =>
           waitForScreenUnlock({
-            log: console.log,
+            log: session.options.log ?? console.log,
             focus: () => session.activateBrowser?.(),
           }),
       })
@@ -71,9 +72,10 @@ export async function openLink(
   signal,
   { drive = driveNativeSignIn, closeTab = closeNativeTab } = {},
 ) {
-  console.log(approvalDeadline(kind));
+  const log = session.options.log ?? console.log;
+  log(approvalDeadline(kind));
   if (kind === "approve") {
-    console.log(TWO_FACTOR_HINT);
+    log(TWO_FACTOR_HINT);
   }
   const automate = !session.options.openWith && !session.options.noBrowser;
   if (automate && signal?.aborted) {
@@ -116,6 +118,7 @@ export async function openLink(
   let outcome;
   try {
     outcome = await watchNpmApproval(session.automation, {
+      log,
       signal: active,
       focus: () => session.activateBrowser?.(),
       snapshot: session.automation.snapshot

@@ -570,3 +570,87 @@ test("repeat probes share registry, GitHub and npm trust reads while malformed o
   assert.ok(calls.includes("npm"));
   assert.ok(buildPlans(checked).every((plan) => plan.mode === "complete"));
 });
+
+test(
+  "npm EOTP uses setup's browser approval and a successful attach survives a new dry run",
+  { skip: process.platform === "win32", timeout: 10000 },
+  async (t) => {
+    const { SetupSession } = await import("../src/setup.mjs");
+    const { publisherSession } = await import("../src/publisher-session.mjs");
+    const root = await mkdtemp(path.join(os.tmpdir(), "prm-npm-verify-"));
+    const oldPath = process.env.PATH;
+    t.after(async () => {
+      process.env.PATH = oldPath;
+      await rm(root, { recursive: true, force: true });
+    });
+    await writeFile(
+      path.join(root, "npx"),
+      `#!/usr/bin/env node
+const fs=require("node:fs");
+if(!process.stdout.isTTY || !process.argv.includes("list"))process.exit(1);
+console.log("Authenticate your account at: https://www.npmjs.com/auth/cli/2");
+let retries=100;
+const handle=setInterval(()=>{
+ if(!retries--)process.exit(1);
+ if(fs.existsSync("approved")){
+ clearInterval(handle);
+ console.log("type: github\\nrepository: ${current}\\nfile: release.yml");
+ }
+},20);
+`,
+      { mode: 0o700 },
+    );
+    process.env.PATH = root + path.delimiter + oldPath;
+    t.mock.method(SetupSession.prototype, "open", async (url, automate) => {
+      assert.equal(url, "https://www.npmjs.com/auth/cli/2");
+      assert.equal(automate, true);
+      await writeFile(path.join(root, "approved"), "ok");
+    });
+    const input = structuredClone(fixture);
+    input.repository.root = root;
+    const item = input.packages[0];
+    delete item.repository_mismatches;
+    delete item.configured_publishers;
+    item.trusted_publishing = false;
+    const options = {
+      receiptDirectory: root,
+      runIdentity: async () => undefined,
+      fetch: async () => response({ version: item.version }),
+    };
+    const session = publisherSession(
+      { "verify-publishers": true, registry: ["npm"] },
+      { channel: "chrome" },
+    );
+    t.after(() => session.close());
+    const verified = await probeRegistryState(input, {
+      ...options,
+      ...session.options,
+    });
+    assert.equal(verified.packages[0].publisher_settings_verified, true);
+    assert.equal(buildPlans(verified)[0].mode, "complete");
+    assert.match(
+      renderStatusText(await buildStatusReport(verified)),
+      /configured, not yet exercised/,
+    );
+    const [plan] = buildPlans(structuredClone(input));
+    assert.equal(plan.mode, "attach");
+    await new SetupSession(plan, options).confirmTrustCreated(
+      "Trust configuration created successfully",
+    );
+    assert.equal(plan.package.publisher_settings_verified, true);
+    const fresh = await probeRegistryState(input, options);
+    assert.equal(buildPlans(fresh)[0].mode, "complete");
+    const removed = await probeRegistryState(input, {
+      ...options,
+      runIdentity: async (program) =>
+        program === "npm"
+          ? "No trust configurations found for package"
+          : undefined,
+    });
+    assert.equal(buildPlans(removed)[0].mode, "attach");
+    assert.equal(
+      buildPlans(await probeRegistryState(input, options))[0].mode,
+      "attach",
+    );
+  },
+);

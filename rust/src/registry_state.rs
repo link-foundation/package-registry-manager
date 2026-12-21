@@ -8,8 +8,8 @@ use serde_json::{json, Value};
 
 use crate::model::{Inspection, Package, PublisherIdentity, Registry};
 use crate::repository_identity::{
-    compare_repositories, identity_command, inspect_manifest_repositories, npm_publishers,
-    provenance_repositories, publisher_identities, resolve_repository, verify_publisher_settings,
+    compare_repositories, identity_command, inspect_manifest_repositories, provenance_repositories,
+    publisher_identities, resolve_repository, verify_publisher_settings,
 };
 use crate::tokens::{token_state, TokenState};
 
@@ -730,16 +730,16 @@ impl RegistryClient {
                             self.verbose,
                         )
                         .await
-                        .and_then(|output| {
-                            let parsed = npm_publishers(&output);
-                            (!parsed.is_empty()
-                                || output.trim() == "[]"
-                                || output.to_lowercase().contains("no trusted publisher"))
-                            .then_some(parsed)
-                        }),
+                        .and_then(|output| crate::setup::npm_settings::parse(&output)),
                     ),
                 };
                 package.configured_publishers.clone_from(publishers);
+                if let Some(entry) = crate::setup::npm_settings::recent(package, &probed.repository)
+                {
+                    package.configured_publishers = Some(vec![entry]);
+                    package.publisher_settings_reason =
+                        Some("recent successful npm trust github".into());
+                }
             }
             let urls = package.manifest_urls.clone();
             compare_repositories(package, &probed.repository, &urls);

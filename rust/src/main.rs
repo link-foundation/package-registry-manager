@@ -54,7 +54,7 @@ struct Args {
     #[arg(long, global = true)]
     keep_browser_open: bool,
 
-    /// Read crates.io publisher settings through the signed-in automation profile.
+    /// Read npm and crates.io publisher settings through the signed-in automation profile.
     #[arg(long, global = true, conflicts_with = "offline")]
     verify_publishers: bool,
 
@@ -732,7 +732,7 @@ fn output_inspection(inspection: &Inspection, format: OutputFormat) -> Result<()
                 if package.publishing_policy.as_deref() == Some("oidc-with-token-fallback") {
                     details.push("trusted publishing + token fallback");
                 }
-                if package.registry == Registry::CratesIo
+                if matches!(package.registry, Registry::CratesIo | Registry::Npm)
                     && package.exists_on_registry == Some(true)
                 {
                     details.push(
@@ -745,7 +745,10 @@ fn output_inspection(inspection: &Inspection, format: OutputFormat) -> Result<()
                             _ if package.configured_publishers.is_some() => {
                                 "requested publisher not configured"
                             }
-                            _ => "publisher settings unknown",
+                            _ => package
+                                .publisher_settings_reason
+                                .as_deref()
+                                .unwrap_or("publisher settings unknown"),
                         },
                     );
                 } else if package.trusted_publishing == Some(true)

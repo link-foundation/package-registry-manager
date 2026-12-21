@@ -1,3 +1,4 @@
+import { publisherSession } from "./publisher-session.mjs";
 import { probeDocker } from "./container-publish.mjs";
 import { readFileSync } from "node:fs";
 import { stat } from "node:fs/promises";
@@ -18,7 +19,7 @@ import {
   defaultBrowserProfile,
   executePlans,
 } from "./setup.mjs";
-import { importSources } from "./sign-in-import.mjs";
+import { importSources, preloadCredentialDatabase } from "./sign-in-import.mjs";
 import { accountCommand } from "./organization-setup.mjs";
 import { defaultScope } from "./default-scope.mjs";
 import {
@@ -43,7 +44,7 @@ Global options:
   -h, --help                      Print this help
   -V, --version                   Print the version
   --repository <path>             Inspect a checkout, repeat for setup --all
-  --verify-publishers             Read crates.io settings using the automated profile
+  --verify-publishers             Verify npm and crates.io settings using the browser
   --keep-browser-open             Leave dedicated Chromium running for reuse
   --org <org> | --user <login>      Scan repositories through gh-manager
   --scan-checkpoint <directory>     Persist and resume completed account inspections
@@ -226,6 +227,9 @@ export async function main(args = process.argv.slice(2)) {
   browserOptions.keepOpen = values["keep-browser-open"];
   if (values["verify-publishers"] && (values.offline || values["no-browser"])) {
     throw new Error("--verify-publishers requires online browser access");
+  }
+  if (!values.verbose && (values.execute || values["verify-publishers"])) {
+    preloadCredentialDatabase();
   }
   const session = publisherSession(values, browserOptions);
   try {
@@ -580,84 +584,6 @@ async function runCommand(values, command, browserOptions, probeOptions) {
     },
     values.all || values.migrate,
   );
-}
-
-function publisherSession(values, browser) {
-  const options = {
-    probeReads: new Map(),
-    verbose: values.verbose,
-    workflow: values.workflow,
-    publisherEnvironment: values.environment,
-  };
-  const profile = path.resolve(
-    values["browser-profile"] ??
-      defaultBrowserProfile({ channel: browser.channel }),
-  );
-  const settings = new Map();
-  let connection;
-  async function connect() {
-    if (!values["verify-publishers"]) {
-      const { runningEndpoint, configuredCdpPort } =
-        await import("./browser-cdp.mjs");
-      if (
-        browser.attach ||
-        !(await runningEndpoint(profile, configuredCdpPort()))
-      ) {
-        return undefined;
-      }
-    }
-    const { connectAutomation } = await import("./automation.mjs");
-    const { CRATES_IO_URL } = await import("./crates-api.mjs");
-    return connectAutomation({
-      domains: ["crates.io"],
-      browser,
-      profile,
-      verbose: values.verbose,
-    }).then(async (page) => {
-      try {
-        await page.goto(CRATES_IO_URL);
-        return page;
-      } catch (error) {
-        await page.close();
-        throw error;
-      }
-    });
-  }
-  async function read(name) {
-    try {
-      connection ??= connect();
-      const page = await connection;
-      if (page) {
-        const { readCratesPublishers } = await import("./crates-api.mjs");
-        return await readCratesPublishers(page, name);
-      }
-    } catch (error) {
-      if (values.verbose) {
-        console.error("Publisher settings unavailable:", error.message);
-      }
-    }
-  }
-  if (
-    !values["no-browser"] &&
-    (!values.registry?.length ||
-      values.registry.map(parseRegistry).includes("crates-io"))
-  ) {
-    options.readCratesPublishers = (name) => {
-      if (!settings.has(name)) {
-        settings.set(name, read(name));
-      }
-      return settings.get(name);
-    };
-  }
-  return {
-    options,
-    async close() {
-      await connection?.then(
-        (page) => page?.close(),
-        () => {},
-      );
-    },
-  };
 }
 
 async function statusReport({

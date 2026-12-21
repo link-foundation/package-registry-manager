@@ -1,3 +1,4 @@
+import { rememberPublisher } from "./npm-settings.mjs";
 import { SetupBrowserSession } from "./setup-browser.mjs";
 import {
   recordPack,
@@ -681,7 +682,7 @@ export class SetupSession extends SetupBrowserSession {
       this.recordRecoveryChange();
     }
     if (step.id === "attach-trusted-publisher") {
-      this.confirmTrustCreated(result.stdout);
+      await this.confirmTrustCreated(result.stdout);
     } else if (step.id === "sign-in") {
       this.conditions.add("tool-signed-in");
     } else if (step.id === "prepare-worktree") {
@@ -711,9 +712,22 @@ export class SetupSession extends SetupBrowserSession {
     this.options.recoveryChanges.set(key, changes);
   }
 
-  confirmTrustCreated(output) {
+  async confirmTrustCreated(output) {
     if (TRUST_STORED.test(stripAnsi(output))) {
       this.recordRecoveryChange();
+      const expected = this.plan.trusted_publisher;
+      if (expected) {
+        const item = this.plan.package;
+        item.configured_publishers = [
+          {
+            repository: `${expected.organization}/${expected.repository}`,
+            workflow: expected.workflow,
+            environment: expected.environment ?? null,
+          },
+        ];
+        item.publisher_settings_verified = true;
+        await rememberPublisher(item, this.options);
+      }
       console.log("  npm stored the trusted publisher.");
       this.conditions.delete("trust-missing");
     }

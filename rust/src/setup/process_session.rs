@@ -58,7 +58,7 @@ impl Session<'_> {
                 return Ok(result);
             }
             match next_approval(&result, linked, failure.as_deref(), attempt)? {
-                Some(message) => println!("{message}"),
+                Some(message) => eprintln!("{message}"),
                 None => return Ok(result),
             }
         }
@@ -98,7 +98,7 @@ impl Session<'_> {
             let mut next = urls.recv().await;
             while let Some((url, kind)) = next {
                 linked = true;
-                println!(
+                eprintln!(
                     "{}",
                     approval_deadline(
                         kind,
@@ -108,7 +108,7 @@ impl Session<'_> {
                     )
                 );
                 if kind == LinkKind::Approve {
-                    println!("{TWO_FACTOR_HINT}");
+                    eprintln!("{TWO_FACTOR_HINT}");
                 }
                 #[cfg(target_os = "macos")]
                 if npm

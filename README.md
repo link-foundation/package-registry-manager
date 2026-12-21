@@ -237,13 +237,23 @@ package-registry-manager setup --repository ../one --repository ../two --registr
 package-registry-manager-js status --repository ../one --registry crates-io --verify-publishers
 ```
 
-JavaScript `status` and Rust `inspect` can read crates.io settings with
+JavaScript `status` and Rust `inspect` can read npm and crates.io settings with
 `--verify-publishers`. Use a signed-in profile. The same option works for
 planning and setup. JavaScript also checks an already running dedicated
 profile. The settings check distinguishes a configured publisher from a
 release that used it. With no authenticated settings, current configuration
 remains unknown. Setup checks for an exact match before sending a request
 to attach trust and confirms the result by reading settings again.
+
+For npm, sign in with `npm login`. If npm requires approval to list publishers,
+`--verify-publishers` opens the approval link through the setup browser.
+A successful `npm trust github` also records the public repository, workflow
+and environment under `npm-trust` in the per-user state directory. For two
+hours a matching receipt can prevent another attach when the CLI cannot read
+settings. Live settings take precedence. No OTP or registry token is stored.
+Crates.io retries transient reads up to three attempts per page. If signed
+out, use `--verify-publishers --keep-browser-open`, sign in with GitHub in
+that window, then rerun the check with the same profile.
 
 When the dedicated browser is closed, the tool starts the installed Chrome
 channel with its default launch settings. Launch options include:

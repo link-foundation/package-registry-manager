@@ -223,17 +223,36 @@ export async function readCratesPublishers(page, crate) {
       throw new Error("invalid crates.io publisher pagination");
     }
     seen.add(query);
-    const response = await page.evaluate(
-      pageFetchScript(
-        "GET",
-        `/api/v1/trusted_publishing/github_configs${query}`,
-      ),
+    const script = pageFetchScript(
+      "GET",
+      `/api/v1/trusted_publishing/github_configs${query}`,
     );
-    if (
-      response.status !== 200 ||
-      !Array.isArray(response.body?.github_configs)
-    ) {
-      throw new Error("could not read crates.io trusted publishers");
+    let response;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (attempt) {
+        await new Promise((resolve) => setTimeout(resolve, attempt * 150));
+      }
+      try {
+        response = await page.evaluate(script);
+      } catch {
+        response = undefined;
+      }
+      if (
+        response?.status === 200 &&
+        Array.isArray(response.body?.github_configs)
+      ) {
+        break;
+      }
+      if (response?.status === 401 || response?.status === 403) {
+        throw new Error(
+          "not signed in to crates.io or access denied; run package-registry-manager-js status --registry crates-io --verify-publishers --keep-browser-open and sign in with GitHub in that profile",
+        );
+      }
+      if (attempt === 2) {
+        throw new Error(
+          "crates.io publisher settings temporarily unavailable after three attempts; retry shortly",
+        );
+      }
     }
     publishers.push(...publisherIdentities(response.body));
     query = response.body.meta?.next_page;

@@ -36,6 +36,7 @@ mod credential_session;
 mod distribution_channel;
 mod generated_artifact;
 mod migration_cleanup;
+pub(crate) mod npm_settings;
 mod nuget_ci;
 mod nuget_session;
 mod output;
@@ -746,6 +747,7 @@ impl<'a> Session<'a> {
             "attach-trusted-publisher" if trust_created(&result.stdout) => {
                 self.values.insert("recovery_changed".into(), "true".into());
                 println!("  npm stored the trusted publisher.");
+                npm_settings::remember(self.plan);
                 self.conditions.remove("trust-missing");
             }
             "sign-in" => {

@@ -12,6 +12,26 @@ import { detachedRunner } from "./browser.mjs";
 import { catalogueName, resolveExecutable } from "./browser-catalogue.mjs";
 import { detectDefaultBrowser } from "./default-browser.mjs";
 
+// Browser Commander lazily imports node:sqlite. Load it synchronously so
+// only its one-time warning is filtered, without affecting concurrent work.
+export function preloadCredentialDatabase() {
+  const emit = process.emitWarning;
+  try {
+    process.emitWarning = function (message, type, ...args) {
+      if (
+        type === "ExperimentalWarning" &&
+        String(message).startsWith("SQLite is an experimental feature")
+      ) {
+        return;
+      }
+      return emit.call(process, message, type, ...args);
+    };
+    process.getBuiltinModule?.("node:sqlite");
+  } finally {
+    process.emitWarning = emit;
+  }
+}
+
 /** `--browser-import` values that pick the source browser for the user. */
 export const IMPORT_CHOICES = ["default", "auto"];
 /** `--browser-import-scope` values. */
@@ -193,6 +213,9 @@ export async function importSignInCookies(session, registry, options = {}) {
  * `{ browser, profile, label, domains }`; cookie values are discarded.
  */
 export async function findSignInSources(domains, options = {}) {
+  if (!options.verbose) {
+    preloadCredentialDatabase();
+  }
   const list = options.listProfiles ?? commander.listBrowserProfiles;
   const read = options.readCookies ?? commander.readBrowserCookies;
   const preferred = options.defaultSource;
@@ -536,9 +559,11 @@ export async function offerSignInImport(session, domains, verifySession) {
     verbose: session.options.verbose,
     diagnostic: (item) => {
       (session.signInEvidence ??= []).push(item);
-      (session.options.log ?? console.log)(
-        JSON.stringify({ local_credential: item }),
-      );
+      if (session.options.verbose) {
+        (session.options.log ?? console.error)(
+          JSON.stringify({ local_credential: item }),
+        );
+      }
     },
     ...session.options.importDiscovery,
   };
