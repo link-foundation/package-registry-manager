@@ -13,8 +13,7 @@ use browser_commander::browser::real_browser::{
 use browser_commander::browser::system_browser::assert_dedicated_user_data_dir;
 use browser_commander::{
     find_browser_source, launch_snapshot, write_extension_directory, EngineAdapter, EngineType,
-    ExtensionRelay, ManagedWebDriver, RelayOptions, RelaySession, SnapshotLaunchResult,
-    SnapshotOptions,
+    ExtensionRelay, RelayOptions, RelaySession, SnapshotLaunchResult, SnapshotOptions,
 };
 use serde_json::{json, Value};
 
@@ -170,7 +169,7 @@ pub enum Automation {
     Launched(Box<RealBrowserLaunchResult>),
     Attached(Box<AttachedBrowser>),
     Snapshot(Box<SnapshotLaunchResult>),
-    WebDriver(Box<ManagedWebDriver>),
+    WebDriver(Box<crate::gecko::ManagedWebDriver>),
     Extension {
         relay: ExtensionRelay,
         session: Option<RelaySession>,
@@ -267,7 +266,7 @@ impl Automation {
     /// Opens `url`; the extension opens a new tab first, then navigates it.
     pub async fn goto(&mut self, url: &str) -> Result<()> {
         if let Self::WebDriver(driver) = self {
-            return Ok(driver.goto(url).await?);
+            return driver.goto(url).await;
         }
         if let Self::Attached(browser) = self {
             browser.page.goto(url).await?.wait_for_navigation().await?;
@@ -292,7 +291,7 @@ impl Automation {
     /// Evaluates `script` in the page and returns its value.
     pub async fn evaluate(&self, script: &str) -> Result<Value> {
         if let Self::WebDriver(driver) = self {
-            return Ok(driver.evaluate(script).await?);
+            return driver.evaluate(script).await;
         }
         if let Self::Attached(browser) = self {
             let result = browser.page.evaluate(script).await?;
@@ -342,13 +341,7 @@ impl Automation {
     /// Clicks an element using native browser input.
     pub(crate) async fn click(&self, selector: &str) -> Result<()> {
         if let Self::WebDriver(driver) = self {
-            use browser_commander::browser::webdriver::Locator;
-            return Ok(driver
-                .client()
-                .find(Locator::Css(selector))
-                .await?
-                .click()
-                .await?);
+            return driver.click(selector).await;
         }
         if let Self::Attached(browser) = self {
             browser.page.find_element(selector).await?.click().await?;

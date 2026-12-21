@@ -22,6 +22,7 @@ pub mod default_browser;
 pub mod discovery;
 pub mod extra_flows;
 pub mod flows;
+mod gecko;
 pub mod github;
 pub mod gradle_distribution;
 pub mod identity_conflicts;
