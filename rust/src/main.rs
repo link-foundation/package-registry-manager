@@ -50,6 +50,10 @@ struct Args {
     #[arg(long, global = true)]
     repository: Vec<PathBuf>,
 
+    /// Leave dedicated Chromium running so later commands can attach.
+    #[arg(long, global = true)]
+    keep_browser_open: bool,
+
     /// Read crates.io publisher settings through the signed-in automation profile.
     #[arg(long, global = true, conflicts_with = "offline")]
     verify_publishers: bool,
@@ -393,7 +397,10 @@ async fn main() -> Result<()> {
             package_registry_manager::profile::default_browser_profile_for_channel("chrome")?;
         package_registry_manager::crates_api::verify_inspection(
             &mut inspection,
-            &BrowserOptions::default(),
+            &BrowserOptions {
+                keep_open: args.keep_browser_open,
+                ..BrowserOptions::default()
+            },
             &profile,
             args.verbose,
         )
@@ -497,7 +504,7 @@ async fn main() -> Result<()> {
             if open_with.as_deref().is_some_and(str::is_empty) {
                 bail!("--open-with must not be empty");
             }
-            let browser_options = parse_browser_options(&BrowserArgs {
+            let mut browser_options = parse_browser_options(&BrowserArgs {
                 channel: browser_channel,
                 executable: browser_executable,
                 import: browser_import,
@@ -508,6 +515,7 @@ async fn main() -> Result<()> {
                 profile_given: browser_profile.is_some(),
             })?;
             // Only a run that may start the automated browser needs the profile.
+            browser_options.keep_open = args.keep_browser_open;
             let profile = match browser_profile {
                 Some(profile) => std::path::absolute(profile)?,
                 None if args.verify_publishers || execute || browser == BrowserMode::Automated => {

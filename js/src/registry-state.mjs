@@ -187,8 +187,14 @@ export async function probeRegistryState(inspection, options = {}) {
             { ...options, repository: inspection.repository.root },
           );
           if (output !== undefined) {
-            evidence.configured_publishers = publisherIdentities(output);
-            packageInfo.configured_publishers = evidence.configured_publishers;
+            const parsed = publisherIdentities(output);
+            if (
+              parsed.length ||
+              /^\s*\[\s*\]\s*$|no trusted publisher/i.test(output)
+            ) {
+              evidence.configured_publishers = parsed;
+              packageInfo.configured_publishers = parsed;
+            }
           }
         }
         compareRepositories(packageInfo, probed.repository, evidence);

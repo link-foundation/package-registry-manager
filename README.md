@@ -225,6 +225,26 @@ endpoint was recorded. Use `PRM_BROWSER_CDP_PORT` to specify the port explicitly
 and pass the same dedicated `--browser-profile`.
 Each npm approval opens in the same tab and replaces the previous link.
 
+Use `--keep-browser-open` to leave a dedicated Chromium window running
+after setup. Subsequent commands can reuse it without repeating the flag.
+Use the same profile and close the window to stop the session. Reserve
+the window for automation because PRM closes extra tabs. In Rust, seed
+custom preferences and full-profile imports before starting the slot.
+Repeat `--repository` with `setup --all` to share a browser across checkouts.
+
+```sh
+package-registry-manager setup --repository ../one --repository ../two --registry crates-io --all --keep-browser-open --execute
+package-registry-manager-js status --repository ../one --registry crates-io --verify-publishers
+```
+
+JavaScript `status` and Rust `inspect` can read crates.io settings with
+`--verify-publishers`. Use a signed-in profile. The same option works for
+planning and setup. JavaScript also checks an already running dedicated
+profile. The settings check distinguishes a configured publisher from a
+release that used it. With no authenticated settings, current configuration
+remains unknown. Setup checks for an exact match before sending a request
+to attach trust and confirms the result by reading settings again.
+
 When the dedicated browser is closed, the tool starts the installed Chrome
 channel with its default launch settings. Launch options include:
 
@@ -351,7 +371,16 @@ Setup checks the repository, workflow filename and environment against
 `npm trust list`. Explicit `--workflow` and `--environment` values take
 precedence over discovery. A matching publisher already attached after a
 token-first release needs no second attachment. The `trusted_publishing`
-field still reports how the last version was published.
+field still reports how the last version was published. If settings cannot
+be read noninteractively, a verified npm release remains complete. A known
+publisher mismatch requires repair.
+
+A template placeholder, a mismatched manifest repository or conflicting
+maintainer evidence blocks setup before any registry steps. PRM checks
+npm maintainers against the signed-in npm account, falling back to the
+GitHub owner when the npm account is unavailable. If those names differ,
+sign in with an authorized npm account before planning. Correct the package
+name and repository in the manifest and rerun setup.
 
 A bootstrap run:
 

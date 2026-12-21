@@ -114,7 +114,7 @@ impl Session<'_> {
             );
         }
         if self.browser.is_none() {
-            self.browser_headless = !crate::automation::keep_browser_open()
+            self.browser_headless = !self.options.browser_options.keep_open
                 && self.options.browser_options.attach
                     != Some(crate::browser_options::AttachMode::Extension);
         }
@@ -125,8 +125,12 @@ impl Session<'_> {
             "crates-sign-in" => {
                 let mut host = PublishHost::new(self, step);
                 host.goto(CRATES_IO_URL).await?;
+                if host.session.crates_verified {
+                    return Ok(());
+                }
                 let saved = read_session(&mut host).await?;
                 if saved.signed_in && saved.email_verified {
+                    self.crates_verified = true;
                     return Ok(());
                 }
                 self.visible_automated().await?;
@@ -138,6 +142,7 @@ impl Session<'_> {
                 let interval = self.options.poll_interval;
                 let mut host = PublishHost::new(self, step);
                 sign_in(&mut host, interval, SIGN_IN_TIMEOUT).await?;
+                self.crates_verified = true;
                 println!("Using your crates.io session to register trusted publishers; no action needed while API requests run.");
             }
             "first-publish" => {
@@ -222,6 +227,7 @@ impl Session<'_> {
         if let Some(previous) = self.browser.take() {
             previous.close().await;
         }
+        self.crates_verified = false;
         self.browser = Some(
             Automation::connect_with_visibility(
                 browser,
@@ -245,6 +251,12 @@ impl Session<'_> {
         &self,
         browser: &BrowserOptions,
     ) -> Result<BrowserOptions> {
+        if browser.keep_open && self.plan.registry == Registry::CratesIo {
+            return Ok(BrowserOptions {
+                import: None,
+                ..browser.clone()
+            });
+        }
         let Some(choice) = browser
             .import
             .as_ref()
@@ -315,6 +327,11 @@ impl Session<'_> {
             .import
             .as_ref()
             .map(|source| source.browser.as_str());
+        if let (Some(Automation::Attached(slot)), Some(source)) = (&self.browser, &browser.import) {
+            if !IMPORT_CHOICES.contains(&source.browser.as_str()) {
+                return slot.import_cookies(source.clone(), domains).await;
+            }
+        }
         if browser.attach.is_some()
             || choice.is_some_and(|choice| !IMPORT_CHOICES.contains(&choice))
         {
@@ -327,6 +344,9 @@ impl Session<'_> {
             find_sign_in_sources(&InstalledBrowsers, domains, preferred, self.options.verbose)
         };
         let saved = sources.is_empty();
+        if saved && matches!(self.browser, Some(Automation::Attached(_))) {
+            return Ok(false);
+        }
         if saved {
             sources = self.saved_login_sources(browser, domains, preferred);
         }
@@ -334,6 +354,17 @@ impl Session<'_> {
         else {
             return Ok(false);
         };
+        if let Some(Automation::Attached(slot)) = &self.browser {
+            return slot
+                .import_cookies(
+                    ImportSource {
+                        browser: source.browser,
+                        profile: source.profile,
+                    },
+                    domains,
+                )
+                .await;
+        }
         let mut imported = browser.clone();
         if saved {
             imported.import_scope = ImportScope::SavedLogins;

@@ -23,11 +23,6 @@ use crate::sign_in_import::IMPORT_CHOICES;
 
 mod browser_cdp;
 
-/// Whether setup should leave its dedicated Chromium process running.
-#[must_use]
-pub fn keep_browser_open() -> bool {
-    std::env::var("PRM_KEEP_BROWSER_OPEN").as_deref() == Ok("1")
-}
 use browser_cdp::AttachedBrowser;
 
 /// How long `--browser-attach extension` waits for the extension to connect.
@@ -203,6 +198,13 @@ impl Automation {
         domains: &[&str],
         headless: bool,
     ) -> Result<Self> {
+        if browser.keep_open
+            && (browser.attach.is_some()
+                || !find_browser_source(&browser.channel)
+                    .is_some_and(|source| source.control_protocol.as_deref() == Some("cdp")))
+        {
+            bail!("--keep-browser-open needs a dedicated Chromium profile");
+        }
         if browser.attach == Some(AttachMode::Extension) {
             return connect_extension().await;
         }
@@ -245,7 +247,7 @@ impl Automation {
         if let Some(attached) = browser_cdp::attach(profile, port, verbose, &start).await? {
             return Ok(attached);
         }
-        if keep_browser_open() {
+        if browser.keep_open {
             return browser_cdp::start_slot(profile, options, verbose, &start).await;
         }
         let launched = Box::pin(launch_real_browser(options))
@@ -258,9 +260,12 @@ impl Automation {
                 eprintln!("Could not record browser endpoint: {error:#}");
             }
         }
-        if let Err(error) =
-            browser_cdp::clean_launched(launched.remote_debugging_port, launched.page.as_ref())
-                .await
+        if let Err(error) = browser_cdp::clean_launched(
+            launched.remote_debugging_port,
+            launched.page.as_ref(),
+            &start,
+        )
+        .await
         {
             if verbose {
                 eprintln!("Could not close restored npm tabs: {error:#}");

@@ -269,6 +269,8 @@ pub async fn execute_plans_with_output(
     protect_legacy_profile(options.repository, options.browser_profile, options.verbose).await?;
     let mut browser = None;
     let mut browser_headless = false;
+    let mut crates_verified = false;
+    let mut secrets = std::collections::BTreeMap::new();
     let mut sessions = Vec::new();
     let mut outcomes = Vec::new();
     let mut failure = None;
@@ -337,6 +339,8 @@ pub async fn execute_plans_with_output(
             continue;
         }
         let mut session = Session::new(plan, options);
+        session.secret_list = secrets.remove(options.repository);
+        session.crates_verified = crates_verified && browser.is_some();
         session.browser = browser.take();
         session.browser_headless = browser_headless;
         session.domains.clone_from(&domains);
@@ -344,6 +348,10 @@ pub async fn execute_plans_with_output(
         let deferred = session
             .cleanup(plans.len() > 1 || !session.recovery_steps.is_empty(), false)
             .await;
+        if let Some(list) = session.secret_list.take() {
+            secrets.insert(options.repository.to_owned(), list);
+        }
+        crates_verified = session.crates_verified;
         browser = session.browser.take();
         browser_headless = session.browser_headless;
         let details = session

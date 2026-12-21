@@ -549,3 +549,24 @@ test("configured crates publisher is independent of the latest token release", a
     assert.doesNotMatch(status, /not verified/);
   }
 });
+
+test("repeat probes share registry, GitHub and npm trust reads while malformed output stays unknown", async () => {
+  const input = structuredClone(fixture);
+  delete input.packages[0].configured_publishers;
+  delete input.packages[0].repository_mismatches;
+  input.packages.push(structuredClone(input.packages[0]));
+  const calls = [];
+  const checked = await probeRegistryState(input, {
+    fetch: async (url) => {
+      calls.push(url);
+      return response({ version: "1.0.0", _npmUser: { trustedPublisher: {} } });
+    },
+    runIdentity: async (program) => {
+      calls.push(program);
+      return program === "gh" ? current : "unavailable";
+    },
+  });
+  assert.equal(new Set(calls).size, calls.length);
+  assert.ok(calls.includes("npm"));
+  assert.ok(buildPlans(checked).every((plan) => plan.mode === "complete"));
+});

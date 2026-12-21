@@ -90,9 +90,13 @@ fn publisher_matching_requires_the_exact_workflow_and_environment() {
 }
 
 #[test]
-fn unavailable_registry_settings_do_not_make_a_trusted_release_complete() {
+fn unavailable_registry_settings_preserve_trust_and_mismatches_require_repair() {
     let mut inspection = fixture();
     inspection.packages[0].repository_mismatches.clear();
+    assert_eq!(
+        build_plans(&inspection)[0].mode,
+        Some(package_registry_manager::PlanMode::Complete)
+    );
     inspection.packages[0].publisher_settings_verified = Some(false);
     assert_eq!(
         build_plans(&inspection)[0].mode,

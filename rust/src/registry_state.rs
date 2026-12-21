@@ -652,14 +652,32 @@ impl RegistryClient {
         }
         inspect_manifest_repositories(&mut probed);
         let mut tasks = tokio::task::JoinSet::new();
+        let mut reads = BTreeMap::new();
         for (index, package) in probed.packages.iter().enumerate() {
             if package.publishable {
                 let client = self.clone();
                 let package = package.clone();
-                tasks.spawn(async move { (index, client.probe_package(&package).await) });
+                let key = (
+                    package.registry,
+                    package.name.clone(),
+                    package.version.clone(),
+                );
+                let read = reads
+                    .entry(key)
+                    .or_insert_with(|| std::sync::Arc::new(tokio::sync::OnceCell::new()))
+                    .clone();
+                tasks.spawn(async move {
+                    (
+                        index,
+                        read.get_or_init(|| client.probe_package(&package))
+                            .await
+                            .clone(),
+                    )
+                });
             }
         }
         let mut npm_account = None;
+        let mut trust = BTreeMap::new();
         while let Some(result) = tasks.join_next().await {
             let Ok((index, state)) = result else {
                 continue;
@@ -702,16 +720,26 @@ impl RegistryClient {
                             .insert("registry_account".into(), Value::from(account.trim()));
                     }
                 }
-                if let Some(output) = identity_command(
-                    "npm",
-                    &["trust", "list", &package.name, "--browser=false"],
-                    std::path::Path::new(&inspection.repository.root),
-                    self.verbose,
-                )
-                .await
-                {
-                    package.configured_publishers = Some(npm_publishers(&output));
-                }
+                let publishers = match trust.entry(package.name.clone()) {
+                    std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
+                    std::collections::btree_map::Entry::Vacant(entry) => entry.insert(
+                        identity_command(
+                            "npm",
+                            &["trust", "list", &package.name, "--browser=false"],
+                            std::path::Path::new(&inspection.repository.root),
+                            self.verbose,
+                        )
+                        .await
+                        .and_then(|output| {
+                            let parsed = npm_publishers(&output);
+                            (!parsed.is_empty()
+                                || output.trim() == "[]"
+                                || output.to_lowercase().contains("no trusted publisher"))
+                            .then_some(parsed)
+                        }),
+                    ),
+                };
+                package.configured_publishers.clone_from(publishers);
             }
             let urls = package.manifest_urls.clone();
             compare_repositories(package, &probed.repository, &urls);

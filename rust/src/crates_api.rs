@@ -332,6 +332,7 @@ async fn confirm(
     if !configured(host, name, publisher).await? {
         bail!("crates.io did not return the requested publisher after attachment");
     }
+    println!("  crates.io stored the trusted publisher.");
     Ok(true)
 }
 
@@ -365,7 +366,6 @@ pub async fn attach_with_session(
 
 fn report_attach(status: u16, body: &Value) -> bool {
     if (200..300).contains(&status) {
-        println!("  crates.io stored the trusted publisher.");
         return true;
     }
     eprintln!(
@@ -521,8 +521,15 @@ pub async fn verify_inspection(
                     settings(&package.name, async |script: String| {
                         page.evaluate(&script).await
                     })
-                    .await?,
+                    .await
+                    .ok(),
                 ),
+            };
+            let Some(entries) = entries else {
+                package.publisher_settings_reason = Some(
+                    "publisher settings require an authenticated crates.io session".to_owned(),
+                );
+                continue;
             };
             package.configured_publishers = Some(entries.clone());
             package.publisher_settings_reason = None;

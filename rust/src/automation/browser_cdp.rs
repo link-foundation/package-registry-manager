@@ -67,6 +67,49 @@ impl AttachedBrowser {
         })
     }
 
+    /// Import only registry cookies into a live profile, without replacing login data.
+    pub(crate) async fn import_cookies(
+        &self,
+        source: crate::browser_options::ImportSource,
+        domains: &[&str],
+    ) -> Result<bool> {
+        use browser_commander::{read_browser_cookies, BrowserCookieReadOptions};
+        let filters = domains
+            .iter()
+            .map(|domain| (*domain).to_owned())
+            .collect::<Vec<_>>();
+        let mut cookies = Vec::new();
+        for cookie in tokio::task::spawn_blocking(move || {
+            let mut found = Vec::new();
+            for domain in filters {
+                let mut read = BrowserCookieReadOptions::new(&source.browser);
+                read.profile.clone_from(&source.profile);
+                read.domain_filter = Some(domain);
+                read.cache = false;
+                found.extend(read_browser_cookies(read)?);
+            }
+            anyhow::Ok(found)
+        })
+        .await??
+        {
+            if cookie_domain_matches(&cookie.domain, domains) {
+                let mut value = serde_json::to_value(cookie)?;
+                if value["expires"].as_i64().is_some_and(|expiry| expiry < 0) {
+                    value
+                        .as_object_mut()
+                        .context("invalid browser cookie")?
+                        .remove("expires");
+                }
+                cookies.push(serde_json::from_value(value)?);
+            }
+        }
+        if cookies.is_empty() {
+            return Ok(false);
+        }
+        self.browser.set_cookies(cookies).await?;
+        Ok(true)
+    }
+
     pub(super) async fn clear_cookies(&self, domains: &[&str]) -> Result<()> {
         let cookies = self
             .browser
@@ -206,11 +249,18 @@ pub(super) async fn attach(
 pub(super) async fn clean_launched(
     port: u16,
     page: &dyn browser_commander::EngineAdapter,
+    start: &str,
 ) -> Result<()> {
     let client = cdp_client()?;
     let selected = page.target_id().await?;
     if let Some(selected) = selected {
         let tabs = page_tabs(&client, port).await?;
+        if tabs
+            .iter()
+            .any(|tab| tab.id == selected && tab.url == "about:blank")
+        {
+            page.goto(start).await?;
+        }
         close_duplicates(&client, port, tabs, &selected).await;
     }
     Ok(())

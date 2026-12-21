@@ -252,6 +252,7 @@ async function confirmStored(page, crate, publisher) {
       "crates.io did not return the requested publisher after attachment",
     );
   }
+  console.log("  crates.io stored the trusted publisher.");
   return true;
 }
 
@@ -275,7 +276,6 @@ export async function attachWithSession(page, crate, publisher) {
 
 function reportAttach(status, body) {
   if (status >= 200 && status < 300) {
-    console.log("  crates.io stored the trusted publisher.");
     return true;
   }
   console.error(

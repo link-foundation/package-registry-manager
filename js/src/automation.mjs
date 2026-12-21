@@ -254,7 +254,7 @@ export async function connectAutomation(
   const close = () =>
     (closing ??= (async () => {
       if (endpoint || browser.keepOpen) {
-        if (page?.url?.() === "about:blank") {
+        if (page && !page.isClosed?.()) {
           await closeExtraPages(page);
         }
         return connection.detach({ page: page ?? undefined });
@@ -337,6 +337,21 @@ export async function connectAutomation(
     async closePage() {
       const previous = page;
       page = null;
+      // Closing Chromium's last tab can also terminate the shared process.
+      if (
+        (endpoint || browser.keepOpen) &&
+        previous &&
+        context.pages().length === 1
+      ) {
+        page = await context.newPage();
+        try {
+          await page.goto(options.args[0]);
+        } catch (error) {
+          await page.close().catch(() => {});
+          page = previous;
+          throw error;
+        }
+      }
       await previous?.close();
     },
     close,

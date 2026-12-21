@@ -198,7 +198,10 @@ test("CDP reuses a working npm tab and closes duplicate npm tabs", async () => {
   const tab = (url) => ({
     url: () => url,
     goto: async (target) => calls.push(["navigate", url, target]),
-    close: async () => calls.push(["close", url]),
+    async close() {
+      calls.push(["close", url]);
+      pages.splice(pages.indexOf(this), 1);
+    },
     context: () => ({ pages: () => pages }),
   });
   const npm = "https://www.npmjs.com/auth/cli/old";
