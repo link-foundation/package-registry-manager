@@ -216,3 +216,46 @@ test(
     }
   },
 );
+
+test(
+  "a persistent launch survives detach and leaves one real tab after retry",
+  { skip: !smoke, timeout: 90_000 },
+  async () => {
+    const { connectAutomation } = await import("../src/automation.mjs");
+    const profile = await mkdtemp(path.join(os.tmpdir(), "prm-slot-"));
+    const options = {
+      browser: { ...parseBrowserOptions(), keepOpen: true },
+      profile,
+    };
+    let launched;
+    try {
+      const first = await connectAutomation(options, {
+        async launchRealBrowser(config) {
+          launched = await launchRealBrowser(config);
+          return launched;
+        },
+      });
+      await first.evaluate("globalThis.prmSlot = 42");
+      await first.pages()[0].context().newPage();
+      await first.close();
+      const second = await connectAutomation(options, {
+        launchRealBrowser: () => assert.fail("slot should still be running"),
+      });
+      try {
+        assert.equal(await second.evaluate("globalThis.prmSlot"), 42);
+        assert.equal(second.pages().length, 1);
+        await second.closePage();
+        await second.goto("data:text/html,retry");
+        assert.deepEqual(
+          second.pages().map((page) => page.url()),
+          ["data:text/html,retry"],
+        );
+      } finally {
+        await second.close();
+      }
+    } finally {
+      await launched?.close();
+      await rm(profile, { recursive: true, force: true });
+    }
+  },
+);

@@ -239,7 +239,7 @@ impl Automation {
         ensure_profile_ignored(profile, verbose).await?;
         let port = browser_cdp::configured_port()?;
         options.remote_debugging_port = port;
-        let start = domains.first().map_or_else(
+        let start = domains.first().filter(|_| !headless).map_or_else(
             || "chrome://version/".to_owned(),
             |domain| format!("https://{domain}/"),
         );

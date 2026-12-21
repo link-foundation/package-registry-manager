@@ -1,5 +1,5 @@
-//! Minimal W3C transport until browser-commander's optional WebDriver
-//! feature resolves cookie >= 0.18.3. Keep its capabilities and BiDi client.
+//! Minimal W3C transport until browser-commander's optional `WebDriver`
+//! feature resolves cookie >= 0.18.3. Keep its capabilities and `BiDi` client.
 use anyhow::{ensure, Context, Result};
 use browser_commander::{
     browser::webdriver::{bidi::BidiClient, build_capabilities},

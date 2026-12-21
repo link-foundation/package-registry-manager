@@ -217,7 +217,9 @@ export async function connectAutomation(
   }
   const options = launchOptions(browser, profile, verbose, domains, headless);
   options.args = [
-    domains.length ? `https://${domains[0]}/` : "chrome://version/",
+    !headless && domains.length
+      ? `https://${domains[0]}/`
+      : "chrome://version/",
   ];
   let endpoint;
   if (!browser.attach) {

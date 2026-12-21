@@ -26,7 +26,7 @@ async fn launches_the_automated_profile_like_a_browser_started_by_hand() -> anyh
     let measured = tokio::time::timeout(
         std::time::Duration::from_secs(180),
         Box::pin(async {
-            launched.page.goto("about:blank").await?;
+            launched.page.goto("chrome://version/").await?;
             let webdriver = launched.page.evaluate("navigator.webdriver").await?;
             // The parity probe needs a `LaunchResult`, so it attaches to the very
             // browser the CLI launched rather than launching one of its own.
@@ -83,7 +83,7 @@ async fn browser_quiet_api_profile_launches_headlessly() -> anyhow::Result<()> {
     );
     let launched = Box::pin(launch_real_browser(options)).await?;
     let result = tokio::time::timeout(std::time::Duration::from_secs(60), async {
-        launched.page.goto("about:blank").await?;
+        launched.page.goto("chrome://version/").await?;
         anyhow::Ok(launched.page.evaluate("1 + 1").await?)
     })
     .await;

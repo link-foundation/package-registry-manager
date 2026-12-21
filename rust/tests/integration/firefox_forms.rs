@@ -22,13 +22,13 @@ async fn firefox_forms_and_async_page_scripts() -> Result<()> {
     let mut automation = Automation::connect(&browser, profile.path(), true, &[]).await?;
     let checked = tokio::time::timeout(std::time::Duration::from_secs(120), async {
         if let Automation::WebDriver(driver) = &automation {
-            driver.restore_state(browser_commander::StorageState {
-                cookies: vec![
+            for cookie in [
                     json!({ "name": "session", "value": "synthetic", "domain": ".npmjs.com", "path": "/", "httpOnly": true, "secure": true, "expires": -1 }),
                     json!({ "name": "unrelated", "value": "synthetic", "domain": "example.test", "path": "/", "expires": -1 }),
                     json!({ "name": "lookalike", "value": "synthetic", "domain": "evilnpmjs.com", "path": "/", "expires": -1 }),
-                ], origins: Vec::new(),
-            }).await?;
+            ] {
+                driver.restore_cookie(&cookie).await?;
+            }
         }
         automation.goto("data:text/html,<label>Organization<input name='organization'></label><label>Repository<input name='repository'></label><label>Workflow<input name='workflow'></label>").await?;
         let publisher = TrustedPublisherPrefill {
@@ -42,7 +42,7 @@ async fn firefox_forms_and_async_page_scripts() -> Result<()> {
             json!({ "status": 200, "body": { "login": "fixture" } }));
         assert!(automation.clear_cookies(&["npmjs.com"]).await?);
         if let Automation::WebDriver(driver) = &automation {
-            let state = driver.bidi().unwrap().send("storage.getCookies", json!({})).await?;
+            let state = driver.bidi.send("storage.getCookies", json!({})).await?;
             let cookies = state["cookies"].as_array().unwrap();
             assert!(!cookies.iter().any(|cookie| cookie["name"] == "session"));
             assert!(cookies.iter().any(|cookie| cookie["name"] == "unrelated"));

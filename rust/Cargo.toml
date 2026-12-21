@@ -45,6 +45,8 @@ clap = { version = "4.6.7", features = ["derive", "env"] }
 anyhow = "1.0.104"
 base64 = "0.22.1"
 time = { version = "0.3.55", features = ["formatting", "parsing", "macros", "local-offset"] }
+# Restore the WebDriver feature when its graph uses cookie >= 0.18.3.
+# Track https://github.com/jonhoo/fantoccini/issues/335 and remove src/gecko.rs then.
 browser-commander = { version = "0.23.1", default-features = false }
 chromiumoxide = "0.9.1"
 command-stream = { version = "3.0.0", default-features = false }
