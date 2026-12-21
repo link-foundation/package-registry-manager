@@ -16,6 +16,15 @@ use crate::model::{CommandSpec, SetupStep};
 
 #[allow(clippy::future_not_send)]
 impl Session<'_> {
+    fn approval_message(&self, message: &str) {
+        if self.options.execute {
+            println!("{message}");
+        } else {
+            // Verification may be writing a JSON report to stdout.
+            eprintln!("{message}");
+        }
+    }
+
     pub(super) async fn run_process(
         &mut self,
         step: &SetupStep,
@@ -58,7 +67,7 @@ impl Session<'_> {
                 return Ok(result);
             }
             match next_approval(&result, linked, failure.as_deref(), attempt)? {
-                Some(message) => eprintln!("{message}"),
+                Some(message) => self.approval_message(&message),
                 None => return Ok(result),
             }
         }
@@ -98,17 +107,14 @@ impl Session<'_> {
             let mut next = urls.recv().await;
             while let Some((url, kind)) = next {
                 linked = true;
-                eprintln!(
-                    "{}",
-                    approval_deadline(
-                        kind,
-                        time::OffsetDateTime::now_local()
-                            .unwrap_or_else(|_| time::OffsetDateTime::now_utc())
-                            .time()
-                    )
-                );
+                self.approval_message(&approval_deadline(
+                    kind,
+                    time::OffsetDateTime::now_local()
+                        .unwrap_or_else(|_| time::OffsetDateTime::now_utc())
+                        .time(),
+                ));
                 if kind == LinkKind::Approve {
-                    eprintln!("{TWO_FACTOR_HINT}");
+                    self.approval_message(TWO_FACTOR_HINT);
                 }
                 #[cfg(target_os = "macos")]
                 if npm

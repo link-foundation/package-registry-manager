@@ -45,6 +45,7 @@ export async function runMockSetup(plan, registry, repository, overrides = {}) {
     const execute = Array.isArray(plan) ? executePlans : executePlan;
     await execute(plan, {
       repository,
+      receiptDirectory: path.join(state, "npm-trust"),
       execute: true,
       yes: true,
       noBrowser: true,

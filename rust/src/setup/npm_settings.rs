@@ -23,14 +23,14 @@ pub(super) fn remember(plan: &SetupPlan) {
     };
     save(
         &file,
-        serde_json::json!({
+        &serde_json::json!({
             "repository":format!("{}/{}",target.organization,target.repository),
             "workflow":target.workflow,"environment":target.environment
         }),
     );
 }
 
-fn save(file: &Path, publisher: serde_json::Value) {
+fn save(file: &Path, publisher: &serde_json::Value) {
     let value = serde_json::json!({
         "created": time::OffsetDateTime::now_utc().unix_timestamp_nanos()/1_000_000,
         "publisher": publisher
@@ -42,7 +42,7 @@ fn save(file: &Path, publisher: serde_json::Value) {
     }
 }
 
-pub(crate) fn recent(
+pub fn recent(
     package: &crate::model::Package,
     repository: &crate::model::RepositoryInfo,
 ) -> Option<PublisherIdentity> {
@@ -133,7 +133,7 @@ pub async fn verify_npm_publishers(
             if let ([entry], Some(file)) = (entries.as_slice(), receipt(&package.name)) {
                 save(
                     &file,
-                    serde_json::json!({
+                    &serde_json::json!({
                         "repository":entry.repository, "workflow":entry.workflow, "environment":entry.environment
                     }),
                 );
@@ -151,7 +151,7 @@ pub async fn verify_npm_publishers(
     }
 }
 
-pub(crate) fn parse(output: &str) -> Option<Vec<PublisherIdentity>> {
+pub fn parse(output: &str) -> Option<Vec<PublisherIdentity>> {
     let parsed = npm_publishers(output);
     let lower = output.to_lowercase();
     (!parsed.is_empty()
