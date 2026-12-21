@@ -200,8 +200,8 @@ impl Automation {
     ) -> Result<Self> {
         if browser.keep_open
             && (browser.attach.is_some()
-                || !find_browser_source(&browser.channel)
-                    .is_some_and(|source| source.control_protocol.as_deref() == Some("cdp")))
+                || find_browser_source(&browser.channel)
+                    .is_none_or(|source| source.control_protocol.as_deref() != Some("cdp")))
         {
             bail!("--keep-browser-open needs a dedicated Chromium profile");
         }

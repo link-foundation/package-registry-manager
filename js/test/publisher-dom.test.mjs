@@ -11,6 +11,15 @@ import {
 } from "../src/publisher-form.mjs";
 import { signInStrategyScript } from "../src/sign-in-strategy.mjs";
 
+// setContent alone keeps about:blank, which the sign-in flow closes.
+async function openFixture(page) {
+  const url = "https://pypi.example/fixture";
+  await page.route(url, (route) =>
+    route.fulfill({ contentType: "text/html", body: "<main></main>" }),
+  );
+  await page.goto(url);
+}
+
 test(
   "PyPI existing-project form submits without a pending-project field (#50)",
   {
@@ -26,6 +35,7 @@ test(
     });
     try {
       const page = await browser.newPage();
+      await openFixture(page);
       const html = (
         await readFile(
           new URL("../../experiments/issue-54/publisher.html", import.meta.url),
@@ -88,6 +98,7 @@ test(
     });
     try {
       const page = await browser.newPage();
+      await openFixture(page);
       await page.setContent("<h1>Sign in to PyPI</h1>");
       const html = await readFile(
         new URL("../../experiments/issue-54/publisher.html", import.meta.url),
@@ -302,6 +313,7 @@ test(
     try {
       const context = await browser.newContext();
       const page = await context.newPage();
+      await openFixture(page);
       await page.setContent(`
         <form id="totp-auth-form">
           <label>
@@ -311,7 +323,9 @@ test(
         </form>
       `);
       const state = {};
+      const blank = await context.newPage();
       await prepareLoginDevice(page, { state });
+      assert.equal(blank.isClosed(), true);
       assert.equal(
         await page.locator('input[name="remember_device"]').isChecked(),
         true,

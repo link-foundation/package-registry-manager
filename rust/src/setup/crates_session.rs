@@ -125,12 +125,12 @@ impl Session<'_> {
             "crates-sign-in" => {
                 let mut host = PublishHost::new(self, step);
                 host.goto(CRATES_IO_URL).await?;
-                if host.session.crates_verified {
+                if host.session.holds("crates-verified") {
                     return Ok(());
                 }
                 let saved = read_session(&mut host).await?;
                 if saved.signed_in && saved.email_verified {
-                    self.crates_verified = true;
+                    self.toggle("crates-verified", true);
                     return Ok(());
                 }
                 self.visible_automated().await?;
@@ -142,7 +142,7 @@ impl Session<'_> {
                 let interval = self.options.poll_interval;
                 let mut host = PublishHost::new(self, step);
                 sign_in(&mut host, interval, SIGN_IN_TIMEOUT).await?;
-                self.crates_verified = true;
+                self.toggle("crates-verified", true);
                 println!("Using your crates.io session to register trusted publishers; no action needed while API requests run.");
             }
             "first-publish" => {
@@ -227,7 +227,7 @@ impl Session<'_> {
         if let Some(previous) = self.browser.take() {
             previous.close().await;
         }
-        self.crates_verified = false;
+        self.toggle("crates-verified", false);
         self.browser = Some(
             Automation::connect_with_visibility(
                 browser,

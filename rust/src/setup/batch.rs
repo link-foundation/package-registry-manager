@@ -340,7 +340,7 @@ pub async fn execute_plans_with_output(
         }
         let mut session = Session::new(plan, options);
         session.secret_list = secrets.remove(options.repository);
-        session.crates_verified = crates_verified && browser.is_some();
+        session.toggle("crates-verified", crates_verified && browser.is_some());
         session.browser = browser.take();
         session.browser_headless = browser_headless;
         session.domains.clone_from(&domains);
@@ -351,7 +351,7 @@ pub async fn execute_plans_with_output(
         if let Some(list) = session.secret_list.take() {
             secrets.insert(options.repository.to_owned(), list);
         }
-        crates_verified = session.crates_verified;
+        crates_verified = session.holds("crates-verified");
         browser = session.browser.take();
         browser_headless = session.browser_headless;
         let details = session
