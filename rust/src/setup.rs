@@ -36,6 +36,7 @@ mod credential_session;
 mod distribution_channel;
 mod generated_artifact;
 mod migration_cleanup;
+pub(crate) mod npm_settings;
 mod nuget_ci;
 mod nuget_session;
 mod output;
@@ -47,6 +48,7 @@ mod release_session;
 mod repository_session;
 mod token_inventory;
 pub use batch::{execute_plan, execute_plans, execute_plans_with, execute_plans_with_output};
+pub use npm_settings::verify_npm_publishers;
 pub use nuget_ci::{required_jobs, unmet_jobs};
 pub use output::render;
 pub(crate) use output::{is_yes, prompt};
@@ -746,6 +748,7 @@ impl<'a> Session<'a> {
             "attach-trusted-publisher" if trust_created(&result.stdout) => {
                 self.values.insert("recovery_changed".into(), "true".into());
                 println!("  npm stored the trusted publisher.");
+                npm_settings::remember(self.plan);
                 self.conditions.remove("trust-missing");
             }
             "sign-in" => {

@@ -198,9 +198,11 @@ export async function detectPublisher(root, workflows, registry) {
       result.warnings.push(
         `publishing selects OIDC only when the repository variable ${result.gate?.variable ?? "gate"} is 'true' and otherwise uses the token; register the trusted publisher, verify it, then set the variable`,
       );
-    } else if (result.policy !== "oidc-with-token-fallback") {
+    } else if (
+      ["token-only", "authentication-unverified"].includes(result.policy)
+    ) {
       result.warnings.push(
-        `publishing authentication is ${result.policy}; migrate to OIDC with token fallback`,
+        `publishing authentication is ${result.policy}; configure OIDC publishing`,
       );
     }
   }
@@ -239,20 +241,36 @@ async function publishingPolicies(root, workflows, registry) {
       if (called) {
         await visit(called, grant, new Set([...seen, name]));
       } else if (await jobPublishes(root, workflow, job, registry)) {
-        const facts = authenticationFacts(
-          [...workflow.header, ...job.lines].join("\n"),
-          registry,
-        );
+        const text = [...workflow.header, ...job.lines].join("\n");
+        // Discovery has already resolved the publish job, including arbitrary
+        // script names. Only count a token on a step that actually publishes.
+        let native;
+        if (registry === "npm" && grant) {
+          native = false;
+          const defaults = job.lines.slice(
+            0,
+            job.lines.findIndex((line) => /^\s*steps:/.test(line)),
+          );
+          for (const step of text.split(/(?=^[ \t]*- )/m)) {
+            if (
+              /NODE_AUTH_TOKEN\s*:\s*\$\{\{\s*secrets\./.test(step) &&
+              (await jobPublishes(
+                root,
+                workflow,
+                { lines: [...defaults, ...step.split("\n")] },
+                registry,
+              ))
+            ) {
+              native = true;
+              break;
+            }
+          }
+        }
+        const facts = authenticationFacts(text, registry);
         if (facts.gate) {
           gates.push(facts);
         }
-        policies.push(
-          publishingPolicy(
-            [[...workflow.header, ...job.lines].join("\n")],
-            registry,
-            grant,
-          ),
-        );
+        policies.push(publishingPolicy([text], registry, grant, native));
       }
     }
   };

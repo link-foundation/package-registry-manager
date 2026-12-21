@@ -87,6 +87,7 @@ fn keeps_the_npm_session_unless_sign_out_is_given() {
 
     // --sign-out ends the session the run signed in, here after it expired.
     fs::remove_file(state.join("session")).expect("expire the session");
+    super::npm_bootstrap_e2e::expire_receipt(&state);
     let signed_out = run_setup_with(
         &repository,
         &state,

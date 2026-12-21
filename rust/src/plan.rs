@@ -82,7 +82,11 @@ pub fn build_plans_with(
         .collect()
 }
 
-fn base_plan(inspection: &Inspection, package: &Package, steps: Vec<SetupStep>) -> SetupPlan {
+pub(crate) fn base_plan(
+    inspection: &Inspection,
+    package: &Package,
+    steps: Vec<SetupStep>,
+) -> SetupPlan {
     SetupPlan {
         credential_policy: crate::credential_cycle::credential_policy(package.registry),
         schema_version: 1,

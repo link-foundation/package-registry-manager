@@ -122,6 +122,10 @@ pub fn setup_command(
         .args(browser)
         .envs(registry.env())
         .env("PATH", path)
+        // Each mock registry has its own user and publisher receipts.
+        .env("HOME", state)
+        .env("LOCALAPPDATA", state)
+        .env("XDG_STATE_HOME", state)
         .env("FAKE_STATE", state)
         .envs(env.iter().copied())
         .env_remove("NODE_OPTIONS")
@@ -140,6 +144,20 @@ pub fn setup_command(
     child
         .wait_with_output()
         .expect("wait for package-registry-manager")
+}
+
+pub fn expire_receipt(state: &Path) {
+    let profile = package_registry_manager::profile::default_browser_profile_for(
+        std::env::consts::OS,
+        |_| Some(state.to_string_lossy().into_owned()),
+        state,
+    );
+    fs::remove_file(
+        profile
+            .with_file_name("npm-trust")
+            .join("pipeline-app.json"),
+    )
+    .expect("expire the npm publisher receipt");
 }
 
 pub fn run_setup(repository: &Path, state: &Path, registry: &MockRegistry) -> Run {
@@ -317,7 +335,18 @@ fn runs_the_whole_npm_bootstrap_with_web_sign_in_and_resumes_safely() {
 
     assert!(state.join("session").exists(), "still signed in");
 
-    // The kept session spares the resumed run a sign-in.
+    // A recent successful attachment spares the resumed run another OTP.
+    let confirmed = run_setup(&repository, &state, &registry);
+    assert!(confirmed
+        .stdout
+        .contains("already has the requested trusted publisher"));
+    assert!(!confirmed
+        .log
+        .iter()
+        .any(|entry| { entry["argv"][0] == "npx" && entry["argv"][3] == "trust" }));
+
+    // Without recent evidence, the kept session still spares another sign-in.
+    expire_receipt(&state);
     let resumed = run_setup(&repository, &state, &registry).commands();
     assert!(!resumed
         .iter()

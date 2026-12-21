@@ -103,7 +103,7 @@ export class SetupBrowserSession {
       savedLogin: await this.savedLogin(),
       app: browserApplication(this.options.browserOptions?.channel),
       pid: this.automation.pid?.(),
-      log: (message) => console.log(message),
+      log: this.options.log ?? console.log,
       ...options,
     });
   }
@@ -158,7 +158,7 @@ export class SetupBrowserSession {
     const { waitForScreenUnlock } = await import("./session-lock.mjs");
     return waitForScreenUnlock({
       focus: () => this.activateBrowser(),
-      log: (message) => console.log(message),
+      log: this.options.log ?? console.log,
       ...options,
     });
   }

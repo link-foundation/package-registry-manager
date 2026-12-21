@@ -517,7 +517,18 @@ function packageLine(packageInfo, verbose) {
   if (packageInfo.publishing_policy) {
     lines.push(`  authentication: ${packageInfo.publishing_policy}`);
   }
-  if (packageInfo.registry === "crates-io" && packageInfo.exists_on_registry) {
+  if (
+    ["npm", "crates-io"].includes(packageInfo.registry) &&
+    packageInfo.exists_on_registry &&
+    (packageInfo.registry === "crates-io" ||
+      packageInfo.configured_publishers ||
+      packageInfo.publisher_settings_reason)
+  ) {
+    const reason = packageInfo.publisher_settings_reason;
+    const hint =
+      reason && !reason.startsWith("publisher settings require")
+        ? reason
+        : "use --verify-publishers with a signed-in profile";
     const state = packageInfo.publisher_settings_verified
       ? packageInfo.trusted_publishing
         ? "configured and exercised"
@@ -525,8 +536,8 @@ function packageLine(packageInfo, verbose) {
       : packageInfo.configured_publishers
         ? "requested publisher not configured"
         : packageInfo.trusted_publishing
-          ? "latest release verified, settings unknown"
-          : "settings unknown (use --verify-publishers with a signed-in profile)";
+          ? `latest release verified, settings unknown (${hint})`
+          : `settings unknown (${hint})`;
     lines.push(`  trusted publishing: ${state}`);
   } else if (packageInfo.trusted_publishing !== undefined) {
     lines.push(

@@ -205,7 +205,9 @@ pub fn find_sign_in_sources(
                 )
                 .map(|domain| (*domain).to_owned())
                 .collect();
-            stores.diagnostic(serde_json::json!({"browser":browser,"profile":profile.name,"cookies":if unreadable {"unreadable"} else if matched.is_empty() {"not-found"} else {"present"},"passkey_presence":"unknown","provider_availability":"unknown","passkey_export":"unsupported","authentication":"not-yet-verified"}));
+            if verbose {
+                stores.diagnostic(serde_json::json!({"browser":browser,"profile":profile.name,"cookies":if unreadable {"unreadable"} else if matched.is_empty() {"not-found"} else {"present"},"passkey_presence":"unknown","provider_availability":"unknown","passkey_export":"unsupported","authentication":"not-yet-verified"}));
+            }
             if matched.is_empty() {
                 continue;
             }
@@ -254,7 +256,9 @@ pub fn find_saved_login_sources(
                 continue;
             }
             let saved = stores.saved_logins(browser, &profile.name, domains);
-            stores.diagnostic(serde_json::json!({"browser":browser,"profile":profile.name,"saved_passwords":match &saved {Ok(count) if *count > 0 => "present", Ok(_) => "unknown", Err(_) => "unreadable"},"passkey_presence":"unknown","provider_availability":"unknown","passkey_export":"unsupported","authentication":"not-yet-verified"}));
+            if verbose {
+                stores.diagnostic(serde_json::json!({"browser":browser,"profile":profile.name,"saved_passwords":match &saved {Ok(count) if *count > 0 => "present", Ok(_) => "unknown", Err(_) => "unreadable"},"passkey_presence":"unknown","provider_availability":"unknown","passkey_export":"unsupported","authentication":"not-yet-verified"}));
+            }
             match saved {
                 Ok(count) if count > 0 => found.push(SignInSource {
                     browser: browser.to_owned(),

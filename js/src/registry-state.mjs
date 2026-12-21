@@ -1,3 +1,4 @@
+import { npmSettings } from "./npm-settings.mjs";
 import {
   distributionState,
   normalizedNugetVersion,
@@ -186,15 +187,18 @@ export async function probeRegistryState(inspection, options = {}) {
             ["trust", "list", packageInfo.name, "--browser=false"],
             { ...options, repository: inspection.repository.root },
           );
-          if (output !== undefined) {
-            const parsed = publisherIdentities(output);
-            if (
-              parsed.length ||
-              /^\s*\[\s*\]\s*$|no trusted publisher/i.test(output)
-            ) {
-              evidence.configured_publishers = parsed;
-              packageInfo.configured_publishers = parsed;
-            }
+          const parsed = await npmSettings(
+            packageInfo,
+            probed.repository,
+            output,
+            options,
+          );
+          if (parsed) {
+            evidence.configured_publishers = parsed;
+            packageInfo.configured_publishers = parsed;
+          } else if (options.readNpmPublishers) {
+            packageInfo.publisher_settings_reason =
+              "npm settings unavailable; check npm login and approve the browser request";
           }
         }
         compareRepositories(packageInfo, probed.repository, evidence);
@@ -373,10 +377,11 @@ export async function probePackage(packageInfo, options = {}) {
           )
         : undefined;
       return {
-        ...(authenticated
+        ...(Array.isArray(authenticated)
           ? { configured_publishers: authenticated }
           : {
               publisher_settings_reason:
+                authenticated?.reason ??
                 "publisher settings require an authenticated crates.io session; public provenance is independent",
             }),
         ...audit,

@@ -353,9 +353,9 @@ pub fn detect_publisher(root: &Path, workflows: &[Workflow], registry: Registry)
             result.warnings.push(format!(
                 "publishing selects OIDC only when the repository variable {variable} is 'true' and otherwise uses the token; register the trusted publisher, verify it, then set the variable"
             ));
-        } else if policy != "oidc-with-token-fallback" {
+        } else if matches!(policy.as_str(), "token-only" | "authentication-unverified") {
             result.warnings.push(format!(
-                "publishing authentication is {policy}; migrate to OIDC with token fallback"
+                "publishing authentication is {policy}; configure OIDC publishing"
             ));
         }
         result.policy = Some(policy);

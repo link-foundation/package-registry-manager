@@ -887,3 +887,87 @@ test("default plans follow the actual publishers in a mixed monorepo (#124)", as
     undefined,
   );
 });
+
+for (const [name, run, token, policy] of [
+  ["command-stream", "bun scripts/publish-to-npm.mjs", false, "oidc-only"],
+  [
+    "log-lazy",
+    "node scripts/publish-to-npm.mjs",
+    true,
+    "oidc-with-token-fallback",
+  ],
+  ["package-script", "npm run deploy", true, "oidc-with-token-fallback"],
+  ["arbitrary", "bun scripts/dist.mjs", true, "oidc-with-token-fallback"],
+]) {
+  test(`npm policy follows ${name} publishing steps`, async () => {
+    const root = await repository({
+      "package.json": JSON.stringify({
+        name,
+        version: "1.0.0",
+        scripts: { deploy: "npm publish" },
+      }),
+      "scripts/publish-to-npm.mjs":
+        SELF_LAYOUT["js/scripts/publish-to-npm.mjs"],
+      "scripts/dist.mjs": SELF_LAYOUT["js/scripts/publish-to-npm.mjs"],
+      ".github/workflows/js.yml": [
+        "on: push",
+        "permissions:",
+        "  id-token: write",
+        "jobs:",
+        "  release:",
+        "    steps:",
+        "      - run: npm run build",
+        "        env:",
+        "          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}",
+        "      - name: Publish to npm",
+        ...(token
+          ? [
+              "        env:",
+              "          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}",
+            ]
+          : []),
+        `        run: ${run}`,
+      ].join("\n"),
+    });
+    const inspection = await inspectRepository(root);
+    const item = inspection.packages[0];
+    assert.equal(item.publishing_policy, policy);
+    assert.doesNotMatch(
+      JSON.stringify(buildPlans(inspection)),
+      /authentication-unverified|migrate to OIDC|reads secrets/,
+    );
+    const { renderStatusText, buildStatusReport } =
+      await import("../src/status.mjs");
+    const text = renderStatusText(await buildStatusReport(inspection));
+    assert.match(text, new RegExp(`authentication: ${policy}`));
+    assert.doesNotMatch(text, /authentication-unverified|migrate to OIDC/);
+  });
+}
+
+test("command-stream groups Cargo secrets behind the false switch", async () => {
+  const { publishingPolicy } = await import("../src/publishing-state.mjs");
+  const gate =
+    "vars.CRATES_IO_TRUSTED_PUBLISHING == 'false' && (secrets.CARGO_REGISTRY_TOKEN || secrets.CARGO_TOKEN) || ''";
+  for (const selection of [
+    `CARGO_REGISTRY_TOKEN: \${{ steps.crates_auth.outputs.token || (${
+      gate
+    }) }}`,
+    `CARGO_REGISTRY_TOKEN: \${{ steps.crates_auth.outputs.token }}\nLEGACY_CARGO_TOKEN: \${{ ${
+      gate
+    } }}`,
+  ]) {
+    assert.equal(
+      publishingPolicy(
+        [
+          "id-token: write",
+          "- uses: rust-lang/crates-io-auth-action@v1",
+          "  if: vars.CRATES_IO_TRUSTED_PUBLISHING != 'false'",
+          "- run: cargo publish",
+          selection,
+        ],
+        "crates-io",
+      ),
+      "oidc-with-token-fallback",
+    );
+  }
+});

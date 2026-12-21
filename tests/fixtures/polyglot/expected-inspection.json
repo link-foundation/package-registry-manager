@@ -17,9 +17,6 @@
       "workflow": "publish.yml",
       "workflow_jobs": [
         "publish"
-      ],
-      "warnings": [
-        "publishing authentication is oidc-only; migrate to OIDC with token fallback"
       ]
     },
     {
