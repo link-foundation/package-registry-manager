@@ -151,11 +151,14 @@ pub async fn run(args: &Args) -> Result<()> {
         )?;
         for repo in &mut scan.report.repositories {
             if let Some(inspection) = &mut repo.inspection {
-                package_registry_manager::crates_api::verify_inspection(
+                let (registries, package) = args.command.verification_scope();
+                super::verify_publishers(
                     inspection,
                     &browser,
                     &profile,
                     args.verbose,
+                    registries,
+                    package,
                 )
                 .await?;
             }

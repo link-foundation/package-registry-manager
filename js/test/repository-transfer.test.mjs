@@ -584,6 +584,14 @@ test(
       await rm(root, { recursive: true, force: true });
     });
     await writeFile(
+      path.join(root, "npm"),
+      "#!/bin/sh\necho EOTP >&2\nexit 1\n",
+      { mode: 0o700 },
+    );
+    await writeFile(path.join(root, "gh"), "#!/bin/sh\nexit 1\n", {
+      mode: 0o700,
+    });
+    await writeFile(
       path.join(root, "npx"),
       `#!/usr/bin/env node
 const fs=require("node:fs");
@@ -614,7 +622,6 @@ const handle=setInterval(()=>{
     item.trusted_publishing = false;
     const options = {
       receiptDirectory: root,
-      runIdentity: async () => undefined,
       fetch: async () => response({ version: item.version }),
     };
     const session = publisherSession(
@@ -632,6 +639,11 @@ const handle=setInterval(()=>{
       renderStatusText(await buildStatusReport(verified)),
       /configured, not yet exercised/,
     );
+    assert.equal(
+      buildPlans(await probeRegistryState(input, options))[0].mode,
+      "complete",
+    );
+    await rm(path.join(root, `${encodeURIComponent(item.name)}.json`));
     const [plan] = buildPlans(structuredClone(input));
     assert.equal(plan.mode, "attach");
     await new SetupSession(plan, options).confirmTrustCreated(
@@ -639,6 +651,16 @@ const handle=setInterval(()=>{
     );
     assert.equal(plan.package.publisher_settings_verified, true);
     const fresh = await probeRegistryState(input, options);
+    const rechecked = await probeRegistryState(input, {
+      ...options,
+      readNpmPublishers: () => assert.fail("should reuse a matching receipt"),
+    });
+    assert.equal(rechecked.packages[0].publisher_settings_verified, true);
+    const other = await probeRegistryState(input, {
+      ...options,
+      publisherEnvironment: "other",
+    });
+    assert.equal(other.packages[0].publisher_settings_verified, undefined);
     assert.equal(buildPlans(fresh)[0].mode, "complete");
     const removed = await probeRegistryState(input, {
       ...options,

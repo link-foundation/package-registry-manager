@@ -17,11 +17,12 @@ export async function rememberPublisher(item, options) {
   const file = receipt(item.name, options);
   try {
     await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
+    const { repository, workflow, environment } = item.configured_publishers[0];
     await writeFile(
       file,
       JSON.stringify({
         created: Date.now(),
-        publisher: item.configured_publishers[0],
+        publisher: { repository, workflow, environment },
       }),
       { mode: 0o600 },
     );
@@ -66,13 +67,20 @@ export async function npmSettings(item, repository, output, options) {
       (publisher.environment ?? null) ===
         (options.publisherEnvironment ?? item.environment ?? null)
     ) {
-      item.publisher_settings_reason = "recent successful npm trust github";
+      item.publisher_settings_reason = "recently confirmed npm publisher";
       return [publisher];
     }
   } catch {
     // No readable receipt. Unknown settings are not an empty list.
   }
-  return options.readNpmPublishers?.(item, repository);
+  const approved = await options.readNpmPublishers?.(item, repository);
+  if (approved?.length === 1) {
+    await rememberPublisher(
+      { ...item, configured_publishers: approved },
+      options,
+    );
+  }
+  return approved;
 }
 
 // Reuse setup's TTY shim, browser watcher and fresh-link retries. npm with

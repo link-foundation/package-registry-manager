@@ -21,10 +21,20 @@ pub(super) fn remember(plan: &SetupPlan) {
     let (Some(target), Some(file)) = (&plan.oidc_publisher, receipt(&plan.package.name)) else {
         return;
     };
-    let value = serde_json::json!({"created":time::OffsetDateTime::now_utc().unix_timestamp_nanos()/1_000_000,"publisher":{
-        "repository":format!("{}/{}",target.organization,target.repository),
-        "workflow":target.workflow,"environment":target.environment
-    }});
+    save(
+        &file,
+        serde_json::json!({
+            "repository":format!("{}/{}",target.organization,target.repository),
+            "workflow":target.workflow,"environment":target.environment
+        }),
+    );
+}
+
+fn save(file: &Path, publisher: serde_json::Value) {
+    let value = serde_json::json!({
+        "created": time::OffsetDateTime::now_utc().unix_timestamp_nanos()/1_000_000,
+        "publisher": publisher
+    });
     if let Some(dir) = file.parent() {
         if std::fs::create_dir_all(dir).is_ok() {
             let _ = std::fs::write(file, value.to_string());
@@ -56,12 +66,14 @@ pub(crate) fn recent(
         .then_some(entry)
 }
 
+/// Read unknown npm settings through the same browser approval flow as setup.
 #[allow(clippy::future_not_send)]
-pub(crate) async fn verify(
+pub async fn verify_npm_publishers(
     inspection: &mut Inspection,
     browser: &BrowserOptions,
     profile: &Path,
     verbose: bool,
+    selected: Option<&str>,
 ) {
     let root = Path::new(&inspection.repository.root);
     let options = ExecuteOptions {
@@ -87,6 +99,7 @@ pub(crate) async fn verify(
     for index in 0..inspection.packages.len() {
         let package = &inspection.packages[index];
         if package.registry != Registry::Npm
+            || selected.is_some_and(|name| name != package.name)
             || package.exists_on_registry != Some(true)
             || package.configured_publishers.is_some()
         {
@@ -117,11 +130,16 @@ pub(crate) async fn verify(
             .filter(|r| r.code == 0)
             .and_then(|r| parse(&r.stdout));
         if let Some(entries) = entries {
+            if let ([entry], Some(file)) = (entries.as_slice(), receipt(&package.name)) {
+                save(
+                    &file,
+                    serde_json::json!({
+                        "repository":entry.repository, "workflow":entry.workflow, "environment":entry.environment
+                    }),
+                );
+            }
             package.configured_publishers = Some(entries);
             package.publisher_settings_reason = None;
-            if let Some(file) = receipt(&package.name) {
-                let _ = std::fs::remove_file(file);
-            }
             let urls = package.manifest_urls.clone();
             compare_repositories(package, &inspection.repository, &urls);
             verify_publisher_settings(package, &inspection.repository);

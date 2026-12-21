@@ -511,7 +511,6 @@ pub async fn verify_inspection(
     profile: &Path,
     verbose: bool,
 ) -> Result<()> {
-    crate::setup::npm_settings::verify(inspection, browser, profile, verbose).await;
     let mut packages = inspection
         .packages
         .iter_mut()

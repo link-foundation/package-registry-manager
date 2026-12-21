@@ -68,3 +68,60 @@ test("default crates setup keeps credential probes and SQLite warnings quiet", a
     /local_credential|ExperimentalWarning|SQLite is an experimental/,
   );
 });
+
+test("failed settings are retried on the same profile and successful reads are shared", async (t) => {
+  const { publisherSession } = await import("../src/publisher-session.mjs");
+  const { probeRegistryState } = await import("../src/registry-state.mjs");
+  const { buildStatusReport, renderStatusText } =
+    await import("../src/status.mjs");
+  let calls = 0;
+  let connections = 0;
+  const session = publisherSession(
+    { "verify-publishers": true, registry: ["crates-io"] },
+    { channel: "chrome" },
+    async () => {
+      connections++;
+      return {
+        goto: async () => {},
+        close: async () => {},
+        evaluate: async () =>
+          ++calls === 1
+            ? { status: 401 }
+            : { status: 200, body: { github_configs: [] } },
+      };
+    },
+  );
+  t.after(() => session.close());
+  const inspection = {
+    repository: { root: "." },
+    packages: [
+      {
+        manifest: "Cargo.toml",
+        registry: "crates-io",
+        publishable: true,
+        name: "tool",
+        version: "1.0.0",
+      },
+    ],
+  };
+  const result = await probeRegistryState(inspection, {
+    ...session.options,
+    requestLimiter: async () => {},
+    fetch: async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        crate: { max_version: "1.0.0" },
+        versions: [{ num: "1.0.0" }],
+      }),
+    }),
+  });
+  const text = renderStatusText(await buildStatusReport(result));
+  assert.match(text, /not signed in.*--keep-browser-open/);
+  assert.doesNotMatch(text, /use --verify-publishers with a signed-in profile/);
+  for (let i = 0; i < 2; i++) {
+    assert.deepEqual(await session.options.readCratesPublishers("tool"), []);
+  }
+  assert.equal(calls, 2);
+  assert.equal(connections, 1);
+});

@@ -897,6 +897,7 @@ for (const [name, run, token, policy] of [
     "oidc-with-token-fallback",
   ],
   ["package-script", "npm run deploy", true, "oidc-with-token-fallback"],
+  ["arbitrary", "bun scripts/dist.mjs", true, "oidc-with-token-fallback"],
 ]) {
   test(`npm policy follows ${name} publishing steps`, async () => {
     const root = await repository({
@@ -907,6 +908,7 @@ for (const [name, run, token, policy] of [
       }),
       "scripts/publish-to-npm.mjs":
         SELF_LAYOUT["js/scripts/publish-to-npm.mjs"],
+      "scripts/dist.mjs": SELF_LAYOUT["js/scripts/publish-to-npm.mjs"],
       ".github/workflows/js.yml": [
         "on: push",
         "permissions:",
@@ -914,6 +916,9 @@ for (const [name, run, token, policy] of [
         "jobs:",
         "  release:",
         "    steps:",
+        "      - run: npm run build",
+        "        env:",
+        "          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}",
         "      - name: Publish to npm",
         ...(token
           ? [

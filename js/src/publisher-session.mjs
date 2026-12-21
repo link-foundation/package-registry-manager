@@ -2,7 +2,7 @@ import { parseRegistry } from "./model.mjs";
 import path from "node:path";
 import { approveNpmList } from "./npm-settings.mjs";
 import { defaultBrowserProfile } from "./profile.mjs";
-export function publisherSession(values, browser) {
+export function publisherSession(values, browser, connectPage) {
   const options = {
     probeReads: new Map(),
     verbose: values.verbose,
@@ -23,6 +23,7 @@ export function publisherSession(values, browser) {
     return result;
   }
   if (
+    !values["no-browser"] &&
     values["verify-publishers"] &&
     (!values.registry?.length ||
       values.registry.map(parseRegistry).includes("npm"))
@@ -54,7 +55,7 @@ export function publisherSession(values, browser) {
     }
     const { connectAutomation } = await import("./automation.mjs");
     const { CRATES_IO_URL } = await import("./crates-api.mjs");
-    return connectAutomation({
+    return (connectPage ?? connectAutomation)({
       domains: ["crates.io"],
       browser,
       profile,
@@ -97,6 +98,9 @@ export function publisherSession(values, browser) {
       values.registry.map(parseRegistry).includes("crates-io"))
   ) {
     options.readCratesPublishers = (name) => {
+      if (values.package && name !== values.package) {
+        return;
+      }
       if (!settings.has(name)) {
         settings.set(
           name,

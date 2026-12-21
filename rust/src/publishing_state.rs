@@ -106,11 +106,44 @@ fn visit(
             if facts.gate.is_some() {
                 found.1.push(facts);
             }
-            found.0.insert(policy(&text, registry, grant));
+            let native = (registry == Registry::Npm && grant).then(|| {
+                let defaults = job
+                    .lines
+                    .iter()
+                    .take_while(|line| !line.trim_start().starts_with("steps:"));
+                split_steps(&text).iter().any(|step| {
+                    rx(r"NODE_AUTH_TOKEN\s*:\s*\$\{\{\s*secrets\.").is_match(step)
+                        && job_publishes(
+                            root,
+                            workflow,
+                            &crate::publishers::Job {
+                                name: String::new(),
+                                lines: defaults
+                                    .clone()
+                                    .cloned()
+                                    .chain(step.lines().map(str::to_owned))
+                                    .collect(),
+                            },
+                            registry,
+                        )
+                })
+            });
+            found
+                .0
+                .insert(resolved_policy(&text, registry, grant, native));
         }
     }
 }
 pub(crate) fn policy(text: &str, registry: Registry, grant: bool) -> &'static str {
+    resolved_policy(text, registry, grant, None)
+}
+
+fn resolved_policy(
+    text: &str,
+    registry: Registry,
+    grant: bool,
+    native: Option<bool>,
+) -> &'static str {
     if registry == Registry::NuGet {
         let oidc = grant && text.contains("NuGet/login@");
         let fallback = rx(r"PRM_NUGET_FALLBACK:\s*\$\{\{\s*secrets\.[\w]+").is_match(text);
@@ -133,7 +166,7 @@ pub(crate) fn policy(text: &str, registry: Registry, grant: bool) -> &'static st
                     && !rx(r#"(?s)\bif:.*\bvars\.\w+\s*==\s*['"]true['"]"#).is_match(step)
             }),
             Registry::PyPi => text.contains("pypa/gh-action-pypi-publish@"),
-            _ => rx(NPM_PUBLISH).is_match(text),
+            _ => native.is_some() || rx(NPM_PUBLISH).is_match(text),
         };
     let fallback = if registry == Registry::CratesIo {
         rx(GATED_CARGO_FALLBACK).is_match(text)
@@ -156,7 +189,7 @@ pub(crate) fn policy(text: &str, registry: Registry, grant: bool) -> &'static st
     if grant && token && facts.gate.is_some() && facts.shell_fallback {
         return "variable-gated-oidc-with-token-fallback";
     }
-    if oidc && token && (fallback || facts.npm_native) {
+    if oidc && ((token && fallback) || native.unwrap_or(facts.npm_native)) {
         "oidc-with-token-fallback"
     } else if oidc {
         "oidc-only"

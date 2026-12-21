@@ -738,7 +738,7 @@ impl RegistryClient {
                 {
                     package.configured_publishers = Some(vec![entry]);
                     package.publisher_settings_reason =
-                        Some("recent successful npm trust github".into());
+                        Some("recently confirmed npm publisher".into());
                 }
             }
             let urls = package.manifest_urls.clone();

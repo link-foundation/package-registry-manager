@@ -4,7 +4,7 @@ const gatedCargoFallback =
   /(?:outputs\.token\s*\|\|\s*\(*|LEGACY_CARGO_TOKEN:\s*\$\{\{\s*)\s*vars\.\w+\s*==\s*['"]false['"]\s*&&\s*\(*\s*secrets\.CARGO_(?:REGISTRY_)?TOKEN\b/;
 
 /** Describe release authentication, independently from the last registry publication. */
-export function publishingPolicy(contents, registry, grantOverride) {
+export function publishingPolicy(contents, registry, grantOverride, native) {
   const text = contents.join("\n");
   if (registry === "nuget") {
     const oidc =
@@ -39,7 +39,7 @@ export function publishingPolicy(contents, registry, grantOverride) {
           )
       : registry === "pypi"
         ? /pypa\/gh-action-pypi-publish@/.test(text)
-        : npmPublish.test(text));
+        : native !== undefined || npmPublish.test(text));
   const fallback =
     registry === "crates-io"
       ? gatedCargoFallback.test(text) ||
@@ -57,7 +57,7 @@ export function publishingPolicy(contents, registry, grantOverride) {
   if (grant && token && facts.gate && facts.shellFallback) {
     return "variable-gated-oidc-with-token-fallback";
   }
-  if ((oidc && token && fallback) || (oidc && token && facts.npmNative)) {
+  if (oidc && ((token && fallback) || (native ?? facts.npmNative))) {
     return "oidc-with-token-fallback";
   }
   return oidc

@@ -298,6 +298,44 @@ enum OutputFormat {
     Json,
 }
 
+#[allow(clippy::future_not_send)]
+async fn verify_publishers(
+    inspection: &mut Inspection,
+    browser: &BrowserOptions,
+    profile: &std::path::Path,
+    verbose: bool,
+    registries: &[Registry],
+    package: Option<&str>,
+) -> Result<()> {
+    if registries.is_empty() || registries.contains(&Registry::Npm) {
+        package_registry_manager::setup::verify_npm_publishers(
+            inspection, browser, profile, verbose, package,
+        )
+        .await;
+    }
+    if registries.is_empty() || registries.contains(&Registry::CratesIo) {
+        package_registry_manager::crates_api::verify_inspection(
+            inspection, browser, profile, verbose,
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+impl Commands {
+    fn verification_scope(&self) -> (&[Registry], Option<&str>) {
+        match self {
+            Self::Inspect => (&[], None),
+            Self::Plan {
+                registry, package, ..
+            } => (registry, package.as_deref()),
+            Self::Setup {
+                registry, package, ..
+            } => (registry.as_slice(), package.as_deref()),
+        }
+    }
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     let mut args = Args::parse();
@@ -395,7 +433,8 @@ async fn main() -> Result<()> {
     if args.verify_publishers && !matches!(args.command, Commands::Setup { .. }) {
         let profile =
             package_registry_manager::profile::default_browser_profile_for_channel("chrome")?;
-        package_registry_manager::crates_api::verify_inspection(
+        let (registries, package) = args.command.verification_scope();
+        verify_publishers(
             &mut inspection,
             &BrowserOptions {
                 keep_open: args.keep_browser_open,
@@ -403,6 +442,8 @@ async fn main() -> Result<()> {
             },
             &profile,
             args.verbose,
+            registries,
+            package,
         )
         .await?;
     }
@@ -477,7 +518,7 @@ async fn main() -> Result<()> {
             output_plans(&plans, args.format)
         }
         Commands::Setup {
-            registry: _,
+            registry,
             all,
             package,
             dry_run: _,
@@ -551,12 +592,14 @@ async fn main() -> Result<()> {
                 browser: browser_display(no_browser, browser, &browser_options, &profile),
                 manual,
             };
-            if args.verify_publishers {
-                package_registry_manager::crates_api::verify_inspection(
+            if args.verify_publishers && !no_browser {
+                verify_publishers(
                     &mut inspection,
                     &browser_options,
                     &profile,
                     args.verbose,
+                    registry.as_slice(),
+                    package.as_deref(),
                 )
                 .await?;
             }
@@ -573,12 +616,14 @@ async fn main() -> Result<()> {
                         .probe_registry_state(&local)
                         .await;
                 }
-                if args.verify_publishers {
-                    package_registry_manager::crates_api::verify_inspection(
+                if args.verify_publishers && !no_browser {
+                    verify_publishers(
                         &mut local,
                         &browser_options,
                         &profile,
                         args.verbose,
+                        registry.as_slice(),
+                        package.as_deref(),
                     )
                     .await?;
                 }
@@ -744,6 +789,12 @@ fn output_inspection(inspection: &Inspection, format: OutputFormat) -> Result<()
                             (Some(true), _) => "configured, not yet exercised by a release",
                             _ if package.configured_publishers.is_some() => {
                                 "requested publisher not configured"
+                            }
+                            (_, Some(true))
+                                if package.registry == Registry::Npm
+                                    && package.publisher_settings_reason.is_none() =>
+                            {
+                                "trusted publishing (latest release verified, settings unknown)"
                             }
                             _ => package
                                 .publisher_settings_reason
