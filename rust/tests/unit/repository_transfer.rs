@@ -33,7 +33,10 @@ fn offline_manifest_warns_even_when_last_release_was_trusted() {
     inspection.packages[0].repository_mismatches.clear();
     inspect_manifest_repositories(&mut inspection);
     assert!(inspection.packages[0].warnings[0].contains("manifest still names konard"));
-    assert!(build_plans(&inspection)[0].steps.is_empty());
+    assert_eq!(
+        build_plans(&inspection)[0].steps,
+        Vec::<package_registry_manager::SetupStep>::new()
+    );
 }
 
 #[test]
@@ -109,7 +112,10 @@ fn missing_packages_fix_metadata_before_bootstrap() {
     let mut inspection = fixture();
     inspection.packages[0].exists_on_registry = Some(false);
     let plan = build_plans(&inspection).remove(0);
-    assert!(plan.steps.is_empty());
+    assert_eq!(
+        plan.steps,
+        Vec::<package_registry_manager::SetupStep>::new()
+    );
 }
 
 #[test]
@@ -210,7 +216,10 @@ fn template_or_foreign_owner_blocks_every_registry_step() {
         .insert("registry_owners".into(), json!(["other"]));
     let blocked = |input: &Inspection| {
         let plan = &build_plans(input)[0];
-        assert!(plan.steps.is_empty());
+        assert_eq!(
+            plan.steps,
+            Vec::<package_registry_manager::SetupStep>::new()
+        );
         assert!(plan
             .skipped_reason
             .as_deref()
