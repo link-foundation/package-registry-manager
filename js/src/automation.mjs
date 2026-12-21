@@ -338,23 +338,28 @@ export async function connectAutomation(
     },
     async closePage() {
       const previous = page;
-      page = null;
-      // Closing Chromium's last tab can also terminate the shared process.
-      if (
-        (endpoint || browser.keepOpen) &&
-        previous &&
-        context.pages().length === 1
-      ) {
-        page = await context.newPage();
+      if (!previous) {
+        return;
+      }
+      // A retry can race a blank popup. Keep one real tab alive before
+      // closing the expired tab so the batch does not lose its browser.
+      const other = context
+        .pages()
+        .find((tab) => tab !== previous && tab.url() !== "about:blank");
+      if (other) {
+        page = other;
+      } else {
+        const next = await context.newPage();
         try {
-          await page.goto(options.args[0]);
+          await next.goto(options.args[0]);
         } catch (error) {
-          await page.close().catch(() => {});
-          page = previous;
+          await next.close().catch(() => {});
+          await closeExtraPages(previous);
           throw error;
         }
+        page = next;
       }
-      await previous?.close();
+      await closeExtraPages(page);
     },
     close,
     async addCookies(cookies) {

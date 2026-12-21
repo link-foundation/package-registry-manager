@@ -244,7 +244,10 @@ test(
       try {
         assert.equal(await second.evaluate("globalThis.prmSlot"), 42);
         assert.equal(second.pages().length, 1);
+        await second.pages()[0].context().newPage();
         await second.closePage();
+        assert.equal(second.pages().length, 1);
+        assert.notEqual(second.pages()[0].url(), "about:blank");
         await second.goto("data:text/html,retry");
         assert.deepEqual(
           second.pages().map((page) => page.url()),

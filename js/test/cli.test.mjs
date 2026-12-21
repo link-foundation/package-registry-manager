@@ -356,3 +356,37 @@ test("setup --all --format json emits only the dry-run plans", async () => {
   assert.equal(plan.mode, "bootstrap");
   assert.equal(plan.package.version_state, "manifest-version-absent");
 });
+
+test("setup --all keeps each checkout's package and working directory", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "prm-batch-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const names = ["first-package", "second-package"];
+  const args = [
+    "setup",
+    "--offline",
+    "--all",
+    "--keep-browser-open",
+    "--registry",
+    "npm",
+    "--format",
+    "json",
+  ];
+  for (const name of names) {
+    const directory = path.join(root, name);
+    await mkdir(directory);
+    await writeFile(
+      path.join(directory, "package.json"),
+      JSON.stringify({ name, version: "1.0.0" }),
+    );
+    args.push("--repository", directory);
+  }
+  const { stdout } = await execute(process.execPath, [cli, ...args]);
+  const plans = JSON.parse(stdout);
+  assert.deepEqual(
+    plans.map((plan) => [
+      path.basename(plan.repository.root),
+      plan.package.name,
+    ]),
+    names.map((name) => [name, name]),
+  );
+});
