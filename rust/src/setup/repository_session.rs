@@ -49,35 +49,12 @@ impl Session<'_> {
                 Ok(npm_publishers(&result.stdout))
             }
             Registry::CratesIo => {
-                let mut publishers = Vec::new();
-                let mut query = format!(
-                    "?crate={}",
-                    crate::registry_state::encode_uri_component(&self.plan.package.name)
-                );
-                let mut seen = std::collections::BTreeSet::new();
-                while !query.is_empty() {
-                    if !query.starts_with('?') || !seen.insert(query.clone()) {
-                        bail!("invalid crates.io publisher pagination");
-                    }
-                    let response = self
-                        .automated()
-                        .await?
-                        .evaluate(&page_fetch_script(
-                            "GET",
-                            &format!("/api/v1/trusted_publishing/github_configs{query}"),
-                            None,
-                        ))
-                        .await?;
-                    if response["status"] != 200 || !response["body"]["github_configs"].is_array() {
-                        bail!("could not read crates.io trusted publishers");
-                    }
-                    publishers.extend(publisher_identities(&response["body"]));
-                    response["body"]["meta"]["next_page"]
-                        .as_str()
-                        .unwrap_or_default()
-                        .clone_into(&mut query);
-                }
-                Ok(publishers)
+                let name = self.plan.package.name.clone();
+                let page = self.automated().await?;
+                crate::crates_api::settings(&name, async |script: String| {
+                    page.evaluate(&script).await
+                })
+                .await
             }
             _ => {
                 let url = format!(

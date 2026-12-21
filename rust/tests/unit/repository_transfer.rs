@@ -34,8 +34,8 @@ fn offline_manifest_warns_even_when_last_release_was_trusted() {
     inspect_manifest_repositories(&mut inspection);
     assert!(inspection.packages[0].warnings[0].contains("manifest still names konard"));
     assert_eq!(
-        build_plans(&inspection)[0].mode,
-        Some(package_registry_manager::PlanMode::Repair)
+        build_plans(&inspection)[0].steps,
+        Vec::<package_registry_manager::SetupStep>::new()
     );
 }
 
@@ -64,7 +64,9 @@ fn historical_sources_and_configurations_are_independent_findings() {
 
 #[test]
 fn publisher_matching_requires_the_exact_workflow_and_environment() {
-    let plan = build_plans(&fixture()).remove(0);
+    let mut inspection = fixture();
+    inspection.packages[0].repository_mismatches.clear();
+    let plan = build_plans(&inspection).remove(0);
     let expected = plan.oidc_publisher.unwrap();
     let evidence = evidence();
     let output = evidence["publishers"]
@@ -91,9 +93,13 @@ fn publisher_matching_requires_the_exact_workflow_and_environment() {
 }
 
 #[test]
-fn unavailable_registry_settings_do_not_make_a_trusted_release_complete() {
+fn unavailable_registry_settings_preserve_trust_and_mismatches_require_repair() {
     let mut inspection = fixture();
     inspection.packages[0].repository_mismatches.clear();
+    assert_eq!(
+        build_plans(&inspection)[0].mode,
+        Some(package_registry_manager::PlanMode::Complete)
+    );
     inspection.packages[0].publisher_settings_verified = Some(false);
     assert_eq!(
         build_plans(&inspection)[0].mode,
@@ -106,8 +112,10 @@ fn missing_packages_fix_metadata_before_bootstrap() {
     let mut inspection = fixture();
     inspection.packages[0].exists_on_registry = Some(false);
     let plan = build_plans(&inspection).remove(0);
-    assert_eq!(plan.steps[0].id, "fix-manifest-repository");
-    assert!(plan.steps.iter().any(|step| step.id == "first-publish"));
+    assert_eq!(
+        plan.steps,
+        Vec::<package_registry_manager::SetupStep>::new()
+    );
 }
 
 #[test]
@@ -135,10 +143,13 @@ fn manifest_proposals_preserve_unrelated_metadata() {
 
 #[test]
 fn transferred_repository_requires_ordered_repairs() {
-    let inspection: Inspection = serde_json::from_str(include_str!(
+    let mut inspection: Inspection = serde_json::from_str(include_str!(
         "../../../tests/fixtures/repository-transfer/inspection.json"
     ))
     .unwrap();
+    inspection.packages[0].repository_mismatches.remove(0);
+    inspection.packages[0].configured_publishers =
+        Some(publisher_identities(&evidence()["publishers"][0]));
     let plans = build_plans(&inspection);
     let plan = &plans[0];
     assert_eq!(serde_json::to_value(plan.mode).unwrap(), "repair");
@@ -147,7 +158,6 @@ fn transferred_repository_requires_ordered_repairs() {
         "attach-trusted-publisher",
         "verify-repository-publisher",
         "remove-old-publisher",
-        "fix-manifest-repository",
         "rerun-release",
     ] {
         assert!(ids.contains(&id), "{id}");
@@ -155,7 +165,7 @@ fn transferred_repository_requires_ordered_repairs() {
     let index = |id| ids.iter().position(|item| *item == id).unwrap();
     assert!(index("attach-trusted-publisher") < index("verify-repository-publisher"));
     assert!(index("verify-repository-publisher") < index("remove-old-publisher"));
-    assert!(index("fix-manifest-repository") < index("rerun-release"));
+
     assert!(!ids.contains(&"first-publish"));
 }
 
@@ -195,4 +205,29 @@ fn workflow_override_verifies_the_requested_npm_publisher() {
         build_plans_with(&inspection, &std::collections::BTreeSet::new(), &options).remove(0);
     assert_eq!(mismatch.mode, Some(PlanMode::Repair));
     assert_eq!(mismatch.package.publisher_settings_verified, Some(false));
+}
+
+#[test]
+fn template_or_foreign_owner_blocks_every_registry_step() {
+    let mut inspection = fixture();
+    inspection.packages[0].repository_mismatches.clear();
+    inspection.packages[0]
+        .audit
+        .insert("registry_owners".into(), json!(["other"]));
+    let blocked = |input: &Inspection| {
+        let plan = &build_plans(input)[0];
+        assert_eq!(
+            plan.steps,
+            Vec::<package_registry_manager::SetupStep>::new()
+        );
+        assert!(plan
+            .skipped_reason
+            .as_deref()
+            .unwrap()
+            .contains("Rename the package"));
+    };
+    blocked(&inspection);
+    inspection.packages[0].audit.remove("registry_owners");
+    inspection.packages[0].name = "my-package".into();
+    blocked(&inspection);
 }

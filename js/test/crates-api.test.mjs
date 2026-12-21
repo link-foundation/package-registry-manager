@@ -14,6 +14,7 @@ import { fileURLToPath } from "node:url";
 import { after, test } from "node:test";
 
 import {
+  attachWithSession,
   firstPublish,
   firstPublishQuestion,
   crateVersion,
@@ -75,6 +76,7 @@ function pageCall(script) {
  * A stubbed crates.io page: `answers` maps "METHOD /path" to `[status, body]`
  * or a function returning it; every call is recorded in `calls`.
  */
+const settingsPath = "/api/v1/trusted_publishing/github_configs?crate=demo";
 function stubPage(answers, calls = []) {
   return {
     calls,
@@ -88,6 +90,17 @@ function stubPage(answers, calls = []) {
       calls.push(call);
       if (call.click) {
         return true;
+      }
+      if (call.path === settingsPath && !answers[`GET ${settingsPath}`]) {
+        return {
+          status: 200,
+          body: {
+            github_configs:
+              calls.filter((entry) => entry.path === settingsPath).length === 1
+                ? []
+                : [githubConfigRequest("demo", PUBLISHER).github_config],
+          },
+        };
       }
       const answer = answers[`${call.method} ${call.path}`];
       const [status, body] =
@@ -205,7 +218,11 @@ test("creates the token in the page, hands it only to publish, attaches, revokes
     assert.deepEqual(result, { attached: true });
   });
   assert.equal(error, undefined);
-  assert.deepEqual(page.calls, [
+  assert.deepEqual(
+    page.calls.slice(1).map((call) => call.path),
+    [settingsPath, settingsPath],
+  );
+  assert.deepEqual(page.calls.slice(0, 1), [
     {
       method: "PUT",
       path: "/api/v1/me/tokens",
@@ -682,4 +699,22 @@ test("sign-in discovery skips browsers without an executable", async () => {
   });
   assert.ok(!listed.includes("chromium"));
   assert.ok(listed.includes("chrome"));
+});
+
+test("authenticated settings prevent a second attach", async () => {
+  const stored = [];
+  const page = stubPage({
+    [`GET ${settingsPath}`]: () => [200, { github_configs: stored }],
+    "POST /api/v1/trusted_publishing/github_configs": () => {
+      stored.push(githubConfigRequest("demo", PUBLISHER).github_config);
+      return [201, {}];
+    },
+  });
+  for (let i = 0; i < 2; i++) {
+    assert.equal(await attachWithSession(page, "demo", PUBLISHER), true);
+  }
+  assert.deepEqual(
+    page.calls.map((c) => c.method),
+    ["GET", "POST", "GET", "GET"],
+  );
 });

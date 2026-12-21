@@ -55,6 +55,7 @@ pub enum AttachMode {
 /// The validated browser options.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BrowserOptions {
+    pub keep_open: bool,
     pub channel: String,
     pub executable: Option<PathBuf>,
     pub import: Option<ImportSource>,
@@ -69,6 +70,7 @@ pub struct BrowserOptions {
 impl Default for BrowserOptions {
     fn default() -> Self {
         Self {
+            keep_open: false,
             channel: "chrome".to_owned(),
             executable: None,
             import: None,
@@ -144,6 +146,7 @@ pub fn parse_browser_options(args: &BrowserArgs) -> Result<BrowserOptions> {
     }
     let given = |value: &Option<String>| value.clone().filter(|value| !value.is_empty());
     let options = BrowserOptions {
+        keep_open: false,
         channel: args.channel.clone(),
         executable: match args
             .executable

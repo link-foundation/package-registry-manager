@@ -13,8 +13,7 @@ use browser_commander::browser::real_browser::{
 use browser_commander::browser::system_browser::assert_dedicated_user_data_dir;
 use browser_commander::{
     find_browser_source, launch_snapshot, write_extension_directory, EngineAdapter, EngineType,
-    ExtensionRelay, ManagedWebDriver, RelayOptions, RelaySession, SnapshotLaunchResult,
-    SnapshotOptions,
+    ExtensionRelay, RelayOptions, RelaySession, SnapshotLaunchResult, SnapshotOptions,
 };
 use serde_json::{json, Value};
 
@@ -23,6 +22,7 @@ use crate::profile::{default_browser_profile, ensure_profile_ignored};
 use crate::sign_in_import::IMPORT_CHOICES;
 
 mod browser_cdp;
+
 use browser_cdp::AttachedBrowser;
 
 /// How long `--browser-attach extension` waits for the extension to connect.
@@ -170,7 +170,7 @@ pub enum Automation {
     Launched(Box<RealBrowserLaunchResult>),
     Attached(Box<AttachedBrowser>),
     Snapshot(Box<SnapshotLaunchResult>),
-    WebDriver(Box<ManagedWebDriver>),
+    WebDriver(Box<crate::gecko::ManagedWebDriver>),
     Extension {
         relay: ExtensionRelay,
         session: Option<RelaySession>,
@@ -198,6 +198,13 @@ impl Automation {
         domains: &[&str],
         headless: bool,
     ) -> Result<Self> {
+        if browser.keep_open
+            && (browser.attach.is_some()
+                || find_browser_source(&browser.channel)
+                    .is_none_or(|source| source.control_protocol.as_deref() != Some("cdp")))
+        {
+            bail!("--keep-browser-open needs a dedicated Chromium profile");
+        }
         if browser.attach == Some(AttachMode::Extension) {
             return connect_extension().await;
         }
@@ -232,8 +239,16 @@ impl Automation {
         ensure_profile_ignored(profile, verbose).await?;
         let port = browser_cdp::configured_port()?;
         options.remote_debugging_port = port;
-        if let Some(attached) = browser_cdp::attach(profile, port, verbose).await? {
+        let start = domains.first().filter(|_| !headless).map_or_else(
+            || "chrome://version/".to_owned(),
+            |domain| format!("https://{domain}/"),
+        );
+        options.args.push(start.clone());
+        if let Some(attached) = browser_cdp::attach(profile, port, verbose, &start).await? {
             return Ok(attached);
+        }
+        if browser.keep_open {
+            return browser_cdp::start_slot(profile, options, verbose, &start).await;
         }
         let launched = Box::pin(launch_real_browser(options))
             .await
@@ -245,9 +260,12 @@ impl Automation {
                 eprintln!("Could not record browser endpoint: {error:#}");
             }
         }
-        if let Err(error) =
-            browser_cdp::clean_launched(launched.remote_debugging_port, launched.page.as_ref())
-                .await
+        if let Err(error) = browser_cdp::clean_launched(
+            launched.remote_debugging_port,
+            launched.page.as_ref(),
+            &start,
+        )
+        .await
         {
             if verbose {
                 eprintln!("Could not close restored npm tabs: {error:#}");
@@ -267,7 +285,7 @@ impl Automation {
     /// Opens `url`; the extension opens a new tab first, then navigates it.
     pub async fn goto(&mut self, url: &str) -> Result<()> {
         if let Self::WebDriver(driver) = self {
-            return Ok(driver.goto(url).await?);
+            return driver.goto(url).await;
         }
         if let Self::Attached(browser) = self {
             browser.page.goto(url).await?.wait_for_navigation().await?;
@@ -292,7 +310,7 @@ impl Automation {
     /// Evaluates `script` in the page and returns its value.
     pub async fn evaluate(&self, script: &str) -> Result<Value> {
         if let Self::WebDriver(driver) = self {
-            return Ok(driver.evaluate(script).await?);
+            return driver.evaluate(script).await;
         }
         if let Self::Attached(browser) = self {
             let result = browser.page.evaluate(script).await?;
@@ -342,13 +360,7 @@ impl Automation {
     /// Clicks an element using native browser input.
     pub(crate) async fn click(&self, selector: &str) -> Result<()> {
         if let Self::WebDriver(driver) = self {
-            use browser_commander::browser::webdriver::Locator;
-            return Ok(driver
-                .client()
-                .find(Locator::Css(selector))
-                .await?
-                .click()
-                .await?);
+            return driver.click(selector).await;
         }
         if let Self::Attached(browser) = self {
             browser.page.find_element(selector).await?.click().await?;

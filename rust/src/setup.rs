@@ -118,6 +118,7 @@ struct Session<'a> {
     release_selection: Option<release_session::ReleaseSelection>,
     browser: Option<Automation>,
     browser_headless: bool,
+    secret_list: Option<CommandOutput>,
     domains: Vec<&'static str>,
     temporary: Option<tempfile::TempDir>,
     imported_profiles: Vec<tempfile::TempDir>,
@@ -158,6 +159,7 @@ impl<'a> Session<'a> {
             release_selection: None,
             browser: None,
             browser_headless: false,
+            secret_list: None,
             domains: crate::sign_in_import::sign_in_domains(plan.registry).to_vec(),
             temporary: None,
             imported_profiles: Vec::new(),
@@ -423,7 +425,29 @@ impl<'a> Session<'a> {
         if step.id == "inspect-release-run" {
             return self.inspect_release_run().await;
         }
-        let result = if step.id == "validate-package" && self.plan.registry == Registry::CratesIo {
+        if step.id == "check-trust" {
+            if let (Some(publishers), Some(expected)) = (
+                &self.plan.package.configured_publishers,
+                &self.plan.oidc_publisher,
+            ) {
+                let found = publishers
+                    .iter()
+                    .any(|entry| crate::repository_identity::publisher_matches(entry, expected));
+                self.toggle("trust-missing", !found);
+                return Ok(());
+            }
+        }
+        let result = if step.id == "audit-token-secrets" {
+            if let Some(saved) = &self.secret_list {
+                saved.clone()
+            } else {
+                let output = self.capture(step).await?;
+                if output.code == 0 {
+                    self.secret_list = Some(output.clone());
+                }
+                output
+            }
+        } else if step.id == "validate-package" && self.plan.registry == Registry::CratesIo {
             self.validate_crate(step).await?
         } else if INTERACTIVE_CHECKS.contains(&step.id.as_str()) {
             self.run_process(step, false).await?
@@ -565,6 +589,7 @@ impl<'a> Session<'a> {
 
     /// Delete each leftover token secret, with one confirmation each.
     async fn delete_token_secrets(&mut self, step: &SetupStep) -> Result<()> {
+        self.secret_list = None;
         for name in self.token_secrets.clone() {
             self.values.insert("token_secret".to_owned(), name);
             self.command(step).await?;

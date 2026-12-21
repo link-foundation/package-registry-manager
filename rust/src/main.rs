@@ -48,7 +48,15 @@ fn browser_import_help() -> String {
 struct Args {
     /// Inspect only this repository; otherwise prefer organization or user scope.
     #[arg(long, global = true)]
-    repository: Option<PathBuf>,
+    repository: Vec<PathBuf>,
+
+    /// Leave dedicated Chromium running so later commands can attach.
+    #[arg(long, global = true)]
+    keep_browser_open: bool,
+
+    /// Read crates.io publisher settings through the signed-in automation profile.
+    #[arg(long, global = true, conflicts_with = "offline")]
+    verify_publishers: bool,
 
     /// Scan all repositories of this organization through gh-manager.
     #[arg(long, global = true, conflicts_with_all = ["user", "repository", "bootstrap_ref"])]
@@ -336,7 +344,7 @@ async fn main() -> Result<()> {
     {
         bail!("--token-expiry-days requires an online account scan");
     }
-    if args.repository.is_none()
+    if args.repository.is_empty()
         && args.bootstrap_ref.is_none()
         && args.org.is_none()
         && args.user.is_none()
@@ -347,9 +355,17 @@ async fn main() -> Result<()> {
     if args.org.is_some() || args.user.is_some() {
         return Box::pin(organization_cli::run(&args)).await;
     }
+    let batch = args.repository.len() > 1;
+    if batch
+        && (!matches!(args.command, Commands::Setup { all: true, .. })
+            || args.bootstrap_ref.is_some())
+    {
+        bail!("Repeat --repository with setup --all and no --ref");
+    }
     let repository = args
         .repository
-        .clone()
+        .first()
+        .cloned()
         .unwrap_or_else(|| PathBuf::from("."));
     let endpoints = Endpoints::from_env();
     let inspect_options = InspectOptions {
@@ -369,13 +385,27 @@ async fn main() -> Result<()> {
     } else {
         inspect_repository_with(&repository, inspect_options)?
     };
-    let inspection = if args.offline {
+    let mut inspection = if args.offline {
         discovered
     } else {
         RegistryClient::new(endpoints.clone(), args.verbose)
             .probe_registry_state(&discovered)
             .await
     };
+    if args.verify_publishers && !matches!(args.command, Commands::Setup { .. }) {
+        let profile =
+            package_registry_manager::profile::default_browser_profile_for_channel("chrome")?;
+        package_registry_manager::crates_api::verify_inspection(
+            &mut inspection,
+            &BrowserOptions {
+                keep_open: args.keep_browser_open,
+                ..BrowserOptions::default()
+            },
+            &profile,
+            args.verbose,
+        )
+        .await?;
+    }
     let selected = match &args.command {
         Commands::Inspect => return output_inspection(&inspection, args.format),
         Commands::Plan { registry, .. } => registry.iter().copied().collect::<BTreeSet<_>>(),
@@ -474,7 +504,7 @@ async fn main() -> Result<()> {
             if open_with.as_deref().is_some_and(str::is_empty) {
                 bail!("--open-with must not be empty");
             }
-            let browser_options = parse_browser_options(&BrowserArgs {
+            let mut browser_options = parse_browser_options(&BrowserArgs {
                 channel: browser_channel,
                 executable: browser_executable,
                 import: browser_import,
@@ -485,9 +515,10 @@ async fn main() -> Result<()> {
                 profile_given: browser_profile.is_some(),
             })?;
             // Only a run that may start the automated browser needs the profile.
+            browser_options.keep_open = args.keep_browser_open;
             let profile = match browser_profile {
                 Some(profile) => std::path::absolute(profile)?,
-                None if execute || browser == BrowserMode::Automated => {
+                None if args.verify_publishers || execute || browser == BrowserMode::Automated => {
                     package_registry_manager::profile::default_browser_profile_for_channel(
                         &browser_options.channel,
                     )?
@@ -520,7 +551,41 @@ async fn main() -> Result<()> {
                 browser: browser_display(no_browser, browser, &browser_options, &profile),
                 manual,
             };
-            let plans = build_plans_with(&inspection, &selected, &options);
+            if args.verify_publishers {
+                package_registry_manager::crates_api::verify_inspection(
+                    &mut inspection,
+                    &browser_options,
+                    &profile,
+                    args.verbose,
+                )
+                .await?;
+            }
+            let mut plans = build_plans_with(&inspection, &selected, &options);
+            for root in args.repository.iter().skip(1) {
+                let mut local = inspect_repository_with(
+                    root,
+                    InspectOptions {
+                        include_skipped: args.verbose,
+                    },
+                )?;
+                if !args.offline {
+                    local = RegistryClient::new(options.endpoints.clone(), args.verbose)
+                        .probe_registry_state(&local)
+                        .await;
+                }
+                if args.verify_publishers {
+                    package_registry_manager::crates_api::verify_inspection(
+                        &mut local,
+                        &browser_options,
+                        &profile,
+                        args.verbose,
+                    )
+                    .await?;
+                }
+                let mut extra = options.clone();
+                extra.workflow = publisher.workflow(root)?;
+                plans.extend(build_plans_with(&local, &selected, &extra));
+            }
             let selected_plans = if all || (args.migrate && package.is_none()) {
                 plans
                     .into_iter()
@@ -545,7 +610,7 @@ async fn main() -> Result<()> {
                     delete_token_secrets: args.delete_token_secrets,
                     verbose: args.verbose,
                     secret_name: args.secret_name.as_deref(),
-                    repository_batch: false,
+                    repository_batch: batch,
                     secret_repositories: None,
                     quiet_browser: selected_plans
                         .iter()
@@ -666,7 +731,26 @@ fn output_inspection(inspection: &Inspection, format: OutputFormat) -> Result<()
                 }
                 if package.publishing_policy.as_deref() == Some("oidc-with-token-fallback") {
                     details.push("trusted publishing + token fallback");
-                } else if package.trusted_publishing == Some(true) {
+                }
+                if package.registry == Registry::CratesIo
+                    && package.exists_on_registry == Some(true)
+                {
+                    details.push(
+                        match (
+                            package.publisher_settings_verified,
+                            package.trusted_publishing,
+                        ) {
+                            (Some(true), Some(true)) => "configured and exercised",
+                            (Some(true), _) => "configured, not yet exercised by a release",
+                            _ if package.configured_publishers.is_some() => {
+                                "requested publisher not configured"
+                            }
+                            _ => "publisher settings unknown",
+                        },
+                    );
+                } else if package.trusted_publishing == Some(true)
+                    && package.publishing_policy.as_deref() != Some("oidc-with-token-fallback")
+                {
                     details.push("trusted publishing");
                 }
                 writeln!(

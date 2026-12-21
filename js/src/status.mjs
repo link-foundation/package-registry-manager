@@ -517,7 +517,18 @@ function packageLine(packageInfo, verbose) {
   if (packageInfo.publishing_policy) {
     lines.push(`  authentication: ${packageInfo.publishing_policy}`);
   }
-  if (packageInfo.trusted_publishing !== undefined) {
+  if (packageInfo.registry === "crates-io" && packageInfo.exists_on_registry) {
+    const state = packageInfo.publisher_settings_verified
+      ? packageInfo.trusted_publishing
+        ? "configured and exercised"
+        : "configured, not yet exercised by a release"
+      : packageInfo.configured_publishers
+        ? "requested publisher not configured"
+        : packageInfo.trusted_publishing
+          ? "latest release verified, settings unknown"
+          : "settings unknown (use --verify-publishers with a signed-in profile)";
+    lines.push(`  trusted publishing: ${state}`);
+  } else if (packageInfo.trusted_publishing !== undefined) {
     lines.push(
       `  trusted publishing: ${
         packageInfo.trusted_publishing ? "verified" : "not verified"

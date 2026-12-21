@@ -33,3 +33,15 @@ mod token_rotation;
 mod workflow_migration;
 
 mod container_publish;
+
+#[test]
+fn release_lock_excludes_obsolete_time_and_cookie_dependencies() {
+    let lock: toml::Value = toml::from_str(include_str!("../../Cargo.lock")).unwrap();
+    for package in lock["package"].as_array().unwrap() {
+        let name = package["name"].as_str().unwrap();
+        assert_ne!(name, "chrono");
+        if name == "cookie" {
+            assert!(!package["version"].as_str().unwrap().starts_with("0.16."));
+        }
+    }
+}

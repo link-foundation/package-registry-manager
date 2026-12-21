@@ -37,6 +37,9 @@ pub fn repair_steps(
         SetupStep::new("verify-repository-publisher", "Verify the new repository's trusted publisher", StepKind::Check, "Read registry settings and require the new repository, workflow and environment before removing old trust."),
         SetupStep::new("remove-old-publisher", "Remove the old repository's trusted publisher", StepKind::Api, "Remove only publishers naming the old repository, after verifying the replacement; confirm their removal in registry settings.").confirmed(),
     ];
+    if package.registry == crate::model::Registry::Npm && package.configured_publishers.is_none() {
+        repairs.pop();
+    }
     if package
         .repository_mismatches
         .iter()

@@ -141,6 +141,26 @@ pub async fn run(args: &Args) -> Result<()> {
         },
     )
     .await?;
+    if args.verify_publishers {
+        let browser = package_registry_manager::browser_options::BrowserOptions {
+            keep_open: args.keep_browser_open,
+            ..Default::default()
+        };
+        let profile = package_registry_manager::profile::default_browser_profile_for_channel(
+            &browser.channel,
+        )?;
+        for repo in &mut scan.report.repositories {
+            if let Some(inspection) = &mut repo.inspection {
+                package_registry_manager::crates_api::verify_inspection(
+                    inspection,
+                    &browser,
+                    &profile,
+                    args.verbose,
+                )
+                .await?;
+            }
+        }
+    }
     if let Some(days) = args.token_expiry_days {
         let tokens =
             package_registry_manager::setup::read_account_token_inventory(scan.workspace.path())
@@ -420,7 +440,7 @@ pub async fn run(args: &Args) -> Result<()> {
             }
             return Ok(());
         }
-        let browser_options = parse_browser_options(&BrowserArgs {
+        let mut browser_options = parse_browser_options(&BrowserArgs {
             channel: browser_channel.clone(),
             executable: browser_executable.clone(),
             import: browser_import
@@ -432,6 +452,7 @@ pub async fn run(args: &Args) -> Result<()> {
             restrictions: browser_restriction.clone(),
             profile_given: browser_profile.is_some(),
         })?;
+        browser_options.keep_open = args.keep_browser_open;
         let profile = match browser_profile {
             Some(profile) => std::path::absolute(profile)?,
             None => package_registry_manager::profile::default_browser_profile_for_channel(

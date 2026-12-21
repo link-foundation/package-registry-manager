@@ -123,10 +123,10 @@ test("an existing npm name with an absent manifest version has an explicit findi
 test("C++ distribution metadata yields three unverified channels with a shared version", async (t) => {
   const root = await repository(t, {
     "CMakeLists.txt":
-      "project(my_package VERSION 0.2.1 LANGUAGES CXX)\ninstall(TARGETS my_package)",
+      "project(sample_library VERSION 0.2.1 LANGUAGES CXX)\ninstall(TARGETS sample_library)",
     "conanfile.py":
-      'from conan import ConanFile\nclass Package(ConanFile):\n    name = "my-package"\n    def set_version(self): pass\n',
-    "vcpkg.json": '{"name":"my-package","version":"0.2.1"}',
+      'from conan import ConanFile\nclass Package(ConanFile):\n    name = "sample-library"\n    def set_version(self): pass\n',
+    "vcpkg.json": '{"name":"sample-library","version":"0.2.1"}',
   });
   const result = await inspectRepository(root);
   assert.deepEqual(

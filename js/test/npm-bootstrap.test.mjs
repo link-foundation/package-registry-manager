@@ -204,6 +204,7 @@ test(
     const plan = await npmPlan({
       exists_on_registry: true,
       trusted_publishing: true,
+      configured_publishers: [{ repository: "old/pipeline-app" }],
       repository_mismatches: [
         { source: "trusted publisher", repository: "old/pipeline-app" },
       ],
@@ -249,6 +250,7 @@ test(
     const plan = await npmPlan({
       exists_on_registry: true,
       trusted_publishing: true,
+      configured_publishers: [{ repository: "old/pipeline-app" }],
       repository_mismatches: [
         { source: "trusted publisher", repository: "old/pipeline-app" },
       ],

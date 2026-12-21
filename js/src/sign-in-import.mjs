@@ -562,6 +562,20 @@ export async function offerSignInImport(session, domains, verifySession) {
       selected,
       ...candidates.filter((candidate) => candidate !== selected),
     ]) {
+      if (browser.keepOpen || session.automation?.reused) {
+        if (source.savedLogins) {
+          continue;
+        }
+        const { imported } = await importSignInCookies(
+          session.automation,
+          session.plan.registry,
+          { ...options, source },
+        );
+        if (imported && (!verifySession || (await verifySession()))) {
+          return true;
+        }
+        continue;
+      }
       // Browser Commander #189: password import replaces Login Data. Never import
       // into a successful or caller-selected target; each attempt gets a fresh one.
       const profile = await mkdtemp(path.join(os.tmpdir(), "prm-signin-"));
@@ -593,6 +607,9 @@ export async function offerSignInImport(session, domains, verifySession) {
   };
   if (await attempt(sources)) {
     return true;
+  }
+  if (browser.keepOpen || session.automation?.reused) {
+    return false;
   }
   sources = await findSavedLoginSources(domains, {
     ...options,

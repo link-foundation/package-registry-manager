@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { buildStatusReport, renderStatusText } from "../src/status.mjs";
 import { buildPlans } from "../src/plan.mjs";
 import {
   inspectManifestRepositories,
@@ -30,6 +31,14 @@ const fixture = JSON.parse(
     "utf8",
   ),
 );
+// Transfer repair is safe only after the manifest has been corrected.
+fixture.packages[0].repository_mismatches =
+  fixture.packages[0].repository_mismatches.filter(
+    ({ source }) => source !== "manifest",
+  );
+fixture.packages[0].configured_publishers = [
+  { repository: "konard/disk-space-saviour" },
+];
 const evidence = JSON.parse(
   await readFile(
     new URL(
@@ -62,7 +71,7 @@ test("offline manifest inspection warns even with historical trusted publishing"
       inspection.packages[0].warnings[0],
       /manifest still names konard/,
     );
-    assert.equal(buildPlans(inspection)[0].mode, "repair");
+    assert.deepEqual(buildPlans(inspection)[0].steps, []);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -269,12 +278,14 @@ test("manifest repair preserves npm directory and Cargo/Python unrelated metadat
   }
 });
 
-test("missing packages repair metadata before retaining their bootstrap steps", () => {
+test("manifest mismatch blocks even bootstrap", () => {
   const inspection = structuredClone(fixture);
   inspection.packages[0].exists_on_registry = false;
-  const [plan] = buildPlans(inspection);
-  assert.equal(plan.steps[0].id, "fix-manifest-repository");
-  assert.ok(plan.steps.some((step) => step.id === "first-publish"));
+  inspection.packages[0].repository_mismatches.push({
+    source: "manifest",
+    repository: old,
+  });
+  assert.deepEqual(buildPlans(inspection)[0].steps, []);
 });
 
 test("manifest PR uses an isolated worktree and pauses setup without editing the checkout", async () => {
@@ -411,7 +422,6 @@ test("a transferred repository cannot be complete despite historical trusted pub
     "attach-trusted-publisher",
     "verify-repository-publisher",
     "remove-old-publisher",
-    "fix-manifest-repository",
     "rerun-release",
   ]) {
     assert.ok(ids.includes(id), id);
@@ -424,9 +434,7 @@ test("a transferred repository cannot be complete despite historical trusted pub
     ids.indexOf("verify-repository-publisher") <
       ids.indexOf("remove-old-publisher"),
   );
-  assert.ok(
-    ids.indexOf("fix-manifest-repository") < ids.indexOf("rerun-release"),
-  );
+
   assert.ok(!ids.includes("first-publish"));
 });
 
@@ -483,4 +491,82 @@ test("workflow overrides verify configured npm publishers across a batch (#127)"
   const [plan] = buildPlans(direct, [], { publisherEnvironment: "production" });
   assert.equal(plan.mode, "complete");
   assert.equal(plan.package.environment, "production");
+});
+
+test("unknown npm settings preserve verified trust and foreign ownership blocks release", async () => {
+  const input = structuredClone(fixture);
+  const item = input.packages[0];
+  delete item.repository_mismatches;
+  delete item.configured_publishers;
+  const result = await probeRegistryState(input, {
+    runIdentity: async () => undefined,
+    fetch: async () =>
+      response({ version: item.version, _npmUser: { trustedPublisher: {} } }),
+  });
+  assert.equal(result.packages[0].publisher_settings_verified, undefined);
+  assert.equal(buildPlans(result)[0].mode, "complete");
+  for (const fields of [
+    { registry_owners: ["other"] },
+    { name: "my-package" },
+  ]) {
+    Object.assign(item, fields, { manifest_version_exists: false });
+    const [plan] = buildPlans(input);
+    assert.deepEqual(plan.steps, []);
+    assert.match(plan.skipped_reason, /Rename the package/);
+  }
+});
+
+test("configured crates publisher is independent of the latest token release", async () => {
+  const input = structuredClone(fixture);
+  input.packages[0].registry = "crates-io";
+  delete input.packages[0].repository_mismatches;
+  for (const settings of [
+    [],
+    [{ repository: current, workflow: "release.yml", environment: null }],
+  ]) {
+    const result = await probeRegistryState(input, {
+      runIdentity: async () => undefined,
+      requestLimiter: async () => {},
+      readCratesPublishers: async () => settings,
+      fetch: async () =>
+        response({
+          version: { num: "1.0.0" },
+          crate: { max_version: "1.0.0" },
+          versions: [{ num: "1.0.0" }],
+        }),
+    });
+    assert.equal(
+      buildPlans(result)[0].mode,
+      settings.length ? "complete" : "attach",
+    );
+    const status = renderStatusText(await buildStatusReport(result));
+    assert.match(
+      status,
+      settings.length
+        ? /configured, not yet exercised/
+        : /requested publisher not configured/,
+    );
+    assert.doesNotMatch(status, /not verified/);
+  }
+});
+
+test("repeat probes share registry, GitHub and npm trust reads while malformed output stays unknown", async () => {
+  const input = structuredClone(fixture);
+  delete input.packages[0].configured_publishers;
+  delete input.packages[0].repository_mismatches;
+  input.packages.push(structuredClone(input.packages[0]));
+  const calls = [];
+  const checked = await probeRegistryState(input, {
+    fetch: async (url) => {
+      calls.push(url);
+      return response({ version: "1.0.0", _npmUser: { trustedPublisher: {} } });
+    },
+    runIdentity: async (program) => {
+      calls.push(program);
+      return program === "gh" ? current : "unavailable";
+    },
+  });
+  assert.equal(new Set(calls).size, calls.length);
+  assert.ok(calls.includes("npm"));
+  assert.ok(buildPlans(checked).every((plan) => plan.mode === "complete"));
 });

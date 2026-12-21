@@ -3,12 +3,12 @@
 use std::collections::HashSet;
 use std::future::Future;
 
+use crate::gecko::{launch_webdriver, ManagedWebDriver};
 use anyhow::{bail, Context, Result};
 use browser_commander::browser::real_browser::RealBrowserOptions;
 use browser_commander::browser::system_browser::resolve_browser_executable;
 use browser_commander::{
-    launch_webdriver, read_browser_cookies, BrowserCookieReadOptions, ManagedWebDriver,
-    StorageState, WebDriverBrowser, WebDriverOptions,
+    read_browser_cookies, BrowserCookieReadOptions, WebDriverBrowser, WebDriverOptions,
 };
 use serde_json::{json, Value};
 
@@ -67,13 +67,16 @@ pub async fn connect(options: RealBrowserOptions, domains: &[&str]) -> Result<Ma
     }
     let driver = launch_with(&options, launch_webdriver).await?;
     let initialized = async {
-        if driver.bidi().is_none() {
-            bail!("Firefox sign-in import and cleanup require WebDriver BiDi storage; update Firefox and geckodriver");
-        }
-        driver.bidi().expect("BiDi was checked").send("storage.getCookies", json!({})).await
+        driver
+            .bidi
+            .send("storage.getCookies", json!({}))
+            .await
             .context("Firefox lacks BiDi cookie storage; update Firefox and geckodriver")?;
         if let Some(source) = options.migrate_from {
-            let filters = domains.iter().map(|domain| (*domain).to_owned()).collect::<Vec<_>>();
+            let filters = domains
+                .iter()
+                .map(|domain| (*domain).to_owned())
+                .collect::<Vec<_>>();
             let cookies = tokio::task::spawn_blocking(move || {
                 let mut found = Vec::new();
                 for domain in filters {
@@ -84,16 +87,28 @@ pub async fn connect(options: RealBrowserOptions, domains: &[&str]) -> Result<Ma
                     found.extend(read_browser_cookies(read)?);
                 }
                 anyhow::Ok(found)
-            }).await??;
+            })
+            .await??;
             let mut seen = HashSet::new();
-            let cookies = cookies.into_iter().filter(|cookie| {
-                matches_domains(&cookie.domain, domains) &&
-                    seen.insert((cookie.domain.clone(), cookie.path.clone(), cookie.name.clone()))
-            }).map(serde_json::to_value).collect::<std::result::Result<Vec<Value>, _>>()?;
-            driver.restore_state(StorageState { cookies, origins: Vec::new() }).await?;
+            let cookies = cookies
+                .into_iter()
+                .filter(|cookie| {
+                    matches_domains(&cookie.domain, domains)
+                        && seen.insert((
+                            cookie.domain.clone(),
+                            cookie.path.clone(),
+                            cookie.name.clone(),
+                        ))
+                })
+                .map(serde_json::to_value)
+                .collect::<std::result::Result<Vec<Value>, _>>()?;
+            for value in cookies {
+                driver.restore_cookie(&value).await?;
+            }
         }
         anyhow::Ok(())
-    }.await;
+    }
+    .await;
     if let Err(error) = initialized {
         let _ = driver.close().await;
         return Err(error).context("could not prepare Firefox sign-in cookies");
@@ -102,9 +117,7 @@ pub async fn connect(options: RealBrowserOptions, domains: &[&str]) -> Result<Ma
 }
 
 pub async fn clear_cookies(driver: &ManagedWebDriver, domains: &[&str]) -> Result<()> {
-    let bidi = driver
-        .bidi()
-        .context("Firefox cookie cleanup requires WebDriver BiDi storage")?;
+    let bidi = &driver.bidi;
     let result = bidi.send("storage.getCookies", json!({})).await?;
     for cookie in result["cookies"]
         .as_array()

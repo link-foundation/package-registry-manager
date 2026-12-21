@@ -308,14 +308,14 @@ export async function prepareLoginDevice(
   { log = () => {}, state = {} } = {},
 ) {
   for (const candidate of browserPages(page)) {
-    if (typeof candidate?.evaluate !== "function") {
-      continue;
-    }
     const working = isSamePage(candidate, page);
     const blank =
       typeof candidate.url === "function" && candidate.url() === "about:blank";
-    if (!working && blank) {
+    if (blank) {
       await candidate.close?.().catch(() => {});
+      continue;
+    }
+    if (typeof candidate?.evaluate !== "function") {
       continue;
     }
     const result = await candidate

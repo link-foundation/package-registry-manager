@@ -211,6 +211,9 @@ export class SetupSession extends SetupBrowserSession {
   }
 
   async runStep(step) {
+    if (step.id === "delete-token-secret") {
+      this.options.reads?.clear();
+    }
     if (step.id === "publish-container") {
       const { runContainerPublish } = await import("./container-publish.mjs");
       return runContainerPublish(this, step);
@@ -346,6 +349,13 @@ export class SetupSession extends SetupBrowserSession {
   async check(step) {
     if (step.id === "inspect-release-run") {
       return this.inspectReleaseRun();
+    }
+    if (step.id === "check-trust" && this.plan.package.configured_publishers) {
+      const match = this.plan.package.configured_publishers.some((publisher) =>
+        publisherMatches(publisher, this.plan.trusted_publisher),
+      );
+      toggle(this.conditions, "trust-missing", !match);
+      return;
     }
     const result =
       step.id === "validate-package" && this.plan.registry === "crates-io"
@@ -756,6 +766,11 @@ export class SetupSession extends SetupBrowserSession {
 
   async capture(step) {
     const { command, cwd } = this.prepare(step);
+    const cache = this.options.reads;
+    const key = JSON.stringify([cwd, command.program, command.args]);
+    if (step.id === "audit-token-secrets" && cache?.has(key)) {
+      return cache.get(key);
+    }
     const result = await exec(command.program, command.args, {
       cwd,
       env: process.env,
@@ -763,6 +778,9 @@ export class SetupSession extends SetupBrowserSession {
       mirror: this.options.verbose,
       stdin: "ignore",
     });
+    if (step.id === "audit-token-secrets" && result.code === 0) {
+      cache?.set(key, result);
+    }
     if (
       !this.options.verbose &&
       result.code !== 0 &&

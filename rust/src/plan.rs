@@ -98,6 +98,47 @@ fn base_plan(inspection: &Inspection, package: &Package, steps: Vec<SetupStep>) 
 }
 
 fn build_plan(inspection: &Inspection, package: &Package, options: &PlanOptions) -> SetupPlan {
+    let owner = package
+        .audit
+        .get("registry_account")
+        .and_then(serde_json::Value::as_str)
+        .or(inspection.repository.github_owner.as_deref());
+    let name = package
+        .name
+        .rsplit('/')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let reason = if package
+        .repository_mismatches
+        .iter()
+        .any(|item| item.source == "manifest")
+    {
+        Some("manifest repository mismatch")
+    } else if package.audit.contains_key("template_manifest")
+        || matches!(name.as_str(), "my-package" | "my_package")
+        || name.ends_with("-ai-driven-development-pipeline-template")
+    {
+        Some("template placeholder")
+    } else if owner.is_some_and(|expected| {
+        package
+            .audit
+            .get("registry_owners")
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(|owners| {
+                !owners.is_empty()
+                    && !owners
+                        .iter()
+                        .any(|v| v.as_str().is_some_and(|s| s.eq_ignore_ascii_case(expected)))
+            })
+    }) {
+        Some("package maintained by another account")
+    } else {
+        None
+    };
+    if let Some(reason) = reason {
+        return SetupPlan {skipped_reason:Some(format!("Blocked: {reason}. Rename the package and update repository in the manifest, then re-run setup.")),..base_plan(inspection,package,Vec::new())};
+    }
     if package.publishable
         && matches!(package.registry, Registry::DockerHub | Registry::Ghcr)
         && !options.manual

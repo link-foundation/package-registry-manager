@@ -117,7 +117,9 @@ export function npmName(name) {
  * left unset so plans keep every conditional step.
  */
 export async function probeRegistryState(inspection, options = {}) {
+  options = { probeReads: new Map(), ...options };
   const probed = structuredClone(inspection);
+  let npmAccount;
   await resolveRepository(probed, options);
   await inspectManifestRepositories(probed);
   await Promise.all(
@@ -168,14 +170,31 @@ export async function probeRegistryState(inspection, options = {}) {
           packageInfo.provenance_repositories = state.provenance_repositories;
         }
         if (packageInfo.registry === "npm" && state.exists) {
+          if (state.registry_owners?.length) {
+            npmAccount ??= identityCommand(
+              "npm",
+              ["whoami", "--browser=false"],
+              { ...options, repository: inspection.repository.root },
+            );
+            const account = await npmAccount;
+            if (account) {
+              packageInfo.registry_account = account.trim();
+            }
+          }
           const output = await identityCommand(
             "npm",
             ["trust", "list", packageInfo.name, "--browser=false"],
             { ...options, repository: inspection.repository.root },
           );
           if (output !== undefined) {
-            evidence.configured_publishers = publisherIdentities(output);
-            packageInfo.configured_publishers = evidence.configured_publishers;
+            const parsed = publisherIdentities(output);
+            if (
+              parsed.length ||
+              /^\s*\[\s*\]\s*$|no trusted publisher/i.test(output)
+            ) {
+              evidence.configured_publishers = parsed;
+              packageInfo.configured_publishers = parsed;
+            }
           }
         }
         compareRepositories(packageInfo, probed.repository, evidence);
@@ -344,6 +363,9 @@ export async function probePackage(packageInfo, options = {}) {
         (document.versions ?? []).find(
           (item) => item.num === document.crate?.max_version,
         ) ?? document.versions?.[0];
+      const authenticated = await options.readCratesPublishers?.(
+        packageInfo.name,
+      );
       const settings = options.cratesPublisherSettings
         ? await getJson(
             `${registryEndpoint("crates-io", env)}/trusted_publishing/github_configs?crate=${encodeURIComponent(packageInfo.name)}`,
@@ -351,8 +373,12 @@ export async function probePackage(packageInfo, options = {}) {
           )
         : undefined;
       return {
-        publisher_settings_reason:
-          "publisher settings require an authenticated crates.io session; public provenance is independent",
+        ...(authenticated
+          ? { configured_publishers: authenticated }
+          : {
+              publisher_settings_reason:
+                "publisher settings require an authenticated crates.io session; public provenance is independent",
+            }),
         ...audit,
         exists: true,
         trusted: Boolean(latest?.trustpub_data),
