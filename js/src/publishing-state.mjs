@@ -1,3 +1,8 @@
+const npmPublish =
+  /\b(?:(?:npm|pnpm|bun|yarn)\s+(?:publish\b|run\s+\S+)|(?:node|bun|yarn|pnpm)\s+[^\n]*(?:publish|release))/;
+const gatedCargoFallback =
+  /(?:outputs\.token\s*\|\|\s*\(*|LEGACY_CARGO_TOKEN:\s*\$\{\{\s*)\s*vars\.\w+\s*==\s*['"]false['"]\s*&&\s*\(*\s*secrets\.CARGO_(?:REGISTRY_)?TOKEN\b/;
+
 /** Describe release authentication, independently from the last registry publication. */
 export function publishingPolicy(contents, registry, grantOverride) {
   const text = contents.join("\n");
@@ -34,12 +39,13 @@ export function publishingPolicy(contents, registry, grantOverride) {
           )
       : registry === "pypi"
         ? /pypa\/gh-action-pypi-publish@/.test(text)
-        : /npm publish|npm run|node .*(?:publish|release)/.test(text));
+        : npmPublish.test(text));
   const fallback =
     registry === "crates-io"
-      ? /outputs\.token\s*\|\|\s*secrets\./.test(text) &&
-        (/continue-on-error:\s*true/.test(text) ||
-          /vars\.\w+\s*!=\s*['"]true['"]/.test(text))
+      ? gatedCargoFallback.test(text) ||
+        (/outputs\.token\s*\|\|\s*secrets\./.test(text) &&
+          (/continue-on-error:\s*true/.test(text) ||
+            /vars\.\w+\s*!=\s*['"]true['"]/.test(text)))
       : /outcome == 'failure'/.test(text) &&
         /continue-on-error:\s*true/.test(text);
   const facts = authenticationFacts(text, registry);
@@ -104,7 +110,7 @@ export function authenticationFacts(contents, registry) {
     // configured token, so a job with both needs no separate fallback step.
     facts.npmNative = steps.some(
       (step) =>
-        /\bnpm\s+publish\b/.test(step) &&
+        npmPublish.test(step) &&
         /NODE_AUTH_TOKEN\s*:\s*\$\{\{\s*secrets\./.test(step),
     );
   }

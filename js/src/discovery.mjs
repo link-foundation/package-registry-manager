@@ -445,7 +445,7 @@ function withPublisher(item, workflows, publishers) {
         ]
       : []),
     ...secrets
-      .filter(() => publisher.policy !== "oidc-with-token-fallback")
+      .filter(() => !publisher.policy?.includes("oidc"))
       .map((secret) => tokenSecretWarning(item.registry, secret)),
   ];
   if (warnings.length > 0) {

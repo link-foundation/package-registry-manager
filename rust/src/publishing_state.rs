@@ -15,6 +15,8 @@ use std::{
 fn rx(pattern: &str) -> Regex {
     crate::publishers::regex(pattern)
 }
+const NPM_PUBLISH: &str = r"\b(?:(?:npm|pnpm|bun|yarn)\s+(?:publish\b|run\s+\S+)|(?:node|bun|yarn|pnpm)\s+[^\n]*(?:publish|release))";
+const GATED_CARGO_FALLBACK: &str = r#"(?:outputs\.token\s*\|\|\s*\(*|LEGACY_CARGO_TOKEN:\s*\$\{\{\s*)\s*vars\.\w+\s*==\s*['"]false['"]\s*&&\s*\(*\s*secrets\.CARGO_(?:REGISTRY_)?TOKEN\b"#;
 /// Report missing OIDC or fallback, independently of last release provenance.
 #[must_use]
 pub fn publishing_policy(root: &Path, workflows: &[Workflow], registry: Registry) -> String {
@@ -131,12 +133,13 @@ pub(crate) fn policy(text: &str, registry: Registry, grant: bool) -> &'static st
                     && !rx(r#"(?s)\bif:.*\bvars\.\w+\s*==\s*['"]true['"]"#).is_match(step)
             }),
             Registry::PyPi => text.contains("pypa/gh-action-pypi-publish@"),
-            _ => rx(r"npm publish|npm run|node .*(?:publish|release)").is_match(text),
+            _ => rx(NPM_PUBLISH).is_match(text),
         };
     let fallback = if registry == Registry::CratesIo {
-        rx(r"outputs\.token\s*\|\|\s*secrets\.").is_match(text)
-            && (rx(r"continue-on-error:\s*true").is_match(text)
-                || rx(r#"vars\.\w+\s*!=\s*['"]true['"]"#).is_match(text))
+        rx(GATED_CARGO_FALLBACK).is_match(text)
+            || rx(r"outputs\.token\s*\|\|\s*secrets\.").is_match(text)
+                && (rx(r"continue-on-error:\s*true").is_match(text)
+                    || rx(r#"vars\.\w+\s*!=\s*['"]true['"]"#).is_match(text))
     } else {
         rx(r"continue-on-error:\s*true").is_match(text) && text.contains("outcome == 'failure'")
     };
@@ -213,7 +216,7 @@ pub fn authentication_facts(text: &str, registry: Registry) -> AuthenticationFac
         // npm 11.5.1+ tries the OIDC exchange itself and falls back to the
         // configured token, so a job with both needs no separate fallback step.
         facts.npm_native = steps.iter().any(|step| {
-            rx(r"\bnpm\s+publish\b").is_match(step)
+            rx(NPM_PUBLISH).is_match(step)
                 && rx(r"NODE_AUTH_TOKEN\s*:\s*\$\{\{\s*secrets\.").is_match(step)
         });
     }
@@ -235,4 +238,32 @@ fn split_steps(text: &str) -> Vec<&str> {
     }
     parts.push(&text[from..]);
     parts
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn script_and_grouped_publishing_policies() {
+        assert_eq!(
+            policy("- run: bun scripts/publish-to-npm.mjs", Registry::Npm, true),
+            "oidc-only"
+        );
+        for command in ["node scripts/publish-to-npm.mjs", "npm run deploy"] {
+            let text = format!(
+                "- run: {command}\n  env:\n    NODE_AUTH_TOKEN: ${{{{ secrets.NPM_TOKEN }}}}"
+            );
+            assert_eq!(
+                policy(&text, Registry::Npm, true),
+                "oidc-with-token-fallback"
+            );
+            assert_eq!(policy(&text, Registry::Npm, false), "token-only");
+        }
+        let text = "- uses: rust-lang/crates-io-auth-action@v1\n  if: vars.CRATES_IO_TRUSTED_PUBLISHING != 'false'\n- run: cargo publish\n  env:\n    CARGO_REGISTRY_TOKEN: ${{ steps.crates_auth.outputs.token || (vars.CRATES_IO_TRUSTED_PUBLISHING == 'false' && (secrets.CARGO_REGISTRY_TOKEN || secrets.CARGO_TOKEN) || '') }}";
+        assert_eq!(
+            policy(text, Registry::CratesIo, true),
+            "oidc-with-token-fallback"
+        );
+    }
 }

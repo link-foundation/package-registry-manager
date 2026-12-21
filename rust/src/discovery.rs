@@ -416,7 +416,12 @@ fn with_publisher(
     item.warnings.extend(
         secrets
             .iter()
-            .filter(|_| item.publishing_policy.as_deref() != Some("oidc-with-token-fallback"))
+            .filter(|_| {
+                !item
+                    .publishing_policy
+                    .as_deref()
+                    .is_some_and(|policy| policy.contains("oidc"))
+            })
             .map(|secret| token_secret_warning(item.registry, secret)),
     );
     for secret in secrets {

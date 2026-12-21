@@ -198,9 +198,11 @@ export async function detectPublisher(root, workflows, registry) {
       result.warnings.push(
         `publishing selects OIDC only when the repository variable ${result.gate?.variable ?? "gate"} is 'true' and otherwise uses the token; register the trusted publisher, verify it, then set the variable`,
       );
-    } else if (result.policy !== "oidc-with-token-fallback") {
+    } else if (
+      ["token-only", "authentication-unverified"].includes(result.policy)
+    ) {
       result.warnings.push(
-        `publishing authentication is ${result.policy}; migrate to OIDC with token fallback`,
+        `publishing authentication is ${result.policy}; configure OIDC publishing`,
       );
     }
   }
