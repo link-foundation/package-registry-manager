@@ -19,8 +19,10 @@
 
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
+import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
+const semver = createRequire(new URL('../js/package.json', import.meta.url))('semver');
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 /** The link-foundation packages each manifest must keep current. */
@@ -61,15 +63,15 @@ export function cargoRequirement(text, name) {
   return match ? (match[1] ?? match[2]) : null;
 }
 
-/** The lowest version a caret, tilde, or exact requirement accepts. */
+/** Resolve the entire range. A wildcard alone does not set a version floor. */
 export function minimumVersion(requirement) {
-  const match = String(requirement).match(
-    /^\s*[\^~=]?\s*v?(\d+)(?:\.(\d+))?(?:\.(\d+))?/
-  );
-  if (!match) {
+  if (typeof requirement !== 'string' || !/\d/.test(requirement)) return null;
+  try {
+    const minimum = semver.minVersion(requirement);
+    return minimum && [minimum.major, minimum.minor, minimum.patch];
+  } catch {
     return null;
   }
-  return [match[1], match[2] ?? '0', match[3] ?? '0'].map(Number);
 }
 
 /** Negative, zero, or positive as version `left` is below, equal to, or above `right`. */
@@ -130,7 +132,7 @@ export async function checkUpstreamDependencies({
     const latest = await latestVersion(registry, name, fetchJson);
     const minimum = minimumVersion(requirement);
     const behind =
-      !minimum || compareVersions(minimum, minimumVersion(latest)) < 0;
+      !minimum || !semver.valid(latest) || compareVersions(minimum, minimumVersion(latest)) < 0;
     results.push({
       manifest,
       name,
@@ -146,7 +148,7 @@ export async function checkUpstreamDependencies({
 
 export function severity(result, event) {
   if (!result.problem) return 'ok';
-  if (event === 'push' && minimumVersion(result.requirement) && minimumVersion(result.latest)) {
+  if (event === 'push' && minimumVersion(result.requirement) && semver.valid(result.latest)) {
     return 'warning';
   }
   return 'error';

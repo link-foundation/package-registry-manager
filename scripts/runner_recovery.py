@@ -6,37 +6,11 @@ Only reads use retries. An ambiguous write must never start another attempt.
 import json
 import os
 from pathlib import Path
-import re
 import subprocess
 import sys
-import time
 from urllib.parse import urlencode
 
-
-def trace(message):
-    if os.getenv("PIPELINE_STATUS_VERBOSE") == "1":
-        print(message, file=sys.stderr)
-
-
-def read(path, *, pages=False):
-    args = ["gh", "api", path]
-    if pages:
-        args.extend(["--paginate", "--slurp"])
-    for attempt in range(3):
-        trace(f"GET {path} (attempt {attempt + 1})")
-        result = subprocess.run(args, capture_output=True, text=True, timeout=30)
-        if result.returncode == 0:
-            try:
-                return json.loads(result.stdout)
-            except json.JSONDecodeError:
-                error = "Truncated JSON response"
-        else:
-            error = result.stderr.strip()
-            if not re.search(r"HTTP (429|5\d\d)\b|reset|timed out|unexpected (end|EOF)", error, re.I):
-                raise RuntimeError(error)
-        if attempt == 2:
-            raise RuntimeError(error)
-        time.sleep(2**attempt)
+from github_read import read
 
 
 def rerun(repository, run_id):
