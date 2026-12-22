@@ -1,0 +1,64 @@
+"""Small offline checks for the release workflow and its shell helpers."""
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class ReleaseChecks(unittest.TestCase):
+    def invoke(self, script, command, mock, **env):
+        with tempfile.TemporaryDirectory() as directory:
+            binary = Path(directory) / command
+            binary.write_text("#!/bin/bash\n" + mock)
+            binary.chmod(0o755)
+            return subprocess.run(
+                ["bash", script], cwd=ROOT, timeout=10, text=True, capture_output=True,
+                env=dict(PATH=f"{directory}:/usr/bin:/bin", **env),
+            )
+
+    def resolve(self, **env):
+        return self.invoke("rust/scripts/desktop-release-resolve.sh", "gh", """
+case "$1 $2" in
+  "api repos/example/project/tags?per_page=100") echo "$DIRECT" ;;
+  "release view")
+    if [[ "$*" == *" --json assets "* ]]; then
+      echo "$ASSETS"
+      exit "${STATUS:-0}"
+    fi
+    echo rust_v1.2.3 ;;
+  "api repos/example/project/commits/rust_v1.2.3") echo "$PARENT" ;;
+  *) exit 2 ;;
+esac
+""", REPO="example/project", EVENT="workflow_run", WORKFLOW_RUN_HEAD_SHA="abc", **env)
+
+    def test_only_build_matching_release(self):
+        self.assertIn("should_build=false", self.resolve(PARENT="other").stdout)
+        self.assertIn("should_build=true", self.resolve(PARENT="abc").stdout)
+        self.assertIn("tag=rust_v1.2.2", self.resolve(DIRECT="rust_v1.2.2").stdout)
+        self.assertNotEqual(self.resolve(PARENT="abc", STATUS="1").returncode, 0)
+        markers = "BUILD-PROVENANCE.txt\nSHA256SUMS.txt"
+        self.assertIn("should_build=false", self.resolve(PARENT="abc", ASSETS=markers).stdout)
+
+    def test_checkout_and_publication_conditions(self):
+        workflow = (ROOT / ".github/workflows/release.yml").read_text()
+        self.assertIn("- checks-only", workflow)
+        self.assertNotIn("ref: main", workflow)
+        self.assertIn("ref: refs/tags/rust_v${{ env.RELEASE_VERSION }}", workflow)
+        desktop = (ROOT / ".github/workflows/desktop-release.yml").read_text()
+        self.assertIn("branches: [main]", desktop)
+        self.assertIn("github.event.workflow_run.event == 'push'", desktop)
+        self.assertIn("github.event.workflow_run.head_repository.full_name == github.repository", desktop)
+
+    def test_clippy_includes_manifest_warnings(self):
+        for command, expected in [('echo clean', 0), ('echo warning: unused manifest key >&2', 1),
+                                  ('exit 42', 42)]:
+            result = self.invoke("rust/scripts/check-cargo-warnings.sh", "cargo", command)
+            self.assertEqual(result.returncode, expected, result.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()
