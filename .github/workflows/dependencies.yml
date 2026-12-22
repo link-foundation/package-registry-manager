@@ -1,6 +1,6 @@
 name: Upstream Dependencies
 
-# Fails when a link-foundation dependency (browser-commander, command-stream,
+# Warns on push and fails other checks when a link-foundation dependency (browser-commander, command-stream,
 # lino-arguments) falls behind its latest release on npm or crates.io. For a
 # 0.x version a caret never reaches the next minor release, so without this
 # check the requirement would silently freeze (issue #12). Dependabot
@@ -29,7 +29,7 @@ env:
 jobs:
   upstream-dependencies:
     name: Check Upstream Dependencies
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     concurrency:
       group: check-${{ github.workflow }}-${{ (github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.ref) || (github.event_name == 'push' && github.sha) || github.run_id }}-upstream-dependencies
@@ -50,8 +50,12 @@ jobs:
     needs:
       - upstream-dependencies
     if: ${{ !cancelled() }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      checks: read
     steps:
       - uses: actions/checkout@v7
         with:
@@ -59,6 +63,8 @@ jobs:
 
       - name: Check aggregate pipeline status
         env:
+          GH_TOKEN: ${{ github.token }}
+          PIPELINE_STATUS_VERBOSE: ${{ vars.PIPELINE_STATUS_VERBOSE || '0' }}
           NEEDS_JSON: ${{ toJSON(needs) }}
           IS_MAIN: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}
           RUN_SHA: ${{ github.event.pull_request.head.sha || github.sha }}

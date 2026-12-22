@@ -48,7 +48,7 @@ fn job(
     let mut lines = vec![
         format!("  prm-publish-{}-{}:", package.registry, index+1),
         "    if: github.event_name == 'release' || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == format('refs/heads/{0}', github.event.repository.default_branch))".into(),
-        "    runs-on: ubuntu-latest".into(), "    timeout-minutes: 15".into(),
+        "    runs-on: ubuntu-24.04".into(), "    timeout-minutes: 15".into(),
         "    permissions:".into(), "      contents: read".into(), "      id-token: write".into(),
     ];
     if let Some(producer) = producer {

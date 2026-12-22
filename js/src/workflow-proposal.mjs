@@ -46,7 +46,7 @@ function job(packageInfo, index, environment, producer) {
     "    concurrency:",
     `      group: prm-publish-${packageInfo.registry}-${index + 1}-\${{ github.ref }}`,
     "      cancel-in-progress: false",
-    "    runs-on: ubuntu-latest",
+    "    runs-on: ubuntu-24.04",
     "    timeout-minutes: 15",
     "    permissions:",
     "      contents: read",

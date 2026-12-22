@@ -17,6 +17,7 @@ on:
           - instant
           - changelog-pr
       bump_type:
+        default: patch
         description: 'Version bump type'
         required: true
         type: choice
@@ -66,7 +67,7 @@ jobs:
   # === DETECT CHANGES - determines which jobs should run ===
   detect-changes:
     name: Detect Changes
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     concurrency:
       group: ${{ github.workflow }}-${{ (github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.ref) || (github.event_name == 'push' && github.sha) || github.run_id }}-detect-changes
@@ -98,6 +99,9 @@ jobs:
       - name: Install rust-script
         run: ./rust/scripts/install-rust-script.sh
 
+      - name: Test runner recovery
+        run: python3 scripts/test_runner_recovery.py
+
       - name: Test comparison base selection
         run: node --test scripts/compare-base.test.mjs scripts/check-pipeline-status.test.mjs
 
@@ -121,7 +125,7 @@ jobs:
   # scripts/check-file-size.rs (runs in the lint job).
   validate-docs:
     name: Validate Documentation
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     concurrency:
       group: ${{ github.workflow }}-${{ (github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.ref) || (github.event_name == 'push' && github.sha) || github.run_id }}-validate-docs
@@ -154,7 +158,7 @@ jobs:
   # job holds no `id-token: write`: it runs branch code on pull requests.
   release-preflight:
     name: Release Preflight
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: read
@@ -200,7 +204,7 @@ jobs:
   # Docs-only PRs (./docs folder, markdown files) don't require changelog fragments
   changelog:
     name: Changelog Fragment Check
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     concurrency:
       group: ${{ github.workflow }}-${{ (github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.ref) || (github.event_name == 'push' && github.sha) || github.run_id }}-changelog
@@ -232,7 +236,7 @@ jobs:
   # This ensures versions are only modified by the automated release pipeline
   version-check:
     name: Version Modification Check
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     concurrency:
       group: ${{ github.workflow }}-${{ (github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.ref) || (github.event_name == 'push' && github.sha) || github.run_id }}-version-check
@@ -265,7 +269,7 @@ jobs:
   # Language-agnostic credential scan; runs via npx so no Node dependency is committed.
   secrets-scan:
     name: Secrets Scan
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     concurrency:
       group: ${{ github.workflow }}-${{ (github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.ref) || (github.event_name == 'push' && github.sha) || github.run_id }}-secrets-scan
@@ -291,7 +295,7 @@ jobs:
   # breaks the base branch once merged into its current tip.
   fresh-merge:
     name: Fresh Merge Simulation
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     concurrency:
       group: ${{ github.workflow }}-${{ (github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.ref) || (github.event_name == 'push' && github.sha) || github.run_id }}-fresh-merge
@@ -345,7 +349,7 @@ jobs:
   # that have no registry credentials.
   docker-build:
     name: Docker Image Build Check
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     # The image compiles the crate from scratch; 30 minutes is not enough cold.
     # The build step is a `uses:` action, so it cannot be wrapped in
     # scripts/run-with-budget-warning.sh; docker/build-push-action owns its own
@@ -396,7 +400,7 @@ jobs:
   # hashFiles('**/Cargo.lock') from silently degrading to the empty hash.
   cargo-lock:
     name: Cargo.lock Guard
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     concurrency:
       group: ${{ github.workflow }}-${{ (github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.ref) || (github.event_name == 'push' && github.sha) || github.run_id }}-cargo-lock
@@ -433,7 +437,7 @@ jobs:
   # See: https://github.com/link-assistant/hive-mind/pull/1024 for why this dependency was removed
   lint:
     name: Lint and Format Check
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     concurrency:
       group: ${{ github.workflow }}-${{ (github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.ref) || (github.event_name == 'push' && github.sha) || github.run_id }}-lint
@@ -548,7 +552,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-24.04, macos-26, windows-2025]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -624,10 +628,10 @@ jobs:
           - { os: ubuntu-24.04, node: 22 }
           - { os: ubuntu-24.04, node: 24 }
           - { os: ubuntu-24.04, node: 26 }
-          - { os: macos-latest, node: 24 }
-          - { os: windows-latest, node: 24 }
-          - { os: macos-latest, node: 26 }
-          - { os: windows-latest, node: 26 }
+          - { os: macos-26, node: 24 }
+          - { os: windows-2025, node: 24 }
+          - { os: macos-26, node: 26 }
+          - { os: windows-2025, node: 26 }
     steps:
       - uses: actions/checkout@v7
         with:
@@ -759,7 +763,7 @@ jobs:
   # unless a job runs `rust-script --test` on them explicitly.
   script-tests:
     name: Release Script Tests
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     concurrency:
       group: ${{ github.workflow }}-${{ (github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.ref) || (github.event_name == 'push' && github.sha) || github.run_id }}-script-tests
@@ -813,7 +817,7 @@ jobs:
   # Generate and upload code coverage using cargo-llvm-cov
   coverage:
     name: Code Coverage
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     concurrency:
       group: ${{ github.workflow }}-${{ (github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.ref) || (github.event_name == 'push' && github.sha) || github.run_id }}-coverage
@@ -885,7 +889,7 @@ jobs:
   # Build package - only runs if lint and test pass
   build:
     name: Build Package
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     concurrency:
       group: ${{ github.workflow }}-${{ (github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.ref) || (github.event_name == 'push' && github.sha) || github.run_id }}-build
@@ -952,7 +956,7 @@ jobs:
       needs.coverage.result == 'success' &&
       (needs.validate-docs.result == 'success' || needs.validate-docs.result == 'skipped') &&
       needs.build.result == 'success'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     # Covers the crate build, publish, smoke test, and a cold Docker build.
     timeout-minutes: 60
     env:
@@ -1170,7 +1174,7 @@ jobs:
       needs.coverage.result == 'success' &&
       (needs.validate-docs.result == 'success' || needs.validate-docs.result == 'skipped') &&
       needs.build.result == 'success'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     # Covers the crate build, publish, smoke test, and a cold Docker build.
     timeout-minutes: 60
     env:
@@ -1413,7 +1417,7 @@ jobs:
       matrix:
         include:
           - platform: linux/amd64
-            runner: ubuntu-latest
+            runner: ubuntu-24.04
           - platform: linux/arm64
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
@@ -1480,7 +1484,7 @@ jobs:
       needs.release-preflight.result == 'success' &&
       needs.release-preflight.outputs.docker == 'ok' &&
       needs.docker-publish.result == 'success'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
       DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME || secrets.DOCKERHUB_USERNAME }}
@@ -1522,7 +1526,7 @@ jobs:
   changelog-pr:
     name: Create Changelog PR
     if: github.event_name == 'workflow_dispatch' && github.event.inputs.release_mode == 'changelog-pr'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     concurrency:
       group: main-writer-${{ github.repository }}
@@ -1605,7 +1609,7 @@ jobs:
         (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
         (github.event_name == 'workflow_dispatch' && github.event.inputs.release_mode == 'instant')
       )
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
       contents: read
@@ -1741,8 +1745,12 @@ jobs:
       - changelog-pr
       - deploy-docs
     if: ${{ !cancelled() }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      checks: read
     steps:
       - uses: actions/checkout@v7
         with:
@@ -1751,6 +1759,8 @@ jobs:
       - name: Check aggregate pipeline status
         env:
           REQUIRE_REGISTRIES: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.release_mode == 'instant') }}
+          GH_TOKEN: ${{ github.token }}
+          PIPELINE_STATUS_VERBOSE: ${{ vars.PIPELINE_STATUS_VERBOSE || '0' }}
           NEEDS_JSON: ${{ toJSON(needs) }}
           IS_MAIN: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}
           # Used to tell a cancelled-but-superseded run (expected churn) from a

@@ -42,7 +42,7 @@ env:
 jobs:
   link-checker:
     name: Check Links
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     # Typical run: <1min with lychee cache. 10min prevents slow
     # external hosts or Wayback Machine probes from hanging the workflow.
     timeout-minutes: 10
@@ -152,8 +152,12 @@ jobs:
     needs:
       - link-checker
     if: ${{ !cancelled() }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      checks: read
     steps:
       - uses: actions/checkout@v7
         with:
@@ -161,6 +165,8 @@ jobs:
 
       - name: Check aggregate pipeline status
         env:
+          GH_TOKEN: ${{ github.token }}
+          PIPELINE_STATUS_VERBOSE: ${{ vars.PIPELINE_STATUS_VERBOSE || '0' }}
           NEEDS_JSON: ${{ toJSON(needs) }}
           IS_MAIN: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}
           RUN_SHA: ${{ github.event.pull_request.head.sha || github.sha }}

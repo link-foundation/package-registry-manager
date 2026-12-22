@@ -11,7 +11,8 @@
  * Usage:
  *   node scripts/check-upstream-dependencies.mjs
  *
- * Exit codes:
+ * On a push, a newly published upstream version is advisory. Malformed or
+ * missing dependencies still fail. Otherwise the exit codes are:
  *   - 0: every link-foundation dependency requires its latest release
  *   - 1: a dependency is behind, missing from its manifest, or not found
  */
@@ -143,16 +144,26 @@ export async function checkUpstreamDependencies({
   return results;
 }
 
+export function severity(result, event) {
+  if (!result.problem) return 'ok';
+  if (event === 'push' && minimumVersion(result.requirement) && minimumVersion(result.latest)) {
+    return 'warning';
+  }
+  return 'error';
+}
+
 async function main() {
   const results = await checkUpstreamDependencies();
   for (const result of results) {
     console.log(
       result.problem
-        ? `✗ ${result.problem}`
+        ? severity(result, process.env.GITHUB_EVENT_NAME) === 'warning'
+          ? `::warning::${result.problem}`
+          : `✗ ${result.problem}`
         : `✓ ${result.manifest}: ${result.name} ${result.requirement} (latest ${result.latest})`
     );
   }
-  if (results.some((result) => result.problem)) {
+  if (results.some((result) => severity(result, process.env.GITHUB_EVENT_NAME) === 'error')) {
     console.log(
       '\nBump the requirement to the latest release (a 0.x caret never reaches the next minor).'
     );

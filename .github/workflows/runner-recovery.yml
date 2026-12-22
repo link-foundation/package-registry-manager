@@ -1,0 +1,74 @@
+name: Runner recovery
+
+# Only the default branch's code is executed. No checkout of the triggering
+# revision, artifact downloads or caches in the job with actions: write.
+on: # zizmor: ignore[dangerous-triggers]
+  workflow_run:
+    workflows:
+      - CI/CD Pipeline
+      - Desktop Release
+      - Security
+      - Workflows
+      - Upstream Dependencies
+      - Broken Link Checker
+    types: [completed]
+
+permissions:
+  contents: read
+
+env:
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: init.defaultBranch
+  GIT_CONFIG_VALUE_0: main
+
+jobs:
+  recover:
+    name: Retry unassigned jobs
+    if: github.event.workflow_run.conclusion == 'failure'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    concurrency:
+      group: recover-${{ github.event.workflow_run.id }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      actions: write
+      checks: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Retry only confirmed runner acquisition failures
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PIPELINE_STATUS_VERBOSE: ${{ vars.PIPELINE_STATUS_VERBOSE || '0' }}
+        run: python3 scripts/runner_recovery.py rerun
+
+  pipeline-status:
+    name: Pipeline Status
+    needs:
+      - recover
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Check aggregate pipeline status
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PIPELINE_STATUS_VERBOSE: ${{ vars.PIPELINE_STATUS_VERBOSE || '0' }}
+          NEEDS_JSON: ${{ toJSON(needs) }}
+          IS_MAIN: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}
+          RUN_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          HEAD_REF: ${{ github.event_name == 'pull_request' && format('refs/pull/{0}/head', github.event.pull_request.number) || github.ref }}
+          BRANCH_REF: ${{ github.ref_name }}
+        run: bash scripts/check-pipeline-status.sh

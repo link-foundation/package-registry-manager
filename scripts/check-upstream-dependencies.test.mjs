@@ -7,6 +7,7 @@ import {
   compareVersions,
   minimumVersion,
   npmRequirement,
+  severity,
 } from './check-upstream-dependencies.mjs';
 
 const CARGO = `[package]
@@ -95,4 +96,15 @@ test('flags a dependency frozen behind its latest release', async () => {
       'lino-arguments is not a dependency in rust/Cargo.toml',
     ]
   );
+});
+
+test('only upstream version drift is advisory on push', () => {
+  const drift = { problem: 'old', requirement: '^0.1.0', latest: '0.2.0' };
+  assert.equal(severity(drift, 'push'), 'warning');
+  for (const event of [undefined, 'pull_request', 'schedule', 'workflow_dispatch']) {
+    assert.equal(severity(drift, event), 'error');
+  }
+  assert.equal(severity({ problem: 'missing' }, 'push'), 'error');
+  assert.equal(severity({ ...drift, requirement: '*' }, 'push'), 'error');
+  assert.equal(severity({ problem: null }, 'push'), 'ok');
 });
