@@ -14,7 +14,7 @@ find "$dest" -mindepth 1 -delete
   -o -name gradle.properties -o -name '*.versions.toml' -o -name composer.json \
   -o -name jsr.json -o -name deno.json -o -name '*.csproj' -o -name Package.swift \
   -o -name VERSION -o -name global.json -o -name mvnw -o -name gradlew \
-  -o -name gradle-wrapper.properties -o -name LICENSE \) -print) |
+  -o -path './kotlin/kotlin-js-store/yarn.lock' -o -name gradle-wrapper.properties -o -name LICENSE \) -print) |
   grep -v '/node_modules/' | grep -v '^./docs/' |
   while read -r file; do
     mkdir -p "$dest/$(dirname "$file")"

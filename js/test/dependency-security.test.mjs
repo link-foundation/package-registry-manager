@@ -170,3 +170,30 @@ test("fixture workflows exercise the Go and Swift manifest floors", () => {
     assert.match(image, /@sha256:[a-f0-9]{64}$/);
   }
 });
+
+test("Kotlin/JS locks its test runner and security resolutions", () => {
+  const root = new URL(
+    "../../tests/fixtures/links-notation/kotlin/",
+    import.meta.url,
+  );
+  const read = (file) => readFileSync(new URL(file, root), "utf8");
+  const build = read("build.gradle.kts");
+  const lock = read("kotlin-js-store/yarn.lock").split("\n\n");
+  const mocha = build.match(/versions\.mocha\.version = "([^"]+)"/)[1];
+  assert.ok(
+    lock.some((entry) =>
+      entry.startsWith(`mocha@${mocha}:\n  version "${mocha}"`),
+    ),
+  );
+  for (const name of ["diff", "glob", "minimatch", "serialize-javascript"]) {
+    const floor = build.split(`resolution("${name}", "^`)[1].split('"')[0];
+    assert.ok(
+      lock.some(
+        (entry) =>
+          entry.startsWith(`"${name}@>=${floor} `) &&
+          entry.includes(`\n  version "${floor}"`),
+      ),
+      name,
+    );
+  }
+});
