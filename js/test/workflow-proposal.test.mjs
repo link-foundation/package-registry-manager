@@ -128,6 +128,7 @@ test("creates a dispatchable release workflow when none exists (#33)", () => {
   const proposal = workflowProposal({ repository: {}, packages }, packages, []);
   assert.equal(proposal.workflow, "release.yml");
   assert.match(proposal.contents, /workflow_dispatch/);
+  assert.ok(proposal.contents.includes("actions/setup-python@v7"));
   assert.match(proposal.contents, /pypa\/gh-action-pypi-publish@release\/v1/);
   assert.match(
     proposal.contents,

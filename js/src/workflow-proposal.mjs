@@ -95,7 +95,7 @@ function job(packageInfo, index, environment, producer) {
       lines.push(...nugetWorkflowSteps(packageInfo));
       break;
     case "pypi":
-      lines.push("      - uses: actions/setup-python@v6", "        with:");
+      lines.push("      - uses: actions/setup-python@v7", "        with:");
       lines.push(
         packageInfo.manifest.endsWith("pyproject.toml") &&
           packageInfo.requires_python

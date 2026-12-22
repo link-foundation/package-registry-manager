@@ -116,7 +116,7 @@ fn job(
         .collect(),
         Registry::NuGet => crate::nuget_workflow::steps(package)?,
         Registry::PyPi => vec![
-            "      - uses: actions/setup-python@v6".into(),
+            "      - uses: actions/setup-python@v7".into(),
             "        with:".into(),
             if package.manifest.ends_with("pyproject.toml") && package.requires_python.is_some() {
                 format!(

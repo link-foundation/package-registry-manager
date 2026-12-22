@@ -24,10 +24,10 @@ export function nugetWorkflowSteps(item, options = {}) {
   const result = [
     "      - uses: actions/setup-dotnet@v6",
     "        with:",
-    "          dotnet-version: '10.0.x'",
+    "          dotnet-version: '11.0.x'",
     `      - run: dotnet test ${project} --configuration Release`,
     `      - run: dotnet pack ${project} --configuration Release --no-build --output .prm-nuget`,
-    "      - uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1",
+    "      - uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0",
     "        id: prm_nuget_login",
     "        if: vars.NUGET_USER != ''",
     "        continue-on-error: true",

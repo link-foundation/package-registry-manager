@@ -71,6 +71,7 @@ fn creates_pypi_workflow_using_project_python_requirement() {
         .cloned()
         .collect();
     let proposal = workflow_proposal(&inspection, &pypi, &[], None, None).unwrap();
+    assert!(proposal.contents.contains("actions/setup-python@v7"));
     assert!(proposal.contents.contains("workflow_dispatch"));
     assert!(proposal
         .contents
