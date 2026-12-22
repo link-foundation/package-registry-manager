@@ -32,6 +32,7 @@ The timing comparison in issue 316 requires its original pre-fix control.
 | Android Gradle plugin | 8.5.2, 9.5.0 | 9.5.3 | 9.5.3 | Android KMP library plugin |
 | Go | 1.21, 1.22, 1.26 | 1.27.5 | 1.27.5 | Module directives |
 | PHP | 8.1, 8.4 | >=8.5 | 8.6.1 | Exercise 8.5 and 8.6 |
+| Swift container | 5.9 Jammy, 6.4 Noble | 6.4.0 Noble, 6.4.4 Noble | 6.4.4 Noble | Keep the minimum and latest patch in the matrix. Pin both Docker Hub index digests |
 | Swift tools | 5.9 | 6.4 | 6.4.4 | SwiftPM tools directives use major and minor. The example uses a local package |
 | pre-commit-hooks | v5.0.0 | v6.0.0 | v6.0.0 | Repository hooks |
 
@@ -52,10 +53,43 @@ The timing comparison in issue 316 requires its original pre-fix control.
   experiment serves HTTP 429 on loopback and checks that publication remains unknown.
   [WebDriver still requires cookie 0.16](https://github.com/jonhoo/fantoccini/issues/335#issuecomment-7946169882),
   so the local Gecko transport stays enabled.
-- The fixture trees are inputs to discovery and workflow migration tests. They omit
-  the corresponding implementation sources, including Swift Sources, Java src and
-  the Links Notation Rust library. The repository suites exercise these manifests.
-  Standalone builds and audits of the omitted applications cannot be inferred from those tests.
+
+### Reproducing the Links Notation checks
+
+The discovery fixtures omit implementation sources. For Links Notation,
+[the fixture refresh notes](issue-81-requirements.md) identify the exact upstream
+revision. Run `snapshot=$(experiments/issue-161/restore-links-notation.sh)`
+from this repository, then `cd "$snapshot"`. This requires GitHub CLI and Rust
+with Clippy and rustfmt. The script downloads the original archive to a temporary
+directory, overlays the fixture and runs Clippy. It updates the scratch copy's
+MSRV regression and applies Clippy's Rust 1.100 migrations (let chains and
+`as_chunks`). A second pass treats warnings as errors. No application sources
+are added to the discovery tree.
+
+| Directory | Verification in the restored tree |
+|---|---|
+| rust | `cargo test --workspace --all-features` and `cargo test -p links-notation --no-default-features` passed 507 and 436 tests respectively |
+| js | `npm install --ignore-scripts`, `bun run build`, `bun test` (356 tests) and `npm run lint` |
+| python | Install `.[test,lint]`, build and twine in a virtual environment. Build the wheel and sdist, run `twine check dist/*`, Black, isort, flake8 and pytest (376 passed, one skipped) |
+| csharp | .NET 11.0.101 built the solution and passed 360 tests. Checked formatting and transitive NuGet advisories |
+| java | JDK 25 with `./mvnw -B test` (224 tests), `bash format.sh --check` and `./mvnw -B spotless:check` |
+| kotlin | Gradle 9.9.4 with `./gradlew ktlintCheck jvmTest jsNodeTest wasmJsNodeTest` (362 JVM, 354 JS and 354 Wasm tests). Android and Apple SDK targets were unavailable on this Linux runner |
+| go | Go 1.27.5 build, vet, `go fix -diff ./...` and `go test -race -coverprofile=coverage.out ./...` |
+| php | Composer update and advisory check, PHPUnit (275 tests) and PHPCS |
+| repository root | Swift 6.4.3 formatting, example build and 345 tests including the differential vectors below |
+
+JDK 25 reports a deprecated Unsafe call in the IntelliJ library used by ktlint
+both before and after the migration. [Upstream reproduction](https://github.com/JLLeitschuh/ktlint-gradle/issues/944#issuecomment-7956345748).
+
+After building the JavaScript parser, run the Swift suite from the restored root.
+
+```sh
+node experiments/issue-369/differential-vectors.mjs 20000 161 8 >vectors.json
+LINKS_NOTATION_VECTORS="$PWD/vectors.json" swift test -j 1
+```
+
+These results cover the restored projects only. Synthetic discovery data such
+as `polyglot` has no corresponding application source in this repository.
 
 ## Rust
 
@@ -595,6 +629,81 @@ The timing comparison in issue 316 requires its original pre-fix control.
 | yocto-queue | 0.1.0 | 0.1.0 | 1.2.2 | Required by p-limit ^0.1.0 |
 | yoctocolors | 2.2.0 | 2.2.0 | 2.2.0 |  |
 
+### Kotlin/JS test dependencies
+
+The baseline is the lock from the pinned Links Notation archive. Gradle generates
+the npm manifest, so refresh with `./gradlew rootPackageJson --rerun kotlinUpgradeYarnLock`
+and check with `node ../scripts/ci/audit-yarn-lock.mjs kotlin-js-store/yarn.lock --audit-level=low`
+in the restored kotlin directory. All 58 locked versions passed. The published
+library has no npm dependencies.
+
+With Mocha 12.0.3, the Kotlin 2.5.0 TeamCity reporter calls the Base class as
+a function and fails before test discovery. [Reproduction and workaround](https://github.com/Kotlin/kotlin-web-helpers/issues/19#issuecomment-7956404616).
+Use 11.8.2 with four security resolutions. For other indirect packages retain
+the ranges required by the runner and its CommonJS dependencies. The lock
+records the requesting ranges for each package.
+
+| Dependency | Archive | PR | Registry | Constraint |
+|---|---|---|---|---|
+| @isaacs/nonrecursive-glob-match | 1.0.3 | 1.1.9 | 1.1.9 |  |
+| ansi-regex | 5.0.1 | 5.0.1 | 6.6.0 | Kotlin/JS test tree ranges |
+| ansi-styles | 4.3.0 | 4.3.0 | 7.0.0 | Kotlin/JS test tree ranges |
+| argparse | 2.0.1 | 2.0.1 | 3.0.5 | Kotlin/JS test tree ranges |
+| balanced-match | 4.0.4 | 4.0.4 | 5.0.2 | Kotlin/JS test tree ranges |
+| brace-expansion | 5.0.12 | 5.1.6 | 5.1.6 |  |
+| browser-stdout | 1.3.1 | 1.3.1 | 1.3.1 |  |
+| buffer-from | 1.1.2 | 1.1.2 | 1.1.2 |  |
+| camelcase | 6.3.0 | 6.3.0 | 10.0.1 | Kotlin/JS test tree ranges |
+| chalk | 4.1.2 | 4.1.2 | 6.0.1 | Kotlin/JS test tree ranges |
+| chokidar | 4.0.3 | 4.0.3 | 6.0.1 | Kotlin/JS test tree ranges |
+| cliui | 8.0.1 | 8.0.1 | 9.0.1 | Kotlin/JS test tree ranges |
+| color-convert | 2.0.1 | 2.0.1 | 3.1.3 | Kotlin/JS test tree ranges |
+| color-name | 1.1.4 | 1.1.4 | 2.1.1 | Kotlin/JS test tree ranges |
+| debug | 4.4.3 | 4.4.3 | 4.4.3 |  |
+| decamelize | 4.0.0 | 4.0.0 | 7.0.0 | Kotlin/JS test tree ranges |
+| diff | 8.0.4 | 9.0.0 | 9.0.0 |  |
+| emoji-regex | 8.0.0 | 8.0.0 | 11.0.0 | Kotlin/JS test tree ranges |
+| escalade | 3.2.0 | 3.2.0 | 3.2.0 |  |
+| escape-string-regexp | 4.0.0 | 4.0.0 | 5.0.0 | Kotlin/JS test tree ranges |
+| find-up | 5.0.0 | 5.0.0 | 8.0.0 | Kotlin/JS test tree ranges |
+| flat | 5.0.2 | 5.0.2 | 6.0.1 | Kotlin/JS test tree ranges |
+| get-caller-file | 2.0.5 | 2.0.5 | 2.0.5 |  |
+| glob | 14.0.3 | 15.0.9 | 15.0.9 |  |
+| has-flag | 4.0.0 | 4.0.0 | 5.0.1 | Kotlin/JS test tree ranges |
+| he | 1.2.0 | 1.2.0 | 2.0.0 | Kotlin/JS test tree ranges |
+| is-fullwidth-code-point | 3.0.0 | 3.0.0 | 5.1.0 | Kotlin/JS test tree ranges |
+| is-path-inside | 3.0.3 | 3.0.3 | 4.0.0 | Kotlin/JS test tree ranges |
+| is-plain-obj | 2.1.0 | 2.1.0 | 4.1.0 | Kotlin/JS test tree ranges |
+| is-unicode-supported | 0.1.0 | 0.1.0 | 2.1.0 | Kotlin/JS test tree ranges |
+| js-yaml | 4.3.2 | 4.3.3 | 5.6.1 | Kotlin/JS test tree ranges |
+| kotlin-web-helpers | 3.3.0 | 3.5.4 | 3.5.4 |  |
+| locate-path | 6.0.0 | 6.0.0 | 8.0.0 | Kotlin/JS test tree ranges |
+| log-symbols | 4.1.0 | 4.1.0 | 7.0.1 | Kotlin/JS test tree ranges |
+| minimatch | 11.0.4 | 11.0.21 | 11.0.21 |  |
+| mocha | 11.7.6 | 11.8.2 | 12.0.3 | Reporter incompatibility above |
+| ms | 2.1.3 | 2.1.3 | 2.1.3 |  |
+| p-limit | 3.1.0 | 3.1.0 | 7.3.3 | Kotlin/JS test tree ranges |
+| p-locate | 5.0.0 | 5.0.0 | 7.0.0 | Kotlin/JS test tree ranges |
+| path-exists | 4.0.0 | 4.0.0 | 5.0.0 | Kotlin/JS test tree ranges |
+| path-scurry | 3.0.0 | 4.1.4 | 4.1.4 |  |
+| picocolors | 1.1.1 | 1.1.1 | 1.1.1 |  |
+| readdirp | 4.1.2 | 4.1.2 | 5.1.1 | Kotlin/JS test tree ranges |
+| require-directory | 2.1.1 | 2.1.1 | 2.1.1 |  |
+| serialize-javascript | 7.1.4 | 7.1.6 | 7.1.6 |  |
+| source-map-support | 0.5.21 | 0.5.21 | 0.5.21 |  |
+| source-map | 0.6.1 | 0.6.1 | 0.8.0 | source-map-support requires 0.6 |
+| string-width | 4.2.3 | 4.2.3 | 9.0.0 | Kotlin/JS test tree ranges |
+| strip-ansi | 6.0.1 | 6.0.1 | 8.0.0 | Kotlin/JS test tree ranges |
+| strip-json-comments | 3.1.1 | 3.1.1 | 5.1.0 | Kotlin/JS test tree ranges |
+| supports-color | 7.2.0, 8.1.1 | 7.2.0, 8.1.1 | 11.0.0 | Kotlin/JS test tree ranges |
+| workerpool | 9.3.4 | 9.3.4 | 10.0.3 | Kotlin/JS test tree ranges |
+| wrap-ansi | 7.0.0 | 7.0.0 | 11.0.0 | Kotlin/JS test tree ranges |
+| y18n | 5.0.8 | 5.0.8 | 6.0.0 | Kotlin/JS test tree ranges |
+| yargs-parser | 21.1.1 | 21.1.1 | 22.0.1 | Kotlin/JS test tree ranges |
+| yargs-unparser | 2.0.0 | 2.0.0 | 2.0.0 |  |
+| yargs | 17.7.3 | 17.7.3 | 18.2.1 | Kotlin/JS test tree ranges |
+| yocto-queue | 0.1.0 | 0.1.0 | 1.2.2 | Kotlin/JS test tree ranges |
+
 ## Python
 
 | Dependency | Main | PR | Registry | Constraint |
@@ -641,7 +750,7 @@ The timing comparison in issue 316 requires its original pre-fix control.
 | com.google.code.gson:gson | 2.15.0 | 2.15.0 | 2.15.0 |  |
 | com.google.googlejavaformat:google-java-format | 2.0.0 | 2.0.0 | 2.0.0 |  |
 | com.knuddels:jtokkit | 1.1.0 | 1.1.0 | 1.1.0 |  |
-| com.pinterest.ktlint:ktlint-cli | 1.8.0 | 1.8.0 | 1.8.0 |  |
+| io.github.ktlint.core:ktlint-cli | 1.8.0 | 2.0.0 | 2.0.0 | Moved from com.pinterest.ktlint in [2.0](https://github.com/ktlint/ktlint/releases/tag/2.0.0). Gradle plugin 15 supports the new coordinates |
 | com.puppycrawl.tools:checkstyle | 10.12.7 | 14.5.0 | 14.5.0 |  |
 | com.vanniktech:gradle-maven-publish-plugin | 0.29.0,0.37.0 | 0.37.0 | 0.37.0 |  |
 | io.github.link-foundation:links-notation | 0.30.0 | 0.32.0 | 0.32.0 |  |
