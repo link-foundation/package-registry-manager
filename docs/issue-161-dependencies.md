@@ -23,10 +23,10 @@ The timing comparison in issue 316 requires its original pre-fix control.
 | cargo-llvm-cov | floating | 0.9.4 | 0.9.4 | Coverage runner |
 | Node.js | 22, 24, 26 | 22, 24, 26 | 26.15.1 | Test supported runtimes, install on ^26.14.0 for browser-commander |
 | Docker node | 22-alpine, 24-alpine | 26.15.1-alpine | 26.15.1 | Both Dockerfiles |
-| Python | 3.9 minimum in templates | 3.11 | 3.15.2 | Match Ruff and mypy to the supported floor, test through 3.15 |
+| Python | 3.9 minimum in templates | 3.13 in templates | 3.15.2 | Sphinx 9.2 requires 3.13. The parser fixture still supports 3.11 |
 | Conan | >=2.0 | >=2.36.0 | 2.36.0 | Python recipe |
 | .NET SDK | 10.0.402, 10.0.403 | 11.0.101 | 11.0.101 | net11.0 |
-| Java | 17, 21 | 21 | 27 | Target the Java 21 API, retain JDK 25 LTS CI coverage |
+| Java | 17, 21 | 21 | 27 | Target the Java 21 API, test on JDK 21, 25 and 27 |
 | Gradle | 9.8.2 | 9.9.4 | 9.9.4 | Wrapper checksum updated |
 | Android Gradle plugin | 8.5.2, 9.5.0 | 9.5.3 | 9.5.3 | Android KMP library plugin |
 | Go | 1.21, 1.22, 1.26 | 1.27.5 | 1.27.5 | Module directives |
