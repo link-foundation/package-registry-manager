@@ -42,8 +42,9 @@ jobs:
         )
       )
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     outputs:
+      sha: ${{ steps.revision.outputs.sha }}
       tag: ${{ steps.release.outputs.tag }}
       should_build: ${{ steps.release.outputs.should_build }}
     steps:
@@ -59,6 +60,37 @@ jobs:
           REPO: ${{ github.repository }}
           WORKFLOW_RUN_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
         run: bash rust/scripts/desktop-release-resolve.sh
+
+      - name: Resolve immutable release revision
+        id: revision
+        if: steps.release.outputs.should_build == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          sha="$(gh api "repos/$REPO/commits/$TAG" --jq .sha)"
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+          printf 'sha=%s\n' "$sha" >> "$GITHUB_OUTPUT"
+
+      - name: Check out the release lockfile
+        if: steps.release.outputs.should_build == 'true'
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ steps.revision.outputs.sha }}
+          path: audited
+          persist-credentials: false
+          sparse-checkout: rust/Cargo.lock
+          sparse-checkout-cone-mode: false
+      - name: Install cargo-audit
+        if: steps.release.outputs.should_build == 'true'
+        uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
+        with:
+          tool: cargo-audit@0.23.0
+      - name: Audit the release before packaging
+        if: steps.release.outputs.should_build == 'true'
+        working-directory: audited
+        run: bash ../scripts/audit-cargo-lock.sh
 
   build:
     concurrency:
@@ -88,7 +120,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-          ref: ${{ github.event_name != 'pull_request' && needs.resolve.outputs.tag || '' }}
+          ref: ${{ github.event_name != 'pull_request' && needs.resolve.outputs.sha || '' }}
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master @ 2026-10-01
         with:
           # The `stable` ref is what supplied the action's default toolchain;
@@ -128,23 +160,33 @@ jobs:
           MATRIX_LABEL: ${{ matrix.label }}
         run: |
           set -euo pipefail
+          mkdir -p desktop-checksums
           cd desktop-dist
+          fragment="../desktop-checksums/SHA256SUMS-$MATRIX_LABEL.partial"
           if command -v sha256sum >/dev/null; then
-            find . -type f -print0 | sort -z | xargs -0 sha256sum
+            hash=(sha256sum)
           else
-            find . -type f -exec shasum -a 256 {} +
-          fi | sed 's#  \./#  #' > "SHA256SUMS-$MATRIX_LABEL.partial"
+            hash=(shasum -a 256)
+          fi
+          find . -type f ! -name '*.partial' ! -name 'SHA256SUMS.txt' \
+            -exec "${hash[@]}" {} + | sed 's#  \./#  #' > "$fragment"
+          test -s "$fragment" || { echo '::error::No desktop assets to checksum'; exit 1; }
       - name: Upload packaged assets
         uses: actions/upload-artifact@v7
         with:
           name: desktop-assets-${{ matrix.label }}
-          path: desktop-dist
+          path: |
+            desktop-dist/
+            !desktop-dist/**/*.partial
+            !desktop-dist/**/SHA256SUMS.txt
+          if-no-files-found: error
           retention-days: 7
       - name: Upload checksum fragment
         uses: actions/upload-artifact@v7
         with:
           name: desktop-checksums-${{ matrix.label }}
-          path: desktop-dist/SHA256SUMS-${{ matrix.label }}.partial
+          path: desktop-checksums/SHA256SUMS-${{ matrix.label }}.partial
+          if-no-files-found: error
           retention-days: 7
 
   finalize:
@@ -163,15 +205,16 @@ jobs:
       id-token: write
       attestations: write
     steps:
-      - uses: actions/download-artifact@v8
-        env:
-          NODE_OPTIONS: --disable-warning=DEP0005
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # actionlint 1.7.12 rejects the newer $/ syntax; use the checked-out adapter.
+      - uses: ./.github/actions/download-artifact # zizmor: ignore[self-repository]
         with:
           pattern: desktop-assets-*
           path: release-assets
-      - uses: actions/download-artifact@v8
-        env:
-          NODE_OPTIONS: --disable-warning=DEP0005
+          merge-multiple: true
+      - uses: ./.github/actions/download-artifact # zizmor: ignore[self-repository]
         with:
           pattern: desktop-checksums-*
           path: checksums
@@ -184,7 +227,11 @@ jobs:
           RUN_ID: ${{ github.run_id }}
         run: |
           set -euo pipefail
+          for label in linux-x64 linux-arm64 macos-x64 macos-arm64 windows-x64 windows-arm64; do
+            test -s "checksums/SHA256SUMS-$label.partial"
+          done
           cat checksums/*.partial | sort -k2 > SHA256SUMS.txt
+          (cd release-assets && sha256sum --strict -c ../SHA256SUMS.txt)
           {
             echo 'Desktop build provenance'
             echo '========================'
@@ -195,6 +242,18 @@ jobs:
             echo "Attestation: verify each asset with gh attestation verify <file> --repo $REPOSITORY"
             echo "Run        : $SERVER_URL/$REPOSITORY/actions/runs/$RUN_ID"
           } > BUILD-PROVENANCE.txt
+      - name: Confirm the release tag still points to the audited revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ needs.resolve.outputs.tag }}
+          AUDITED_SHA: ${{ needs.resolve.outputs.sha }}
+        run: |
+          sha="$(gh api "repos/$REPO/commits/$TAG" --jq .sha)"
+          if [[ "$sha" != "$AUDITED_SHA" ]]; then
+            echo '::error::Release tag moved after the dependency audit'
+            exit 1
+          fi
       - name: Attest build provenance
         uses: actions/attest@v4
         with:
@@ -210,8 +269,10 @@ jobs:
           set -euo pipefail
           mapfile -d '' assets < <(find release-assets -type f ! -name '*.partial' -print0)
           [ ${#assets[@]} -gt 0 ] || { echo 'No release assets were downloaded' >&2; exit 1; }
-          gh release upload "$TAG" "${assets[@]}" SHA256SUMS.txt BUILD-PROVENANCE.txt \
+          gh release upload "$TAG" "${assets[@]}" SHA256SUMS.txt \
             --repo "$REPOSITORY" --clobber
+          # Never publish the completion marker alongside a partial upload.
+          gh release upload "$TAG" BUILD-PROVENANCE.txt --repo "$REPOSITORY" --clobber
 
   # Terminal status gate (issue #156): GitHub reports jobs killed by
   # timeout-minutes as cancelled. Observe every other job so a timeout becomes

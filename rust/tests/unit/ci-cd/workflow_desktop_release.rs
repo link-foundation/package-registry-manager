@@ -10,28 +10,28 @@ fn workflow() -> String {
 }
 
 #[test]
-fn download_artifact_v8_steps_suppress_only_the_reviewed_buffer_warning() {
+fn download_artifacts_verify_digests_without_the_deprecated_extractor() {
     let workflow = workflow();
-    let download_steps = workflow
-        .split("\n      - ")
-        .filter(|step| step.contains("uses: actions/download-artifact@v8"))
-        .collect::<Vec<_>>();
-
     assert_eq!(
-        download_steps.len(),
-        2,
-        "expected both desktop artifact download steps"
+        workflow
+            .matches("uses: ./.github/actions/download-artifact")
+            .count(),
+        2
     );
-    for step in download_steps {
-        assert!(
-            step.contains("env:\n          NODE_OPTIONS: --disable-warning=DEP0005"),
-            "every download-artifact v8 step must suppress only DEP0005"
-        );
-        assert!(
-            !step.contains("--no-warnings"),
-            "download steps must not hide unrelated Node.js warnings"
-        );
+    let adapter = fs::read_to_string(format!(
+        "{}/../.github/actions/download-artifact/action.yml",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .expect("download adapter should exist");
+    for step in adapter.split("uses: actions/download-artifact@").skip(1) {
+        assert!(step.contains("digest-mismatch: error"));
+        assert!(step.contains("skip-decompress: true"));
+        assert!(step.contains("NODE_OPTIONS: --throw-deprecation"));
     }
+    assert!(adapter.contains("uses: actions/download-artifact@"));
+    assert!(adapter.contains("scripts/extract_artifacts.py"));
+    assert!(workflow.contains("../desktop-checksums/SHA256SUMS-"));
+    assert!(workflow.contains("sha256sum --strict -c ../SHA256SUMS.txt"));
 }
 
 #[test]

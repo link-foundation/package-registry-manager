@@ -1494,11 +1494,12 @@ jobs:
       DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
       RELEASE_VERSION: ${{ needs.auto-release.outputs.release_version || needs.manual-release.outputs.release_version }}
     steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - name: Download digests
-        uses: actions/download-artifact@v8
-        env:
-          # Match desktop downloads until actions/download-artifact#484 is fixed.
-          NODE_OPTIONS: --disable-warning=DEP0005
+        # actionlint does not yet support the $/ shorthand for local actions.
+        uses: ./.github/actions/download-artifact # zizmor: ignore[self-repository]
         with:
           path: /tmp/digests
           pattern: docker-digest-*
