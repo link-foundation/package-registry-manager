@@ -114,6 +114,12 @@ test("Dependabot includes the harness, fixture trees and repository tooling", ()
       "utf8",
     ),
   );
+  for (const entry of updates) {
+    assert.ok(
+      entry.cooldown?.["default-days"] >= 7,
+      entry["package-ecosystem"],
+    );
+  }
   const rule = (name) =>
     updates.find((entry) => entry["package-ecosystem"] === name);
   for (const name of [

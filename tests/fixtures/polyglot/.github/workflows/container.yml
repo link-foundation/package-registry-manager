@@ -7,7 +7,7 @@ jobs:
       contents: read
       packages: write
     steps:
-      - uses: docker/build-push-action@v6
+      - uses: docker/build-push-action@v7.4.0
         with:
           push: true
           tags: |

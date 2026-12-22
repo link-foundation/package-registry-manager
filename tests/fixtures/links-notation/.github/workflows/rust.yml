@@ -61,7 +61,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        toolchain: [stable, "1.87.0"]
+        toolchain: [stable, "1.100.0"]
     concurrency:
       group: ci-rust-${{ github.ref }}-test-${{ matrix.toolchain }}
       cancel-in-progress: false
@@ -98,6 +98,6 @@ jobs:
       - name: Setup Rust below the MSRV
         uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: "1.86.0"
+          toolchain: "1.100.0"
       - name: Verify Cargo reports the required Rust version
         run: bash ../experiments/issue-334/check-msrv.sh
