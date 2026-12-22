@@ -1,5 +1,4 @@
 """Small offline checks for the release workflow and its shell helpers."""
-import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -23,6 +22,7 @@ class ReleaseChecks(unittest.TestCase):
     def resolve(self, **env):
         return self.invoke("rust/scripts/desktop-release-resolve.sh", "gh", """
 case "$1 $2" in
+  "api repos/example/project/actions/runs/42/jobs?per_page=100") echo "$RELEASE" ;;
   "api repos/example/project/tags?per_page=100") echo "$DIRECT" ;;
   "release view")
     if [[ "$*" == *" --json assets "* ]]; then
@@ -43,6 +43,11 @@ esac
         markers = "BUILD-PROVENANCE.txt\nSHA256SUMS.txt"
         self.assertIn("should_build=false", self.resolve(PARENT="abc", ASSETS=markers).stdout)
 
+    def test_checks_only_dispatch_cannot_publish(self):
+        dispatch = dict(UPSTREAM_EVENT="workflow_dispatch", UPSTREAM_ID="42", PARENT="abc")
+        self.assertIn("should_build=false", self.resolve(RELEASE="skipped", **dispatch).stdout)
+        self.assertIn("should_build=true", self.resolve(RELEASE="success", **dispatch).stdout)
+
     def test_checkout_and_publication_conditions(self):
         workflow = (ROOT / ".github/workflows/release.yml").read_text()
         self.assertIn("- checks-only", workflow)
@@ -50,6 +55,9 @@ esac
         self.assertIn("ref: refs/tags/rust_v${{ env.RELEASE_VERSION }}", workflow)
         desktop = (ROOT / ".github/workflows/desktop-release.yml").read_text()
         self.assertIn("branches: [main]", desktop)
+        for job in ("build", "finalize"):
+            condition = desktop.split(f"  {job}:\n")[1].split("    steps:")[0]
+            self.assertIn("needs.resolve.result == 'success'", condition)
         self.assertIn("github.event.workflow_run.event == 'push'", desktop)
         self.assertIn("github.event.workflow_run.head_repository.full_name == github.repository", desktop)
 

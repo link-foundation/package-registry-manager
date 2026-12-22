@@ -11,6 +11,16 @@ SHOULD_BUILD=true
 
 if [ "$EVENT" = workflow_run ]; then
   : "${HEAD_SHA:?WORKFLOW_RUN_HEAD_SHA is required}"
+  if [ "${UPSTREAM_EVENT:-}" = workflow_dispatch ]; then
+    # Checks-only and changelog dispatches must never publish an existing tag.
+    released="$(gh api "repos/$REPO/actions/runs/${UPSTREAM_ID:?}/jobs?per_page=100" --paginate \
+      --jq '.jobs[] | select(.name == "Instant Release") | .conclusion')"
+    if [ "$released" != success ]; then
+      echo "::notice::Skipping desktop publication because no instant release succeeded."
+      echo "should_build=false" >> "${GITHUB_OUTPUT:-/dev/stdout}"
+      exit 0
+    fi
+  fi
   # Read all pages before filtering so a transport error cannot look like a
   # missing tag. Accept legacy single-language tags and the monorepo prefix.
   tags="$(gh api "repos/$REPO/tags?per_page=100" --paginate \

@@ -32,6 +32,9 @@ jobs:
       group: desktop-${{ (github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.ref) || (github.event_name == 'push' && github.sha) || github.run_id }}-resolve
       cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' }}
     name: Resolve release
+    permissions:
+      contents: read
+      actions: read
     if: |
       vars.DESKTOP_RELEASE_ENABLED == 'true' && (
         github.event_name == 'workflow_dispatch' || (
@@ -58,6 +61,8 @@ jobs:
           EVENT: ${{ github.event_name }}
           INPUT_TAG: ${{ inputs.tag }}
           REPO: ${{ github.repository }}
+          UPSTREAM_EVENT: ${{ github.event.workflow_run.event }}
+          UPSTREAM_ID: ${{ github.event.workflow_run.id }}
           WORKFLOW_RUN_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
         run: bash rust/scripts/desktop-release-resolve.sh
 
@@ -99,7 +104,11 @@ jobs:
       cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' }}
     name: Build ${{ matrix.label }}
     needs: resolve
-    if: ${{ !cancelled() && ((github.event_name == 'pull_request' && !github.event.pull_request.draft) || needs.resolve.outputs.should_build == 'true') }}
+    if: |
+      !cancelled() && (
+        (github.event_name == 'pull_request' && !github.event.pull_request.draft) ||
+        (needs.resolve.result == 'success' && needs.resolve.outputs.should_build == 'true' && needs.resolve.outputs.sha != '')
+      )
     strategy:
       fail-fast: false
       matrix:
@@ -197,7 +206,10 @@ jobs:
       queue: max
     name: Publish checksums and provenance
     needs: [resolve, build]
-    if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.build.result == 'success' && needs.resolve.outputs.should_build == 'true' }}
+    if: |
+      !cancelled() && github.event_name != 'pull_request' &&
+      needs.resolve.result == 'success' && needs.resolve.outputs.should_build == 'true' &&
+      needs.build.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
