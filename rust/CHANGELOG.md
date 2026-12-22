@@ -89,6 +89,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 
 
+
+## [0.29.0] - 2026-12-22
+
+### Added
+
+- Share a dedicated Chromium window across checkouts and commands with `--keep-browser-open` and verify crates.io settings with `--verify-publishers`.
+
+### Fixed
+
+- Block unsafe registry setup and distinguish publisher settings from release provenance.
+- Keep Firefox automation through geckodriver without the obsolete cookie dependency.
+
+### Fixed
+
+- Verify npm publishers through browser approval, reuse recent successful attachments and distinguish configuration from release provenance.
+- Detect npm script publishing and grouped crates.io token fallbacks without recommending a token for OIDC-only jobs.
+- Retry transient crates.io settings reads, explain sign-in failures and keep credential probe details behind verbose output.
+
 ## [0.28.0] - 2026-12-20
 
 ### Fixed
