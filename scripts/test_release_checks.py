@@ -53,6 +53,13 @@ esac
         self.assertIn("github.event.workflow_run.event == 'push'", desktop)
         self.assertIn("github.event.workflow_run.head_repository.full_name == github.repository", desktop)
 
+    def test_audit_reads_only_data_from_the_release_revision(self):
+        desktop = (ROOT / ".github/workflows/desktop-release.yml").read_text()
+        resolver = desktop.split("  build:\n")[0]
+        self.assertEqual(resolver.count("uses: actions/checkout"), 1)
+        self.assertIn("contents/rust/Cargo.lock?ref=$SHA", resolver)
+        self.assertLess(resolver.index("Install cargo-audit"), resolver.index("contents/rust/"))
+
     def test_ready_matrix_keeps_all_platforms(self):
         release = (ROOT / ".github/workflows/release.yml").read_text()
         self.assertIn("ready_for_review", release)

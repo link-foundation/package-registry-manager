@@ -73,15 +73,6 @@ jobs:
           [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
           printf 'sha=%s\n' "$sha" >> "$GITHUB_OUTPUT"
 
-      - name: Check out the release lockfile
-        if: steps.release.outputs.should_build == 'true'
-        uses: actions/checkout@v7
-        with:
-          ref: ${{ steps.revision.outputs.sha }}
-          path: audited
-          persist-credentials: false
-          sparse-checkout: rust/Cargo.lock
-          sparse-checkout-cone-mode: false
       - name: Install cargo-audit
         if: steps.release.outputs.should_build == 'true'
         uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
@@ -89,8 +80,18 @@ jobs:
           tool: cargo-audit@0.23.0
       - name: Audit the release before packaging
         if: steps.release.outputs.should_build == 'true'
-        working-directory: audited
-        run: bash ../scripts/audit-cargo-lock.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ steps.revision.outputs.sha }}
+        run: |
+          # Keep the trusted audit script and fetch only data for the exact tag.
+          # Checking out another revision before installing tools can taint caches.
+          directory="$(mktemp -d)"
+          mkdir "$directory/rust"
+          gh api -H 'Accept: application/vnd.github.raw+json' \
+            "repos/$GITHUB_REPOSITORY/contents/rust/Cargo.lock?ref=$SHA" > "$directory/rust/Cargo.lock"
+          cd "$directory"
+          bash "$GITHUB_WORKSPACE/scripts/audit-cargo-lock.sh"
 
   build:
     concurrency:
