@@ -178,7 +178,9 @@ test("Kotlin/JS locks its test runner and security resolutions", () => {
   );
   const read = (file) => readFileSync(new URL(file, root), "utf8");
   const build = read("build.gradle.kts");
-  const lock = read("kotlin-js-store/yarn.lock").split("\n\n");
+  const lock = read("kotlin-js-store/yarn.lock")
+    .replaceAll("\r\n", "\n")
+    .split("\n\n");
   const mocha = build.match(/versions\.mocha\.version = "([^"]+)"/)[1];
   assert.ok(
     lock.some((entry) =>
