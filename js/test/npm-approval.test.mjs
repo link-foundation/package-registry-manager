@@ -357,10 +357,12 @@ test("a Cloudflare human check is reported and pauses the deadline", async () =>
   ]);
 });
 
-test("clicks the security key again after the Mac is unlocked", async () => {
+test("clicks the security key again after the Mac is unlocked", async (t) => {
   const clicks = [];
+  // Both lock transitions occur in one clock tick. Expire on the next poll.
   const locks = [false, true, false];
-  let reads = 0;
+  let now = 0;
+  t.mock.method(Date, "now", () => now);
   const page = {
     evaluate: async () => ({
       url: "https://www.npmjs.com/auth/cli/x",
@@ -374,7 +376,12 @@ test("clicks the security key again after the Mac is unlocked", async () => {
   const outcome = await watchNpmApproval(page, {
     pollIntervalMs: 1,
     timeoutMs: 60,
-    locked: async () => locks[Math.min(reads++, locks.length - 1)] ?? false,
+    locked: async () => {
+      if (!locks.length) {
+        now += 60;
+      }
+      return locks.shift() ?? false;
+    },
     focus: async () => {},
     log: (message) => messages.push(message),
   });
