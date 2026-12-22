@@ -32,7 +32,7 @@ def write(name, rows):
 
 def pipeline(path):
     return bool(re.match(
-        r"^(?:\.github/|(?:rust/|js/)?scripts/|\.pre-commit|\.secretlint|\.lychee|"
+        r"^(?:\.github/|(?:rust/|js/)?scripts/|\.pre-commit|\.secretlint|\.lychee|lychee\.toml|"
         r"\.cargo/|\.husky/|\.githooks/|\.changeset/|Dockerfile|Makefile|"
         r"(?:rust/|js/)?(?:Cargo\.(?:toml|lock)|package(?:-lock)?\.json|pyproject.toml|uv.lock)$)",
         path))
