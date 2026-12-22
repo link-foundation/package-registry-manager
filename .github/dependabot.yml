@@ -54,56 +54,76 @@ updates:
       - /tests/fixtures/**
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
 
   - package-ecosystem: nuget
     directories:
       - /tests/fixtures/**
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
 
   - package-ecosystem: dotnet-sdk
     directories:
       - /tests/fixtures/**
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
 
   - package-ecosystem: maven
     directories:
       - /tests/fixtures/**
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
 
   - package-ecosystem: gradle
     directories:
       - /tests/fixtures/**
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
 
   - package-ecosystem: gomod
     directories:
       - /tests/fixtures/**
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
 
   - package-ecosystem: composer
     directories:
       - /tests/fixtures/**
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
 
   - package-ecosystem: swift
     directories:
       - /tests/fixtures/**
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
 
   - package-ecosystem: docker
     directories:
       - /tests/fixtures/**
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
 
   - package-ecosystem: pre-commit
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
