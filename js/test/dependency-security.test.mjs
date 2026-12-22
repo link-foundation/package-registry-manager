@@ -144,3 +144,29 @@ test("Dependabot includes the harness, fixture trees and repository tooling", ()
     assert.equal(rule(name).directory, "/");
   }
 });
+
+test("fixture workflows exercise the Go and Swift manifest floors", () => {
+  const root = new URL("../../tests/fixtures/links-notation/", import.meta.url);
+  const read = (file) => readFileSync(new URL(file, root), "utf8");
+  const jobs = (name) => parse(read(`.github/workflows/${name}.yml`)).jobs;
+
+  const go = read("go/go.mod").match(/^go (\S+)/m)[1];
+  const goJobs = jobs("go");
+  assert.deepEqual(goJobs.test.strategy.matrix.go, [go, "stable"]);
+  assert.ok(goJobs.lint.steps.some((step) => step.with?.["go-version"] === go));
+
+  const swift = read("Package.swift").match(
+    /^\/\/ swift-tools-version:([\d.]+)/,
+  )[1];
+  const swiftJobs = jobs("swift");
+  const images = swiftJobs.test.strategy.matrix.include
+    .map(({ image }) => image)
+    .filter(Boolean);
+  assert.equal(images.length, 2);
+  assert.ok(images.includes(swiftJobs.lint.container.image));
+  assert.ok(images.some((image) => image.startsWith(`swift:${swift}.0-`)));
+  for (const image of images) {
+    assert.ok(image.startsWith(`swift:${swift}.`));
+    assert.match(image, /@sha256:[a-f0-9]{64}$/);
+  }
+});
