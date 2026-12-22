@@ -58,8 +58,8 @@
   },
   "overrides": {
     "better-sqlite3": "13.2.0",
-    "@peggyjs/from-mem": {
-      "semver": "7.8.6"
+    "meta-language": {
+      "peggy": "5.1.1"
     }
   }
 }
