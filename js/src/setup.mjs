@@ -1,11 +1,6 @@
 import { rememberPublisher } from "./npm-settings.mjs";
 import { SetupBrowserSession } from "./setup-browser.mjs";
-import {
-  recordPack,
-  reportPackWarnings,
-  binEntries,
-  readManifest,
-} from "./pack-review.mjs";
+import { recordPack, reportPackWarnings } from "./pack-review.mjs";
 export {
   packedEntry,
   packWarnings,
@@ -20,6 +15,7 @@ import { createInterface } from "node:readline/promises";
 import { stdin, stdout, stderr } from "node:process";
 
 import { registerCleanup } from "./cleanup.mjs";
+import { verifyBins } from "./verify-bins.mjs";
 import { exec } from "./exec.mjs";
 import { dispatchInputArgs } from "./workflow-inputs.mjs";
 
@@ -525,67 +521,12 @@ export class SetupSession extends SetupBrowserSession {
 
   async verifyBins() {
     const pack = this.plan.steps.find((item) => item.id === "pack");
-    const source = await readManifest(
-      path.join(this.cwd(pack), "package.json"),
+    return verifyBins(
+      this.cwd(pack),
+      this.values.pack_destination,
+      this.plan.package.name,
+      this.options.verbose,
     );
-    const prefix = path.join(this.values.pack_destination, "install");
-    const root = path.join(
-      prefix,
-      "node_modules",
-      ...this.plan.package.name.split("/"),
-    );
-    // npm extracts the tarball's package/package.json unchanged.
-    const packed = await readManifest(path.join(root, "package.json"));
-    const removed = Object.keys(binEntries(source)).filter(
-      (name) => !(name in binEntries(packed)),
-    );
-    if (removed.length > 0) {
-      throw new Error(
-        `the packed package.json has no bin ${removed.join(", ")}; npm removed it while packing, so correct the bin entries in package.json before the first publish`,
-      );
-    }
-    const bins = Object.entries(binEntries(packed));
-    if (bins.length === 0) {
-      console.log("  The package has no bin entries.");
-    }
-    for (const [name, file] of bins) {
-      // Windows links bins as .cmd shims, which cannot run without a shell.
-      const command =
-        process.platform === "win32"
-          ? { program: "node", args: [path.join(root, file), "--version"] }
-          : {
-              program: path.join(prefix, "node_modules", ".bin", name),
-              args: ["--version"],
-            };
-      if (this.options.verbose) {
-        console.error(`+ (cd ${prefix} && ${render(command)})`);
-      }
-      const result = await exec(command.program, command.args, {
-        cwd: prefix,
-        capture: true,
-        mirror: this.options.verbose,
-        stdin: "ignore",
-      });
-      if (result.code !== 0) {
-        if (!this.options.verbose) {
-          stdout.write(String(result.stdout ?? ""));
-          process.stderr.write(String(result.stderr ?? ""));
-        }
-        throw new Error(
-          `bin ${name} (${file}) exited with status ${result.code} when run with --version from the installed tarball`,
-        );
-      }
-      // A bin whose entry point never runs exits 0 without output.
-      const output =
-        String(result.stdout ?? "").trim() ||
-        String(result.stderr ?? "").trim();
-      if (!output) {
-        throw new Error(
-          `bin ${name} (${file}) printed nothing when run with --version from the installed tarball; make sure it runs when started through the node_modules/.bin symlink`,
-        );
-      }
-      console.log(`  ${name} --version: ${output.split("\n")[0]}`);
-    }
   }
 
   /** Deletes each leftover token secret, with one confirmation each. */

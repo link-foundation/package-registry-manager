@@ -15,7 +15,7 @@ use crate::npm_package::{
 use crate::pages::{pages_change_warning, report_pages, PagesState, PAGES_CHANGES};
 use crate::plan::package_directory;
 use crate::prerequisites::two_factor_mode;
-use crate::registry_state::{npm_trusted, truthy, Endpoints, Lookup, RegistryClient};
+use crate::registry_state::{Endpoints, RegistryClient};
 use crate::tokens::{
     cargo_home, read_cargo_token, report_token_secrets, TokenState, CRATES_TOKENS_URL,
 };
@@ -771,35 +771,6 @@ impl<'a> Session<'a> {
             _ => {}
         }
         Ok(())
-    }
-
-    async fn wait(&mut self, step: &SetupStep) -> Result<()> {
-        let url = self.expand_text(step.url.as_deref().unwrap_or_default());
-        let deadline = Instant::now() + self.options.wait_timeout;
-        loop {
-            if let Lookup::Found(document) = self.client.get_json(&url).await {
-                if truthy(&document)
-                    && (step.id != "confirm-provenance" || self.is_trusted_release(&document))
-                {
-                    if step.id == "confirm-provenance" {
-                        self.conditions.insert("oidc-release-verified");
-                    }
-                    println!("  {url} is ready");
-                    return Ok(());
-                }
-            }
-            if Instant::now() > deadline {
-                bail!("timed out waiting for {url}");
-            }
-            tokio::time::sleep(self.options.poll_interval).await;
-        }
-    }
-
-    fn is_trusted_release(&self, document: &Value) -> bool {
-        npm_trusted(document)
-            && truthy(&document["dist"]["attestations"])
-            && document["version"].as_str()
-                != self.values.get("previous_version").map(String::as_str)
     }
 
     async fn browser_step(&mut self, step: &SetupStep) -> Result<()> {
