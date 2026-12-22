@@ -43,6 +43,11 @@ The timing comparison in issue 316 requires its original pre-fix control.
   opens an in-memory database from the nested browser package.
 - [Peggy 5.1.1](https://github.com/link-foundation/meta-language/issues/197#issuecomment-7946162742)
   brings from-mem 4 and its maintained semver range. This removes the semver override.
+- Run `python3 experiments/audit-fixture-npm.py` to resolve and audit the eight
+  npm fixtures with dependencies in temporary directories. The two archived
+  artifact manifests use the dependencies of the [Links Notation search implementation](https://github.com/link-foundation/links-notation/blob/main/dev/log/issues/377/pulls/378/templates/js/.github/actions/artifact-transport/glob.mjs).
+  Its [five file discovery tests](https://github.com/link-foundation/links-notation/blob/main/experiments/issue-405/artifact-files.test.mjs)
+  passed against the updated versions in a separate checkout of the relevant files.
 - Rust scripts use ureq 3 headers, status codes and body readers. The throttling
   experiment serves HTTP 429 on loopback and checks that publication remains unknown.
   [WebDriver still requires cookie 0.16](https://github.com/jonhoo/fantoccini/issues/335#issuecomment-7946169882),
@@ -408,7 +413,7 @@ The timing comparison in issue 316 requires its original pre-fix control.
 |---|---|---|---|---|
 | @actions/artifact | 6.3.1 | 6.3.1 | 6.3.1 |  |
 | @actions/core | 3.0.1 | 3.0.1 | 3.0.1 |  |
-| @actions/glob | 0.7.0 | 0.7.0 | 0.7.0 |  |
+| @actions/glob | 0.7.0 | — | 0.7.0 | Follow the [artifact template migration](https://github.com/actions/toolkit/issues/2564#issuecomment-6865793053) to glob and glob-parent. The removed matchOne API prevents a direct minimatch override. |
 | @bazel/runfiles | 6.5.0 | 6.5.0 | 6.5.0 |  |
 | @cacheable/memory | 2.2.0 | 2.2.2 | 2.2.2 |  |
 | @cacheable/utils | 2.5.0 | 2.5.2 | 2.5.2 |  |
@@ -489,7 +494,7 @@ The timing comparison in issue 316 requires its original pre-fix control.
 | get-stream | 9.0.1 | 9.0.1 | 9.0.1 |  |
 | gifenc | 1.0.3 | 1.0.3 | 1.0.3 |  |
 | glob | 13.0.6 | 15.0.9 | 15.0.9 |  |
-| glob-parent | 6.0.2 | 6.0.2 | 7.0.0 | Required by eslint ^6.0.2 |
+| glob-parent | 6.0.2 | 6.0.2, 7.0.0 | 7.0.0 | ESLint requires ^6.0.2. The templates override the [7.0.0 minimatch pin](https://github.com/gulpjs/glob-parent/issues/92) to clear the audit. |
 | globals | 17.13.0 | 17.15.1 | 17.15.1 |  |
 | gpt-tokenizer | ^4.1.0 | ^4.1.2 | 4.1.2 |  |
 | hashery | 1.5.1 | 1.5.1, 3.0.6 | 4.0.0 | Required by @cacheable/utils ^3.0.2, @keyv/bigmap ^1.4.0 |

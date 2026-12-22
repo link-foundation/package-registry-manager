@@ -99,5 +99,10 @@
   },
   "allowScripts": {
     "node-pty": false
+  },
+  "overrides": {
+    "meta-language": {
+      "peggy": "5.1.1"
+    }
   }
 }

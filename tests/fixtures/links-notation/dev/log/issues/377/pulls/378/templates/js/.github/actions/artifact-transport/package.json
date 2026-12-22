@@ -5,9 +5,10 @@
   "dependencies": {
     "@actions/artifact": "6.3.1",
     "@actions/core": "3.0.1",
-    "@actions/glob": "0.7.0",
     "@zip.js/zip.js": "2.28.0",
-    "punycode": "2.3.1"
+    "punycode": "2.3.1",
+    "glob": "15.0.9",
+    "glob-parent": "7.0.0"
   },
   "overrides": {
     "archiver-utils": {
@@ -15,6 +16,9 @@
     },
     "@actions/artifact": {
       "unzip-stream": "0.4.0"
+    },
+    "glob-parent": {
+      "minimatch": "11.0.21"
     }
   }
 }

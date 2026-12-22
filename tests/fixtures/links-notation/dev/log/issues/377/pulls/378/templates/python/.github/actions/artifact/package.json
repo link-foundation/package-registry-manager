@@ -9,7 +9,8 @@
   "dependencies": {
     "@actions/artifact": "6.3.1",
     "@actions/core": "3.0.1",
-    "@actions/glob": "0.7.0"
+    "glob": "15.0.9",
+    "glob-parent": "7.0.0"
   },
   "devDependencies": {
     "@vercel/ncc": "0.45.1"
@@ -17,6 +18,9 @@
   "overrides": {
     "archiver-utils": {
       "glob": "15.0.9"
+    },
+    "glob-parent": {
+      "minimatch": "11.0.21"
     }
   }
 }
