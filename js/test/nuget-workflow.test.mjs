@@ -38,6 +38,7 @@ test("NuGet jobs build once and use official OIDC with a custom existing fallbac
     [],
     "ci.yml",
   );
+  assert.ok(contents.includes("dotnet-version: '11.0.x'"));
   assert.match(
     contents,
     /NuGet\/login@8d196754b4036150537f80ac539e15c2f1028841/,

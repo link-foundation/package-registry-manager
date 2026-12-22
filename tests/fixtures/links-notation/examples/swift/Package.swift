@@ -1,4 +1,4 @@
-// swift-tools-version:5.9
+// swift-tools-version:6.4
 // A package that depends on Links Notation the way a downstream project does.
 // It points at this checkout; a real project names the repository instead:
 //

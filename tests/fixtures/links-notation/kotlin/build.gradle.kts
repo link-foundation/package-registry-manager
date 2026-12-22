@@ -4,10 +4,10 @@ import groovy.json.JsonSlurper
 // link-foundation/links-notation. No runtime dependencies.
 
 plugins {
-    kotlin("multiplatform") version "2.4.21"
-    id("com.android.kotlin.multiplatform.library") version "9.5.0" apply false
+    kotlin("multiplatform") version "2.5.0"
+    id("com.android.kotlin.multiplatform.library") version "9.5.3" apply false
     id("com.vanniktech.maven.publish") version "0.37.0"
-    id("org.jlleitschuh.gradle.ktlint") version "14.2.0"
+    id("org.jlleitschuh.gradle.ktlint") version "15.0.1"
 }
 
 group = "io.github.link-foundation"
@@ -237,28 +237,18 @@ kotlin {
     }
 }
 
-// Mocha 11.7.6, the test runner the Kotlin/JS plugin installs for jsNodeTest,
-// asks for serialize-javascript ^6.0.2, which GHSA-5c6j-r48x-rmvq (high
-// severity, fixed in 7.0.3) reports, so the dependency review of every pull
-// request failed on kotlin-js-store/yarn.lock. Mocha 12 itself moved to ^7.1.1;
-// the 7.x line keeps the same CommonJS entry point. It is a test-only
-// dependency: the published library has no npm dependencies.
-//
-// Mocha's diff ^7.0.0, glob ^10.4.5 and minimatch ^9.0.5 are raised the same
-// way (issue #377): GHSA-73rr-hh4g-fpgx (diff, fixed in 8.0.3),
-// GHSA-3g3m-2fjr-6pw4 (glob, fixed in 14.0.2) and GHSA-g3hv-75wg-m249
-// (minimatch, fixed in 11.0.1). Dependabot cannot raise them: this lockfile
-// has no package.json beside it, so its updates abort with "package.json not
-// found". scripts/ci/audit-yarn-lock.mjs audits it in security.yml instead.
-// After changing a resolution, run `./gradlew rootPackageJson --rerun
-// kotlinUpgradeYarnLock`: rootPackageJson stays up to date when only its
-// resolutions change, and a plain kotlinUpgradeYarnLock keeps the old lock.
+// kotlin-web-helpers 3.5.4 calls Base as a function. Mocha 12 made it a
+// class, preventing test discovery (Kotlin/kotlin-web-helpers#19, KT-90719).
+// Keep the newest compatible runner and update its affected dependencies.
+plugins.withType<org.jetbrains.kotlin.gradle.targets.js.nodejs.NodeJsRootPlugin> {
+    the<org.jetbrains.kotlin.gradle.targets.js.nodejs.NodeJsRootExtension>().versions.mocha.version = "11.8.2"
+}
 plugins.withType<org.jetbrains.kotlin.gradle.targets.js.yarn.YarnPlugin> {
     the<org.jetbrains.kotlin.gradle.targets.js.yarn.YarnRootExtension>().apply {
-        resolution("serialize-javascript", "^7.1.4")
-        resolution("diff", "^8.0.3")
-        resolution("glob", "^14.0.2")
-        resolution("minimatch", "^11.0.4")
+        resolution("serialize-javascript", "^7.1.6")
+        resolution("diff", "^9.0.0")
+        resolution("glob", "^15.0.9")
+        resolution("minimatch", "^11.0.21")
     }
 }
 
@@ -314,7 +304,7 @@ mavenPublishing {
 }
 
 ktlint {
-    version.set("1.8.0")
+    version.set("2.0.0")
     filter {
         // The generated parity fixtures are not hand formatted.
         exclude { it.file.path.contains("/build/generated/") }

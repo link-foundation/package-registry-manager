@@ -143,5 +143,6 @@ export async function waitForScreenUnlock({
     log("Screen unlocked; continuing.");
     await focus?.();
   }
-  return Date.now() - lockedAt;
+  // Zero signals that the screen never locked, even on a coarse clock.
+  return Math.max(1, Date.now() - lockedAt);
 }

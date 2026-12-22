@@ -79,7 +79,7 @@ fn job(
         "      run:".into(),
         format!("        working-directory: {}", quote(directory)),
         "    steps:".into(),
-        "      - uses: actions/checkout@v6".into(),
+        "      - uses: actions/checkout@v7".into(),
         "        with:".into(),
         "          persist-credentials: false".into(),
     ]);
@@ -88,10 +88,10 @@ fn job(
     }
     let mut steps: Vec<String> = match package.registry {
         Registry::Npm => [
-            "      - uses: actions/setup-node@v6",
+            "      - uses: actions/setup-node@v7",
             "        with:",
-            "          node-version: '22'",
-            "      - run: npm install --global npm@^11",
+            "          node-version: '26.15.1'",
+            "      - run: npm install --global npm@^12.2.3",
             "      - run: npm install",
             "      - run: npm run build --if-present",
             "      - run: npm publish --provenance --access public",
@@ -102,7 +102,7 @@ fn job(
         .collect(),
         Registry::CratesIo => [
             "      - uses: dtolnay/rust-toolchain@stable",
-            "      - uses: rust-lang/crates-io-auth-action@c6f97d42243bad5fab37ca0427f495c86d5b1a18 # v1.0.5",
+            "      - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6",
             "        continue-on-error: true",
             "        if: steps.version-check.outputs.publish == 'true'",
             "        id: auth",
@@ -116,7 +116,7 @@ fn job(
         .collect(),
         Registry::NuGet => crate::nuget_workflow::steps(package)?,
         Registry::PyPi => vec![
-            "      - uses: actions/setup-python@v6".into(),
+            "      - uses: actions/setup-python@v7".into(),
             "        with:".into(),
             if package.manifest.ends_with("pyproject.toml") && package.requires_python.is_some() {
                 format!(

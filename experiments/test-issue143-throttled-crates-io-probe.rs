@@ -15,7 +15,7 @@
 //!
 //! ```cargo
 //! [dependencies]
-//! ureq = "2"
+//! ureq = "3.6.0"
 //! ```
 
 use std::io::{BufRead, BufReader, Write};
@@ -25,11 +25,11 @@ use std::thread;
 /// The behaviour before the fix, copied verbatim from `wait-for-crate.rs`.
 fn crate_version_exists_old(url: &str) -> bool {
     match ureq::get(url)
-        .set("User-Agent", "rust-script-wait-for-crate")
+        .header("User-Agent", "rust-script-wait-for-crate")
         .call()
     {
-        Ok(response) => response.status() == 200,
-        Err(ureq::Error::Status(404, _)) => false,
+        Ok(response) => response.status().as_u16() == 200,
+        Err(ureq::Error::StatusCode(404)) => false,
         Err(e) => {
             eprintln!("Warning: Could not check crates.io: {}", e);
             false
@@ -53,11 +53,11 @@ fn crate_version_visibility_new(url: &str) -> Visibility {
     };
 
     match ureq::get(url)
-        .set("User-Agent", "rust-script-wait-for-crate")
+        .header("User-Agent", "rust-script-wait-for-crate")
         .call()
     {
-        Ok(response) => classify(response.status()),
-        Err(ureq::Error::Status(status, _)) => classify(status),
+        Ok(response) => classify(response.status().as_u16()),
+        Err(ureq::Error::StatusCode(status)) => classify(status),
         Err(e) => Visibility::Unknown(format!("crates.io API request failed: {}", e)),
     }
 }

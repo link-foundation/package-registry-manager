@@ -103,7 +103,7 @@ test("installed gh-manager library accepts repository scopes and verifies org-re
   assert.ok(!JSON.stringify(result).includes("private-value"));
 });
 
-test("installed gh-manager 1.5.0 encrypts a Central pair and exposes actual expiry to health", async () => {
+test("installed gh-manager 1.5.1 encrypts a Central pair and exposes actual expiry to health", async () => {
   await sodium.ready;
   const keys = sodium.crypto_box_keypair();
   const secrets = new Map();

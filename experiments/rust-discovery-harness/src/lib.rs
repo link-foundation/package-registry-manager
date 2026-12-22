@@ -1,17 +1,36 @@
-#[path = "../../../rust/src/containers.rs"]
-pub mod containers;
-#[path = "../../../rust/src/discovery.rs"]
-pub mod discovery;
-#[path = "../../../rust/src/model.rs"]
-pub mod model;
-#[path = "../../../rust/src/publishers.rs"]
-pub mod publishers;
-#[path = "../../../rust/src/skips.rs"]
-pub mod skips;
-#[path = "../../../rust/src/tokens.rs"]
-pub mod tokens;
-#[path = "../../../rust/src/workflows.rs"]
-pub mod workflows;
+// Resolve nested modules relative to the same directory as the main crate.
+#[path = "../../../rust/src"]
+mod modules {
+    pub mod audit_config;
+    pub mod audit_discovery;
+    pub mod containers;
+    pub mod credential_cycle;
+    pub mod credential_requirements;
+    pub mod discovery;
+    pub mod gradle_distribution;
+    pub mod identity_conflicts;
+    pub mod model;
+    pub mod package_coverage;
+    pub mod pages;
+    pub mod publishers;
+    #[cfg_attr(not(test), expect(dead_code, reason = "policy is tested directly"))]
+    pub mod publishing_state;
+    #[expect(
+        dead_code,
+        reason = "publisher settings are verified outside discovery"
+    )]
+    pub mod repository_identity;
+    pub mod skips;
+    pub mod source_code;
+    pub mod swift_distribution;
+    pub mod timestamps;
+    pub mod tokens;
+    pub mod workflows;
+}
+pub use modules::*;
 
 pub use discovery::{inspect_repository, inspect_repository_with, InspectOptions};
-pub use model::{Inspection, Package, Registry, Skipped};
+pub use model::{
+    Inspection, Package, PlanMode, Registry, RepositoryInfo, SetupPlan, SetupStep, Skipped,
+    StepKind,
+};

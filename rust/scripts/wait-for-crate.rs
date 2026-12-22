@@ -30,8 +30,8 @@
 //! standalone-script = []
 //!
 //! [dependencies]
-//! regex = "1"
-//! ureq = "2"
+//! regex = "1.13.2"
+//! ureq = "3.6.0"
 //! ```
 
 // `rust-script --test` builds this file as a test harness, where `main` is not
@@ -225,16 +225,16 @@ fn failure_message(
 #[cfg(any(not(test), feature = "standalone-script"))]
 fn check_index(crate_name: &str, version: &str) -> Visibility {
     match ureq::get(&index_url(crate_name))
-        .set("User-Agent", USER_AGENT)
-        .set("Cache-Control", CACHE_CONTROL)
+        .header("User-Agent", USER_AGENT)
+        .header("Cache-Control", CACHE_CONTROL)
         .call()
     {
         Ok(response) => {
-            let status = response.status();
-            let body = response.into_string().unwrap_or_default();
+            let status = response.status().as_u16();
+            let body = response.into_body().read_to_string().unwrap_or_default();
             classify_index_response(status, &body, version)
         }
-        Err(ureq::Error::Status(status, _)) => classify_index_response(status, "", version),
+        Err(ureq::Error::StatusCode(status)) => classify_index_response(status, "", version),
         Err(e) => Visibility::Unknown(format!("index.crates.io request failed: {}", e)),
     }
 }
@@ -242,12 +242,12 @@ fn check_index(crate_name: &str, version: &str) -> Visibility {
 #[cfg(any(not(test), feature = "standalone-script"))]
 fn check_api(crate_name: &str, version: &str) -> Visibility {
     match ureq::get(&api_url(crate_name, version))
-        .set("User-Agent", USER_AGENT)
-        .set("Cache-Control", CACHE_CONTROL)
+        .header("User-Agent", USER_AGENT)
+        .header("Cache-Control", CACHE_CONTROL)
         .call()
     {
-        Ok(response) => classify_api_status(response.status()),
-        Err(ureq::Error::Status(status, _)) => classify_api_status(status),
+        Ok(response) => classify_api_status(response.status().as_u16()),
+        Err(ureq::Error::StatusCode(status)) => classify_api_status(status),
         Err(e) => Visibility::Unknown(format!("crates.io API request failed: {}", e)),
     }
 }

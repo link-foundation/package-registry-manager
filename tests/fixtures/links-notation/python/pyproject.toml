@@ -30,7 +30,7 @@ dependencies = []
 
 [project.optional-dependencies]
 test = ["pytest>=9.2.0", "pytest-timeout>=2.4.0"]
-lint = ["black>=26.10.1", "isort>=9.0.2", "flake8>=7.5.0"]
+lint = ["black>=26.12.0", "isort>=9.0.2", "flake8>=7.5.0"]
 dev = ["links-notation[test,lint]"]
 
 [project.urls]

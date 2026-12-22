@@ -36,9 +36,9 @@ jobs:
           persist-credentials: false
           submodules: true
       - name: Setup Go
-        uses: actions/setup-go@v7.0.0
+        uses: actions/setup-go@v7.1.0
         with:
-          go-version: "1.27"
+          go-version: "1.27.5"
           # This module has no dependencies: go/go.sum does not exist and
           # go.mod has no require block. Pointing the dependency cache at a
           # file that is not there made setup-go emit "Restore cache failed:
@@ -69,8 +69,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The go.mod floor (the oldest maintained release) and the newest.
-        go: ["1.26", "1.27"]
+        # Test the go.mod floor and the latest stable toolchain.
+        go: ["1.27.5", "stable"]
     concurrency:
       group: ci-go-${{ github.ref }}-test-${{ matrix.go }}
       cancel-in-progress: false
@@ -84,7 +84,7 @@ jobs:
           persist-credentials: false
           submodules: true
       - name: Setup Go
-        uses: actions/setup-go@v7.0.0
+        uses: actions/setup-go@v7.1.0
         with:
           go-version: ${{ matrix.go }}
           # This module has no dependencies: go/go.sum does not exist and

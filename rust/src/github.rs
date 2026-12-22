@@ -4,8 +4,8 @@ use serde_json::Value;
 use std::{path::Path, process::Stdio};
 use tokio::{io::AsyncWriteExt, process::Command};
 
-/// Source release used until the scoped npm package is published.
-pub const GH_MANAGER_PACKAGE: &str = "https://codeload.github.com/link-foundation/gh-manager/tar.gz/cab12f0404d1bc90c72eacea533ce3d5ae8f4894";
+/// Published release shared with the JavaScript CLI.
+pub const GH_MANAGER_PACKAGE: &str = "@link-foundation/gh-manager@1.5.1";
 
 /// GitHub command transport, injectable for deterministic discovery tests.
 #[allow(async_fn_in_trait)]

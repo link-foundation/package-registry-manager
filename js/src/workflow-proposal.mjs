@@ -56,7 +56,7 @@ function job(packageInfo, index, environment, producer) {
     "      run:",
     `        working-directory: ${quote(directory)}`,
     "    steps:",
-    "      - uses: actions/checkout@v6",
+    "      - uses: actions/checkout@v7",
     "        with:",
     "          persist-credentials: false",
     ...(producer
@@ -66,10 +66,10 @@ function job(packageInfo, index, environment, producer) {
   switch (packageInfo.registry) {
     case "npm":
       lines.push(
-        "      - uses: actions/setup-node@v6",
+        "      - uses: actions/setup-node@v7",
         "        with:",
-        "          node-version: '22'",
-        "      - run: npm install --global npm@^11",
+        "          node-version: '26.15.1'",
+        "      - run: npm install --global npm@^12.2.3",
         "      - run: npm install",
         "      - run: npm run build --if-present",
         ...versionGuard("npm"),
@@ -81,7 +81,7 @@ function job(packageInfo, index, environment, producer) {
       lines.push(
         "      - uses: dtolnay/rust-toolchain@stable",
         ...versionGuard("crates-io"),
-        `      - uses: ${CRATES_AUTH_ACTION} # v1.0.5`,
+        `      - uses: ${CRATES_AUTH_ACTION} # v1.0.6`,
         "        continue-on-error: true",
         "        if: steps.version-check.outputs.publish == 'true'",
         "        id: auth",
@@ -95,7 +95,7 @@ function job(packageInfo, index, environment, producer) {
       lines.push(...nugetWorkflowSteps(packageInfo));
       break;
     case "pypi":
-      lines.push("      - uses: actions/setup-python@v6", "        with:");
+      lines.push("      - uses: actions/setup-python@v7", "        with:");
       lines.push(
         packageInfo.manifest.endsWith("pyproject.toml") &&
           packageInfo.requires_python

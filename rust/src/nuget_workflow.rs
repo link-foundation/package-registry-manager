@@ -30,10 +30,10 @@ pub fn steps(package: &Package) -> Result<Vec<String>> {
     let mut result = vec![
         "      - uses: actions/setup-dotnet@v6".into(),
         "        with:".into(),
-        "          dotnet-version: '10.0.x'".into(),
+        "          dotnet-version: '11.0.x'".into(),
         format!("      - run: dotnet test '{project}' --configuration Release"),
         format!("      - run: dotnet pack '{project}' --configuration Release --no-build --output .prm-nuget"),
-        "      - uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1".into(),
+        "      - uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0".into(),
         "        id: prm_nuget_login".into(),
         "        if: vars.NUGET_USER != ''".into(),
         "        continue-on-error: true".into(),

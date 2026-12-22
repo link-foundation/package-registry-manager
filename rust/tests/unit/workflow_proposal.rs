@@ -33,9 +33,9 @@ fn adds_oidc_jobs_in_the_shared_release_workflow() {
     let proposal = workflow_proposal(&inspection, &[npm, cargo], &workflows, None, None).unwrap();
     assert_eq!(proposal.workflow, "release.yml");
     for expected in [
-        "npm install --global npm@^11",
+        "npm install --global npm@^12.2.3",
         "npm publish --provenance --access public",
-        "rust-lang/crates-io-auth-action@c6f97d42243bad5fab37ca0427f495c86d5b1a18 # v1.0.5",
+        "rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6",
         "cargo publish",
         "id-token: write",
         "github.ref == format(",
@@ -71,6 +71,7 @@ fn creates_pypi_workflow_using_project_python_requirement() {
         .cloned()
         .collect();
     let proposal = workflow_proposal(&inspection, &pypi, &[], None, None).unwrap();
+    assert!(proposal.contents.contains("actions/setup-python@v7"));
     assert!(proposal.contents.contains("workflow_dispatch"));
     assert!(proposal
         .contents

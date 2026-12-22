@@ -43,6 +43,9 @@ export function containerRun(
 
 /** Read-only daemon probe; missing executable and unreachable daemon both permit fallback. */
 export async function probeDocker(options = {}) {
+  if (options.verbose) {
+    console.error("+ docker info --format {{.ServerVersion}}");
+  }
   try {
     return (
       (

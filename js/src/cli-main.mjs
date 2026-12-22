@@ -455,31 +455,17 @@ async function runCommand(values, command, browserOptions, probeOptions) {
   if (!["plan", "setup"].includes(command)) {
     throw new Error(`unknown command '${command}'`);
   }
+  const packages = selectedPackages(inspection, registries, values.package);
+  const needsTool = (registry) =>
+    packages.some((item) => item.registry === registry && item.publishable);
   const environment = await probeEnvironment({
     offline: values.offline,
     verbose: values.verbose,
-    python: inspection.packages.some(
-      (item) =>
-        item.registry === "pypi" &&
-        item.publishable &&
-        (registries.length === 0 || registries.includes("pypi")),
-    ),
-    npm: inspection.packages.some(
-      (item) =>
-        item.registry === "npm" &&
-        item.publishable &&
-        (registries.length === 0 || registries.includes("npm")),
-    ),
+    python: needsTool("pypi"),
+    npm: needsTool("npm"),
   });
   const planOptions = {
-    container: await containerOptions(
-      values,
-      inspection.packages.some(
-        (item) =>
-          item.registry === "docker-hub" &&
-          (registries.length === 0 || registries.includes("docker-hub")),
-      ),
-    ),
+    container: await containerOptions(values, needsTool("docker-hub")),
     rotateToken,
     migrate: values.migrate,
     deleteTokenSecrets: values["delete-token-secrets"],
@@ -595,11 +581,7 @@ async function statusReport({
   intervalMs,
   timeoutMs,
 }) {
-  const selected = inspection.packages.filter(
-    (packageInfo) =>
-      (!registries.length || registries.includes(packageInfo.registry)) &&
-      (!values.package || packageInfo.name === values.package),
-  );
+  const selected = selectedPackages(inspection, registries, values.package);
   if (values.package && selected.length === 0) {
     throw new Error(`package '${values.package}' was not found`);
   }
@@ -820,6 +802,14 @@ function publisherSummary({ workflow, workflow_jobs, environment }) {
   return details.length > 0 ? `${workflow} (${details.join("; ")})` : workflow;
 }
 
+function selectedPackages(inspection, registries, packageName) {
+  return inspection.packages.filter(
+    (packageInfo) =>
+      (!registries.length || registries.includes(packageInfo.registry)) &&
+      (!packageName || packageInfo.name === packageName),
+  );
+}
+
 async function containerOptions(values, needed = true) {
   return {
     path: values["container-path"],
@@ -828,7 +818,7 @@ async function containerOptions(values, needed = true) {
     latest: values["container-latest"],
     dockerAvailable:
       needed && values["container-path"] === "auto"
-        ? await probeDocker()
+        ? await probeDocker({ verbose: values.verbose })
         : false,
   };
 }

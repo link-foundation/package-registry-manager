@@ -112,10 +112,10 @@ test("adds missing jobs in the workflow already used by the other registries (#3
   ]);
   assert.equal(proposal.workflow, "release.yml");
   assert.match(proposal.contents, /npm publish --provenance --access public/);
-  assert.match(proposal.contents, /npm install --global npm@\^11/);
+  assert.match(proposal.contents, /npm install --global npm@\^12\.2\.3/);
   assert.match(
     proposal.contents,
-    /rust-lang\/crates-io-auth-action@c6f97d4.*# v1.0.5/,
+    /rust-lang\/crates-io-auth-action@3268eb4.*# v1.0.6/,
   );
   assert.match(proposal.contents, /cargo publish/);
   assert.match(proposal.contents, /id-token: write/);
@@ -128,6 +128,7 @@ test("creates a dispatchable release workflow when none exists (#33)", () => {
   const proposal = workflowProposal({ repository: {}, packages }, packages, []);
   assert.equal(proposal.workflow, "release.yml");
   assert.match(proposal.contents, /workflow_dispatch/);
+  assert.ok(proposal.contents.includes("actions/setup-python@v7"));
   assert.match(proposal.contents, /pypa\/gh-action-pypi-publish@release\/v1/);
   assert.match(
     proposal.contents,

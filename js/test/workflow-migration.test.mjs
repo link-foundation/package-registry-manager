@@ -274,7 +274,7 @@ test("OIDC-first migration preserves fallback secrets, inline tokens, inherit an
     rust.indexOf("uses: rust-lang") <
       rust.indexOf("run: bash scripts/preflight"),
   );
-  assert.match(rust, /# v1.0.5/);
+  assert.match(rust, /# v1.0.6/);
 });
 
 test("distinct guards receive separate auth and existing mixed auth remains convertible (#60)", async () => {

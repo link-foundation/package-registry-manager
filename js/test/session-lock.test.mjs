@@ -99,7 +99,7 @@ test("waitForScreenUnlock wakes, waits, then refocuses the browser", async () =>
     },
     log: (message) => messages.push(message),
   });
-  assert.ok(paused >= 0);
+  assert.ok(paused > 0);
   assert.equal(wakes, 1);
   assert.equal(focused, 1);
   assert.deepEqual(messages, [

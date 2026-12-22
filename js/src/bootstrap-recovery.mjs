@@ -1,3 +1,4 @@
+import { trustNpmSpec } from "./prerequisites.mjs";
 import { probePackage } from "./registry-state.mjs";
 import {
   publisherIdentities,
@@ -41,7 +42,14 @@ export async function verifyBootstrapRecovery(session) {
       ? trust.args.map((argument) =>
           argument === session.plan.package.name ? name : argument,
         )
-      : ["-y", "npm@^11.15", "trust", "list", name, "--browser=false"];
+      : [
+          "-y",
+          trustNpmSpec(process.versions.node),
+          "trust",
+          "list",
+          name,
+          "--browser=false",
+        ];
     const result = await session.capture({
       command: { program: trust?.program ?? "npx", args },
     });

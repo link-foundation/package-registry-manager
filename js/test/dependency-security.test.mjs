@@ -92,7 +92,7 @@ test("Dependabot leaves transitive security updates eligible in both lockfiles",
     const rule = updates.find(
       (entry) =>
         entry["package-ecosystem"] === ecosystem &&
-        entry.directory === directory &&
+        entry.directories?.includes(directory) &&
         !entry["target-branch"],
     );
     assert.ok(rule, `missing default-branch updates for ${directory}`);
@@ -103,6 +103,99 @@ test("Dependabot leaves transitive security updates eligible in both lockfiles",
       rule.ignore,
       undefined,
       `${ecosystem} ignores security updates`,
+    );
+  }
+});
+
+test("Dependabot includes the harness, fixture trees and repository tooling", () => {
+  const { updates } = parse(
+    readFileSync(
+      new URL("../../.github/dependabot.yml", import.meta.url),
+      "utf8",
+    ),
+  );
+  for (const entry of updates) {
+    assert.ok(
+      entry.cooldown?.["default-days"] >= 7,
+      entry["package-ecosystem"],
+    );
+  }
+  const rule = (name) =>
+    updates.find((entry) => entry["package-ecosystem"] === name);
+  for (const name of [
+    "cargo",
+    "npm",
+    "pip",
+    "nuget",
+    "dotnet-sdk",
+    "maven",
+    "gradle",
+    "gomod",
+    "composer",
+    "swift",
+    "docker",
+  ]) {
+    assert.ok(rule(name)?.directories.includes("/tests/fixtures/**"), name);
+  }
+  assert.ok(
+    rule("cargo").directories.includes("/experiments/rust-discovery-harness"),
+  );
+  for (const name of ["github-actions", "pre-commit"]) {
+    assert.equal(rule(name).directory, "/");
+  }
+});
+
+test("fixture workflows exercise the Go and Swift manifest floors", () => {
+  const root = new URL("../../tests/fixtures/links-notation/", import.meta.url);
+  const read = (file) => readFileSync(new URL(file, root), "utf8");
+  const jobs = (name) => parse(read(`.github/workflows/${name}.yml`)).jobs;
+
+  const go = read("go/go.mod").match(/^go (\S+)/m)[1];
+  const goJobs = jobs("go");
+  assert.deepEqual(goJobs.test.strategy.matrix.go, [go, "stable"]);
+  assert.ok(goJobs.lint.steps.some((step) => step.with?.["go-version"] === go));
+
+  const swift = read("Package.swift").match(
+    /^\/\/ swift-tools-version:([\d.]+)/,
+  )[1];
+  const swiftJobs = jobs("swift");
+  const images = swiftJobs.test.strategy.matrix.include
+    .map(({ image }) => image)
+    .filter(Boolean);
+  assert.equal(images.length, 2);
+  assert.ok(images.includes(swiftJobs.lint.container.image));
+  assert.ok(images.some((image) => image.startsWith(`swift:${swift}.0-`)));
+  for (const image of images) {
+    assert.ok(image.startsWith(`swift:${swift}.`));
+    assert.match(image, /@sha256:[a-f0-9]{64}$/);
+  }
+});
+
+test("Kotlin/JS locks its test runner and security resolutions", () => {
+  const root = new URL(
+    "../../tests/fixtures/links-notation/kotlin/",
+    import.meta.url,
+  );
+  const read = (file) => readFileSync(new URL(file, root), "utf8");
+  const build = read("build.gradle.kts");
+  const lock = read("kotlin-js-store/yarn.lock")
+    .replaceAll("\r\n", "\n")
+    .split("\n\n");
+  const mocha = build.match(/versions\.mocha\.version = "([^"]+)"/)[1];
+  assert.ok(
+    lock.some((entry) =>
+      entry.startsWith(`mocha@${mocha}:\n  version "${mocha}"`),
+    ),
+  );
+  for (const name of ["diff", "glob", "minimatch", "serialize-javascript"]) {
+    const floor = build.split(`resolution("${name}", "^`)[1].split('"')[0];
+    assert.ok(
+      lock.some(
+        (entry) =>
+          entry.startsWith(`"${name}@>=${floor} `) &&
+          entry.includes(`\n  version "${floor}"`),
+      ),
+      name,
     );
   }
 });

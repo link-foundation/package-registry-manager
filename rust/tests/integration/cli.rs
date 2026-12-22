@@ -125,7 +125,16 @@ fn setup_is_safe_by_default() {
 #[test]
 fn plan_all_accepts_the_explicit_all_flag() {
     let repository = polyglot();
-    let args = ["--repository", &repository, "--offline", "plan"];
+    // Docker availability can change between the two CLI processes, even
+    // offline. Hold the container path fixed while comparing package selection.
+    let args = [
+        "--repository",
+        &repository,
+        "--offline",
+        "--container-path",
+        "web",
+        "plan",
+    ];
     let default = run(&args, None);
     let mut explicit = args.to_vec();
     explicit.push("--all");
