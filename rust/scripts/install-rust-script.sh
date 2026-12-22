@@ -1,19 +1,20 @@
 #!/usr/bin/env bash
 # Install rust-script idempotently, reproducibly, and resiliently.
 #
-# - Short-circuits when rust-script is already on PATH (cached/preinstalled).
+# - Short-circuits when the pinned version is already on PATH.
 # - Uses --locked so the published Cargo.lock is honored (reproducible builds,
 #   immune to broken transitive releases).
 # - Retries with backoff so a transient crates.io blip does not fail the job.
 set -euo pipefail
 
-if command -v rust-script >/dev/null 2>&1; then
+version=0.36.0
+if command -v rust-script >/dev/null 2>&1 && [[ "$(rust-script --version)" == "rust-script $version" ]]; then
   echo "rust-script already present: $(rust-script --version)"
   exit 0
 fi
 
 for attempt in 1 2 3; do
-  if cargo install rust-script --locked --version 0.36.0; then
+  if cargo install rust-script --locked --version "=$version"; then
     exit 0
   fi
   echo "cargo install rust-script failed (attempt $attempt/3); retrying..." >&2
