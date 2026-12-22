@@ -98,6 +98,6 @@ jobs:
       - name: Setup Rust below the MSRV
         uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: "1.100.0"
+          toolchain: "1.99.0"
       - name: Verify Cargo reports the required Rust version
         run: bash ../experiments/issue-334/check-msrv.sh
