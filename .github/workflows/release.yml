@@ -275,7 +275,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '^26.14.0'
           package-manager-cache: false
@@ -324,7 +324,7 @@ jobs:
             ${{ runner.os }}-cargo-fresh-merge-
 
       - name: Setup Node.js
-        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '^26.14.0'
           cache: npm
@@ -633,7 +633,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '^26.14.0'
           cache: npm
@@ -646,7 +646,7 @@ jobs:
       # the CLI on the older runtimes supported by this project.
       - name: Select compatibility runtime
         if: matrix.node != 26
-        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node }}
           package-manager-cache: false
@@ -708,7 +708,7 @@ jobs:
           command -v xvfb-run || (sudo apt-get update && sudo apt-get install -y xvfb)
           google-chrome --version
 
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '^26.14.0'
           cache: npm
@@ -1369,7 +1369,7 @@ jobs:
           ref: main
 
       - name: Setup Node.js for npm trusted publishing
-        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '^26.14.0'
           registry-url: https://registry.npmjs.org
