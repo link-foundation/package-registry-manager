@@ -519,3 +519,26 @@ pub struct SetupPlan {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skipped_reason: Option<String>,
 }
+
+/// Return the directory of a manifest relative to the repository root, or `.`.
+#[must_use]
+pub fn package_directory(manifest: &str) -> &str {
+    manifest
+        .rsplit_once('/')
+        .map_or(".", |(directory, _)| directory)
+}
+
+/// Exit status and captured stdout of a command.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommandOutput {
+    /// Exit code; 1 when the process was killed by a signal.
+    pub code: i32,
+    /// Everything the command wrote to stdout.
+    pub stdout: String,
+    /// What the command wrote to stderr, when it was captured.
+    pub stderr: String,
+    /// The command was stopped at npm's legacy `Username:` prompt.
+    pub legacy_login: bool,
+    /// The watched stderr reported that npm's approval session expired.
+    pub approval_expired: bool,
+}

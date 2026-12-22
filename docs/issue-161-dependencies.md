@@ -1,7 +1,8 @@
 # Dependency inventory for issue 161
 
 Compared main at `3da5d0e` with the updated manifests on 2026-12-22.
-The tables combine declared ranges with exact versions from both tracked lockfiles.
+The tables combine declared ranges with exact versions from the npm and Cargo lockfiles.
+The standalone discovery harness now locks the same external package versions as the main Rust crate.
 Registry columns use stable releases from the crates.io sparse index, npm latest,
 PyPI JSON, NuGet flat container, Maven Central metadata, the Go module proxy,
 Packagist and GitHub release tags. For CodeQL the action tag and the analysis

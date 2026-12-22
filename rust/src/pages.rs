@@ -9,8 +9,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde_json::Value;
 
-use crate::auth_urls::CommandOutput;
-use crate::model::{RepositoryInfo, SetupStep, StepKind};
+use crate::model::{CommandOutput, RepositoryInfo, SetupStep, StepKind};
 use crate::workflows::Workflow;
 
 static PAGES_ACTION: LazyLock<Regex> = LazyLock::new(|| {

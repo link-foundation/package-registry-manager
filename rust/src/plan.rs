@@ -614,10 +614,4 @@ pub fn skipped_reason(package: &Package) -> String {
     }
 }
 
-/// Return the directory of a manifest relative to the repository root, or `.`.
-#[must_use]
-pub fn package_directory(manifest: &str) -> &str {
-    manifest
-        .rsplit_once('/')
-        .map_or(".", |(directory, _)| directory)
-}
+pub use crate::model::package_directory;

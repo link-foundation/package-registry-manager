@@ -1,6 +1,5 @@
 //! Manifest-specific executable publishing steps for wrapper packages.
-use crate::model::{Package, Registry};
-use crate::plan::package_directory;
+use crate::model::{package_directory, Package, Registry};
 use crate::publishers::{executable_lines, parse_workflow, script_references};
 use crate::source_code::command_position;
 use crate::workflows::Workflow;

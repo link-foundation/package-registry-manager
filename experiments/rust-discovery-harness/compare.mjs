@@ -1,6 +1,7 @@
 // Compares the offline inspection of the JavaScript and Rust discovery code
 // (publisher detection, skipped manifests) on real repositories.
 // Usage: node experiments/rust-discovery-harness/compare.mjs [repository...]
+import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import path from "node:path";
 import { isDeepStrictEqual, promisify } from "node:util";
@@ -29,6 +30,12 @@ for (const repository of repositories) {
   const fromRust = JSON.parse((await run(binary, [repository])).stdout);
   // JSON.stringify drops undefined; Rust writes null for a missing release workflow.
   fromJs.repository.release_workflow ??= null;
+  // Validate each implementation’s sort order before comparing skipped entries.
+  const byLocale = (a, b) => a.manifest.localeCompare(b.manifest);
+  const byBytes = (a, b) => Buffer.from(a.manifest).compare(Buffer.from(b.manifest));
+  assert.deepEqual(fromJs.skipped, fromJs.skipped?.toSorted(byLocale));
+  assert.deepEqual(fromRust.skipped, fromRust.skipped?.toSorted(byBytes));
+  fromJs.skipped?.sort(byBytes);
   const same = isDeepStrictEqual(fromJs, fromRust);
   failures += same ? 0 : 1;
   console.log(`${same ? "same" : "DIFFERENT"}: ${repository}`);
