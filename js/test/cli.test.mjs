@@ -145,11 +145,12 @@ test("setup is safe by default", async () => {
 });
 
 test("plan reports registry state in JSON", async () => {
-  const { stdout } = await execute(
+  const { stdout, stderr } = await execute(
     process.execPath,
-    [cli, "--repository", fixture, "--format", "json", "plan"],
+    [cli, "--repository", fixture, "--format", "json", "plan", "--verbose"],
     { env: registryEnv },
   );
+  assert.match(stderr, /^\+ docker info/m);
   const plans = JSON.parse(stdout);
   const npm = plans.find((plan) => plan.registry === "npm");
   assert.equal(npm.mode, "bootstrap");
@@ -162,7 +163,7 @@ test("plan reports registry state in JSON", async () => {
 });
 
 test("plan --package keeps only the named package (#16)", async () => {
-  const { stdout } = await execute(process.execPath, [
+  const { stdout, stderr } = await execute(process.execPath, [
     cli,
     "--repository",
     fixture,
@@ -170,9 +171,11 @@ test("plan --package keeps only the named package (#16)", async () => {
     "json",
     "plan",
     "--offline",
+    "--verbose",
     "--package",
     "acme-widgets",
   ]);
+  assert.doesNotMatch(stderr, /^\+ (docker info|npm --version)/m);
   const plans = JSON.parse(stdout);
   assert.deepEqual(plans.map((plan) => plan.registry).sort(), [
     "crates-io",
@@ -186,10 +189,12 @@ test("plan --package keeps only the named package (#16)", async () => {
       fixture,
       "plan",
       "--offline",
+      "--verbose",
       "--package",
       "missing",
     ]),
     (error) => {
+      assert.doesNotMatch(error.stderr, /^\+ (docker info|npm --version)/m);
       assert.match(error.stderr, /package 'missing' was not found/);
       return true;
     },
