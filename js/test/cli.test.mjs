@@ -17,7 +17,11 @@ import { promisify } from "node:util";
 
 import { isDirectExecution } from "../src/cli.mjs";
 
-const execute = promisify(execFile);
+const runFile = promisify(execFile);
+// Use the absolute Node executable, but keep host gh, npm and Docker out of
+// the mock registry tests. Even offline setup can probe a real Docker daemon.
+const executeNode = (args) =>
+  runFile(process.execPath, args, { env: registryEnv });
 const here = path.dirname(fileURLToPath(import.meta.url));
 const cli = path.resolve(here, "../src/cli.mjs");
 const fixture = path.resolve(here, "../../tests/fixtures/polyglot");
@@ -25,7 +29,9 @@ const requests = [];
 let server;
 let registryEnv;
 
-before(async () => {
+before(async (t) => {
+  const emptyPath = await mkdtemp(path.join(os.tmpdir(), "prm-path-"));
+  t.after(() => rm(emptyPath, { recursive: true, force: true }));
   // A registry where nothing is published yet, so tests never touch the network.
   server = createServer((request, response) => {
     requests.push(request.url);
@@ -36,6 +42,7 @@ before(async () => {
   const base = `http://127.0.0.1:${server.address().port}`;
   registryEnv = {
     ...process.env,
+    PATH: emptyPath,
     PACKAGE_REGISTRY_MANAGER_NPM_REGISTRY: `${base}/npm`,
     PACKAGE_REGISTRY_MANAGER_CRATES_IO_API: `${base}/crates`,
     PACKAGE_REGISTRY_MANAGER_PYPI_API: `${base}/pypi`,
@@ -66,7 +73,7 @@ test(
       const link = path.join(directory, "package-registry-manager-js");
       await symlink(cli, link);
       assert.equal(isDirectExecution(pathToFileURL(cli).href, link), true);
-      const { stdout } = await execute(process.execPath, [link, "--help"]);
+      const { stdout } = await executeNode([link, "--help"]);
       assert.match(stdout, /^Usage: package-registry-manager/);
     } finally {
       await rm(directory, { recursive: true, force: true });
@@ -78,14 +85,14 @@ test("prints the package version", async () => {
   const manifest = JSON.parse(
     await readFile(path.resolve(here, "../package.json"), "utf8"),
   );
-  const { stdout } = await execute(process.execPath, [cli, "--version"]);
+  const { stdout } = await executeNode([cli, "--version"]);
   assert.equal(stdout, `package-registry-manager ${manifest.version}\n`);
 });
 
 test("unsupported Node versions fail before loading dependencies (#48)", async () => {
   for (const version of ["20.19.4", "22.11.0"]) {
     await assert.rejects(
-      execute(process.execPath, [
+      executeNode([
         "--input-type=module",
         "-e",
         `Object.defineProperty(process.versions, 'node', { value: ${JSON.stringify(version)} }); process.argv = ['node', ${JSON.stringify(cli)}, '--help']; await import(${JSON.stringify(pathToFileURL(cli).href)});`,
@@ -104,7 +111,7 @@ test("unsupported Node versions fail before loading dependencies (#48)", async (
 });
 
 test("inspect emits machine-readable output", async () => {
-  const { stdout } = await execute(process.execPath, [
+  const { stdout } = await executeNode([
     cli,
     "--repository",
     fixture,
@@ -125,11 +132,14 @@ test("inspect emits machine-readable output", async () => {
 });
 
 test("setup is safe by default", async () => {
-  const { stdout } = await execute(
-    process.execPath,
-    [cli, "--repository", fixture, "setup", "--registry", "npm"],
-    { env: registryEnv },
-  );
+  const { stdout } = await executeNode([
+    cli,
+    "--repository",
+    fixture,
+    "setup",
+    "--registry",
+    "npm",
+  ]);
   assert.match(stdout, /Dry run only/);
   assert.match(stdout, /\(bootstrap\)/);
   assert.match(stdout, /npm login --auth-type=web --browser=false/);
@@ -145,11 +155,15 @@ test("setup is safe by default", async () => {
 });
 
 test("plan reports registry state in JSON", async () => {
-  const { stdout, stderr } = await execute(
-    process.execPath,
-    [cli, "--repository", fixture, "--format", "json", "plan", "--verbose"],
-    { env: registryEnv },
-  );
+  const { stdout, stderr } = await executeNode([
+    cli,
+    "--repository",
+    fixture,
+    "--format",
+    "json",
+    "plan",
+    "--verbose",
+  ]);
   assert.match(stderr, /^\+ docker info/m);
   const plans = JSON.parse(stdout);
   const npm = plans.find((plan) => plan.registry === "npm");
@@ -159,11 +173,11 @@ test("plan reports registry state in JSON", async () => {
   const dockerHub = plans.find((plan) => plan.registry === "docker-hub");
   assert.equal(dockerHub.mode, "bootstrap");
   assert.equal(dockerHub.steps[0].id, "publish-container");
-  assert.ok(["local", "web"].includes(dockerHub.steps[0].container_path));
+  assert.equal(dockerHub.steps[0].container_path, "web");
 });
 
 test("plan --package keeps only the named package (#16)", async () => {
-  const { stdout, stderr } = await execute(process.execPath, [
+  const { stdout, stderr } = await executeNode([
     cli,
     "--repository",
     fixture,
@@ -183,7 +197,7 @@ test("plan --package keeps only the named package (#16)", async () => {
   ]);
   assert.ok(plans.every((plan) => plan.package.name === "acme-widgets"));
   await assert.rejects(
-    execute(process.execPath, [
+    executeNode([
       cli,
       "--repository",
       fixture,
@@ -203,11 +217,14 @@ test("plan --package keeps only the named package (#16)", async () => {
 
 test("rejects an unknown --browser mode", async () => {
   await assert.rejects(
-    execute(
-      process.execPath,
-      [cli, "--repository", fixture, "--browser", "chromium", "plan"],
-      { env: registryEnv },
-    ),
+    executeNode([
+      cli,
+      "--repository",
+      fixture,
+      "--browser",
+      "chromium",
+      "plan",
+    ]),
     (error) => {
       assert.match(error.stderr, /--browser must be 'default' or 'automated'/);
       return true;
@@ -217,22 +234,18 @@ test("rejects an unknown --browser mode", async () => {
 
 test("rejects --open-with together with --no-browser", async () => {
   await assert.rejects(
-    execute(
-      process.execPath,
-      [
-        cli,
-        "--repository",
-        fixture,
-        "--open-with",
-        "firefox",
-        "--no-browser",
-        "--execute",
-        "--registry",
-        "npm",
-        "setup",
-      ],
-      { env: registryEnv },
-    ),
+    executeNode([
+      cli,
+      "--repository",
+      fixture,
+      "--open-with",
+      "firefox",
+      "--no-browser",
+      "--execute",
+      "--registry",
+      "npm",
+      "setup",
+    ]),
     (error) => {
       assert.match(
         error.stderr,
@@ -245,22 +258,18 @@ test("rejects --open-with together with --no-browser", async () => {
 
 test("setup rejects --sign-out together with --keep-session", async () => {
   await assert.rejects(
-    execute(
-      process.execPath,
-      [
-        cli,
-        "--repository",
-        fixture,
-        "--sign-out",
-        "--keep-session",
-        "--no-browser",
-        "--execute",
-        "--registry",
-        "npm",
-        "setup",
-      ],
-      { env: registryEnv },
-    ),
+    executeNode([
+      cli,
+      "--repository",
+      fixture,
+      "--sign-out",
+      "--keep-session",
+      "--no-browser",
+      "--execute",
+      "--registry",
+      "npm",
+      "setup",
+    ]),
     (error) => {
       assert.match(
         error.stderr,
@@ -272,7 +281,7 @@ test("setup rejects --sign-out together with --keep-session", async () => {
 });
 
 test("setup --all selects all publishable manifests and accepts a registry filter (#33)", async () => {
-  const all = await execute(process.execPath, [
+  const all = await executeNode([
     cli,
     "setup",
     "--all",
@@ -284,7 +293,7 @@ test("setup --all selects all publishable manifests and accepts a registry filte
   assert.match(all.stdout, /crates-io: acme-widgets/);
   assert.match(all.stdout, /pypi:/);
   assert.match(all.stdout, /Dry run only/);
-  const filtered = await execute(process.execPath, [
+  const filtered = await executeNode([
     cli,
     "setup",
     "--all",
@@ -297,7 +306,7 @@ test("setup --all selects all publishable manifests and accepts a registry filte
   assert.match(filtered.stdout, /npm:/);
   assert.doesNotMatch(filtered.stdout, /crates-io:/);
   await assert.rejects(
-    execute(process.execPath, [
+    executeNode([
       cli,
       "setup",
       "--all",
@@ -321,7 +330,7 @@ test("setup --migrate selects every crate without --package (#60)", async () => 
         `[package]\nname = "${name}"\nversion = "1.0.0"\n`,
       );
     }
-    const { stdout } = await execute(process.execPath, [
+    const { stdout } = await executeNode([
       cli,
       "setup",
       "--repository",
@@ -340,23 +349,19 @@ test("setup --migrate selects every crate without --package (#60)", async () => 
 });
 
 test("setup --all --format json emits only the dry-run plans", async () => {
-  const { stdout } = await execute(
-    process.execPath,
-    [
-      cli,
-      "--repository",
-      fixture,
-      "setup",
-      "--registry",
-      "maven-central",
-      "--workflow",
-      "publish.yml",
-      "--all",
-      "--format",
-      "json",
-    ],
-    { env: registryEnv },
-  );
+  const { stdout } = await executeNode([
+    cli,
+    "--repository",
+    fixture,
+    "setup",
+    "--registry",
+    "maven-central",
+    "--workflow",
+    "publish.yml",
+    "--all",
+    "--format",
+    "json",
+  ]);
   const [plan] = JSON.parse(stdout);
   assert.equal(plan.mode, "bootstrap");
   assert.equal(plan.package.version_state, "manifest-version-absent");
@@ -385,7 +390,7 @@ test("setup --all keeps each checkout's package and working directory", async (t
     );
     args.push("--repository", directory);
   }
-  const { stdout } = await execute(process.execPath, [cli, ...args]);
+  const { stdout } = await executeNode([cli, ...args]);
   const plans = JSON.parse(stdout);
   assert.deepEqual(
     plans.map((plan) => [
