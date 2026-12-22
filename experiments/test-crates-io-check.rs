@@ -4,9 +4,9 @@
 //!
 //! ```cargo
 //! [dependencies]
-//! ureq = "2"
-//! serde = { version = "1", features = ["derive"] }
-//! serde_json = "1"
+//! ureq = "3.6.0"
+//! serde = { version = "1.0.230", features = ["derive"] }
+//! serde_json = "1.0.157"
 //! ```
 
 use serde::Deserialize;
@@ -26,12 +26,12 @@ fn check_version_on_crates_io(crate_name: &str, version: &str) -> bool {
     let url = format!("https://crates.io/api/v1/crates/{}/{}", crate_name, version);
 
     match ureq::get(&url)
-        .set("User-Agent", "rust-script-version-and-commit")
+        .header("User-Agent", "rust-script-version-and-commit")
         .call()
     {
         Ok(response) => {
-            if response.status() == 200 {
-                if let Ok(body) = response.into_string() {
+            if response.status().as_u16() == 200 {
+                if let Ok(body) = response.into_body().read_to_string() {
                     if let Ok(data) = serde_json::from_str::<CratesIoVersion>(&body) {
                         return data.version.is_some();
                     }
@@ -39,7 +39,7 @@ fn check_version_on_crates_io(crate_name: &str, version: &str) -> bool {
             }
             false
         }
-        Err(ureq::Error::Status(404, _)) => false,
+        Err(ureq::Error::StatusCode(404)) => false,
         Err(e) => {
             eprintln!("Warning: Could not check crates.io: {}", e);
             false
