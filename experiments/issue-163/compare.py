@@ -4,7 +4,6 @@ Run at the repo root with the three reference clones as rust/, js/, python/
 under the first argument and an optional PR code revision as the second.
 """
 import gzip
-from hashlib import sha1
 from pathlib import Path
 import re
 from subprocess import check_output, run
@@ -63,6 +62,9 @@ def main():
     directory = Path(sys.argv[1])
     revision = sys.argv[2] if len(sys.argv) > 2 else "HEAD"
     trees = {"main": tree(".", BASE), "pr": tree(".", revision)}
+    # Avoid indexing this generated evidence or the program that generates it.
+    trees["pr"] = {path: blob for path, blob in trees["pr"].items()
+                   if not path.startswith((str(OUT) + "/", "experiments/issue-163/"))}
     for lang, sha in TEMPLATES.items():
         trees[lang] = tree(directory / lang, sha)
     paths = sorted(set().union(*trees.values()))
@@ -87,8 +89,8 @@ def main():
             else:
                 # Diff the exact object bytes, including files moved to language subtrees.
                 source = check_output(["git", "cat-file", "blob", digest], cwd=directory / lang)
-                local = Path(target).read_bytes()
-                if sha1(f"blob {len(local)}\0".encode() + local).hexdigest() != trees["pr"][target]:
+                local = check_output(["git", "hash-object", target], text=True).strip()
+                if local != trees["pr"][target]:
                     raise RuntimeError(f"Check out revision {revision} for {target}")
                 diff = run(["git", "diff", "--no-index", "--numstat", "-", target],
                            input=source, capture_output=True)
