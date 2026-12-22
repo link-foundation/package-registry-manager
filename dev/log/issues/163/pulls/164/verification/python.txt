@@ -1,0 +1,15 @@
+............
+----------------------------------------------------------------------
+Ran 12 tests in 0.043s
+
+OK
+Skipping recovery. Unassigned jobs ['Node 26', 'Rust'], other failures ['Node 24']
+Skipping recovery. Unassigned jobs ['Node 26', 'Rust'], other failures ['Node 24']
+Skipping recovery. Unassigned jobs ['Node 26', 'Rust'], other failures ['Node 24']
+Skipping recovery. Unassigned jobs ['Node 26', 'Rust'], other failures ['Node 24']
+Skipping recovery. Unassigned jobs ['Node 26', 'Rust'], other failures ['Node 24']
+Skipping recovery. Unassigned jobs ['Node 24', 'Node 26', 'Rust'], other failures ['Pipeline Status']
+Skipping recovery. Unassigned jobs ['Node 24', 'Node 26', 'Rust'], other failures ['Pipeline Status']
+Requesting attempt 2 for run 51142313525. No runner acquired for ['Node 24', 'Node 26', 'Rust'].
+Run 51142313525 attempt 1 has been superseded.
+Run 51142313525 attempt 1 has been superseded.

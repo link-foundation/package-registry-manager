@@ -1,0 +1,13 @@
+157940990062	notice		Summary report available at: https://github.com/link-foundation/package-registry-manager/actions/runs/51142313458#summary-157940990062
+157942938583	failure		The job was not acquired by Runner of type hosted even after multiple attempts
+157942938583	notice		Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times.
+157942938583	notice		Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times.
+157942938679	failure		The job was not acquired by Runner of type hosted even after multiple attempts
+157942938679	notice		Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times.
+157942938679	notice		Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times.
+157949999343	notice		Skipping Codecov upload because CODECOV_TOKEN is not configured
+157949999386	failure		The job was not acquired by Runner of type hosted even after multiple attempts
+157949999386	notice		Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times.
+157949999386	notice		Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times.
+157977028433	failure		Process completed with exit code 1.
+157977028433	failure	Pipeline failed	Failing jobs: test, javascript
