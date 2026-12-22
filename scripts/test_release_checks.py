@@ -53,6 +53,14 @@ esac
         self.assertIn("github.event.workflow_run.event == 'push'", desktop)
         self.assertIn("github.event.workflow_run.head_repository.full_name == github.repository", desktop)
 
+    def test_ready_matrix_keeps_all_platforms(self):
+        release = (ROOT / ".github/workflows/release.yml").read_text()
+        self.assertIn("ready_for_review", release)
+        self.assertEqual(release.count('["ubuntu-24.04","macos-26","windows-2025"]'), 2)
+        self.assertIn("node: [24, 26]", release)
+        self.assertIn("os: ubuntu-24.04, node: 22", release)
+        self.assertIn("github.event.pull_request.draft", release)
+
     def test_clippy_includes_manifest_warnings(self):
         for command, expected in [('echo clean', 0), ('echo warning: unused manifest key >&2', 1),
                                   ('exit 42', 42)]:

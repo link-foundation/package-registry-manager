@@ -66,7 +66,7 @@ jobs:
       cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' }}
     name: Build ${{ matrix.label }}
     needs: resolve
-    if: ${{ !cancelled() && (github.event_name == 'pull_request' || needs.resolve.outputs.should_build == 'true') }}
+    if: ${{ !cancelled() && ((github.event_name == 'pull_request' && !github.event.pull_request.draft) || needs.resolve.outputs.should_build == 'true') }}
     strategy:
       fail-fast: false
       matrix:
