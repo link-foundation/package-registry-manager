@@ -8,7 +8,7 @@ use package_registry_manager::{Inspection, Package, PlanMode, Registry, SetupPla
 
 use super::OutputFormat;
 
-pub(super) fn output_inspection(inspection: &Inspection, format: OutputFormat) -> Result<()> {
+pub fn output_inspection(inspection: &Inspection, format: OutputFormat) -> Result<()> {
     match format {
         OutputFormat::Json => {
             write_stdout(&format!("{}\n", serde_json::to_string_pretty(inspection)?))?;
@@ -125,7 +125,7 @@ fn trusted_jobs<'a>(package: &'a Package, workflow: &str) -> &'a [String] {
     }
 }
 
-pub(super) fn output_plans(plans: &[SetupPlan], format: OutputFormat) -> Result<()> {
+pub fn output_plans(plans: &[SetupPlan], format: OutputFormat) -> Result<()> {
     match format {
         OutputFormat::Json => {
             write_stdout(&format!("{}\n", serde_json::to_string_pretty(plans)?))?;
@@ -207,7 +207,7 @@ fn write_output(writer: &mut impl Write, output: &str) -> io::Result<()> {
     }
 }
 
-pub(super) fn write_stdout(output: &str) -> io::Result<()> {
+pub fn write_stdout(output: &str) -> io::Result<()> {
     write_output(&mut io::stdout(), output)
 }
 
