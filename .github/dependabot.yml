@@ -9,7 +9,9 @@
 version: 2
 updates:
   - package-ecosystem: npm
-    directory: /js
+    directories:
+      - /js
+      - /tests/fixtures/**
     schedule:
       interval: daily
     cooldown:
@@ -23,7 +25,10 @@ updates:
       prefix: 'chore(deps)'
 
   - package-ecosystem: cargo
-    directory: /rust
+    directories:
+      - /rust
+      - /experiments/rust-discovery-harness
+      - /tests/fixtures/**
     schedule:
       interval: daily
     cooldown:
@@ -43,3 +48,62 @@ updates:
       interval: weekly
     cooldown:
       default-days: 7
+
+  - package-ecosystem: pip
+    directories:
+      - /tests/fixtures/**
+    schedule:
+      interval: weekly
+
+  - package-ecosystem: nuget
+    directories:
+      - /tests/fixtures/**
+    schedule:
+      interval: weekly
+
+  - package-ecosystem: dotnet-sdk
+    directories:
+      - /tests/fixtures/**
+    schedule:
+      interval: weekly
+
+  - package-ecosystem: maven
+    directories:
+      - /tests/fixtures/**
+    schedule:
+      interval: weekly
+
+  - package-ecosystem: gradle
+    directories:
+      - /tests/fixtures/**
+    schedule:
+      interval: weekly
+
+  - package-ecosystem: gomod
+    directories:
+      - /tests/fixtures/**
+    schedule:
+      interval: weekly
+
+  - package-ecosystem: composer
+    directories:
+      - /tests/fixtures/**
+    schedule:
+      interval: weekly
+
+  - package-ecosystem: swift
+    directories:
+      - /tests/fixtures/**
+    schedule:
+      interval: weekly
+
+  - package-ecosystem: docker
+    directories:
+      - /tests/fixtures/**
+    schedule:
+      interval: weekly
+
+  - package-ecosystem: pre-commit
+    directory: /
+    schedule:
+      interval: weekly

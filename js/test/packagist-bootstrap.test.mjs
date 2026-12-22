@@ -42,7 +42,7 @@ const readSources = async (prefix) =>
   );
 const embedded = await loadPackagistEngine(await readSources("../../rust/src"));
 
-/** Installed gh-manager 1.5.0 over a REST fixture, including real sealed boxes. */
+/** Installed gh-manager 1.5.1 over a REST fixture, including real sealed boxes. */
 async function fixture(options = {}) {
   const directory = await mkdtemp(path.join(tmpdir(), "prm-packagist-test-"));
   await writeFile(

@@ -1,4 +1,4 @@
-// swift-tools-version:5.9
+// swift-tools-version:6.4
 // The Swift implementation of Links Notation lives in `swift/`; this manifest
 // sits at the repository root because SwiftPM resolves a package from the root
 // of its Git repository.

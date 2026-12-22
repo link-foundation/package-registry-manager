@@ -9,10 +9,10 @@
 //! ```cargo
 //! [dependencies]
 //! time = { version = "0.3.55", features = ["formatting", "macros"] }
-//! getrandom = "0.2"
+//! getrandom = "0.4.4"
 //! ```
 
-use getrandom::getrandom;
+use getrandom::fill;
 use std::env;
 use std::fs;
 use std::path::Path;
@@ -80,7 +80,7 @@ fn generate_timestamp() -> String {
 
 fn generate_stop_commands_token() -> Result<String, String> {
     let mut bytes = [0_u8; 16];
-    getrandom(&mut bytes)
+    fill(&mut bytes)
         .map_err(|error| format!("could not generate a stop-commands token: {error}"))?;
     Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
 }

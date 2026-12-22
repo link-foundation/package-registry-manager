@@ -12,11 +12,11 @@
     "@actions/glob": "0.7.0"
   },
   "devDependencies": {
-    "@vercel/ncc": "0.45.0"
+    "@vercel/ncc": "0.45.1"
   },
   "overrides": {
     "archiver-utils": {
-      "glob": "13.0.6"
+      "glob": "15.0.9"
     }
   }
 }

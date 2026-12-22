@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
+    <TargetFramework>net11.0</TargetFramework>
     <IsPackable>false</IsPackable>
     <!-- xunit v3 test projects are self-executing: each one builds into its own
          test host, so it has to be an Exe rather than a library. -->
@@ -16,7 +16,7 @@
     <!-- Microsoft.NET.Test.Sdk, xunit.runner.visualstudio and coverlet.collector
          are all VSTest components; under Microsoft.Testing.Platform xunit.v3
          provides the runner and none of them are used. -->
-    <PackageReference Include="xunit.v3" Version="4.0.2" />
+    <PackageReference Include="xunit.v3" Version="4.0.4" />
   </ItemGroup>
 
   <ItemGroup>

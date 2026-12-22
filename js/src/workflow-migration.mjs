@@ -8,9 +8,9 @@ import {
   executableLines,
 } from "./publishers.mjs";
 
-// Reviewed v1.0.5 commit. Keep both implementations on the same immutable action.
+// Reviewed v1.0.6 commit. Keep both implementations on the same immutable action.
 export const CRATES_AUTH_ACTION =
-  "rust-lang/crates-io-auth-action@c6f97d42243bad5fab37ca0427f495c86d5b1a18";
+  "rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9";
 const LOCAL = /^\s*uses:\s*["']?\.\/\.github\/workflows\/([\w.-]+\.ya?ml)/;
 const indent = (line) => line.search(/\S/);
 const supported = new Set(["crates-io", "npm", "pypi", "nuget"]);
@@ -232,7 +232,7 @@ async function convertJob(root, parsed, lines, registry, packages) {
           edits.push([
             "",
             `${" ".repeat(stepLevel)}- name: Authenticate with crates.io (trusted publishing)`,
-            `${" ".repeat(stepLevel + 2)}uses: ${CRATES_AUTH_ACTION} # v1.0.5`,
+            `${" ".repeat(stepLevel + 2)}uses: ${CRATES_AUTH_ACTION} # v1.0.6`,
             `${" ".repeat(stepLevel + 2)}id: ${id}`,
             `${" ".repeat(stepLevel + 2)}continue-on-error: true`,
             ...condition,
@@ -321,10 +321,10 @@ async function convertJob(root, parsed, lines, registry, packages) {
   const prefix = " ".repeat(stepLevel);
   if (registry === "npm") {
     edits.splice(first, 0, [
-      `${prefix}- uses: actions/setup-node@v6`,
+      `${prefix}- uses: actions/setup-node@v7`,
       `${prefix}  with:`,
-      `${prefix}    node-version: '22'`,
-      `${prefix}- run: npm install --global npm@^11`,
+      `${prefix}    node-version: '26.15.1'`,
+      `${prefix}- run: npm install --global npm@^12.2.3`,
     ]);
   }
   return grantJob(

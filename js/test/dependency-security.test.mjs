@@ -92,7 +92,7 @@ test("Dependabot leaves transitive security updates eligible in both lockfiles",
     const rule = updates.find(
       (entry) =>
         entry["package-ecosystem"] === ecosystem &&
-        entry.directory === directory &&
+        entry.directories?.includes(directory) &&
         !entry["target-branch"],
     );
     assert.ok(rule, `missing default-branch updates for ${directory}`);
@@ -104,5 +104,37 @@ test("Dependabot leaves transitive security updates eligible in both lockfiles",
       undefined,
       `${ecosystem} ignores security updates`,
     );
+  }
+});
+
+test("Dependabot includes the harness, fixture trees and repository tooling", () => {
+  const { updates } = parse(
+    readFileSync(
+      new URL("../../.github/dependabot.yml", import.meta.url),
+      "utf8",
+    ),
+  );
+  const rule = (name) =>
+    updates.find((entry) => entry["package-ecosystem"] === name);
+  for (const name of [
+    "cargo",
+    "npm",
+    "pip",
+    "nuget",
+    "dotnet-sdk",
+    "maven",
+    "gradle",
+    "gomod",
+    "composer",
+    "swift",
+    "docker",
+  ]) {
+    assert.ok(rule(name)?.directories.includes("/tests/fixtures/**"), name);
+  }
+  assert.ok(
+    rule("cargo").directories.includes("/experiments/rust-discovery-harness"),
+  );
+  for (const name of ["github-actions", "pre-commit"]) {
+    assert.equal(rule(name).directory, "/");
   }
 });

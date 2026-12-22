@@ -73,7 +73,7 @@ jobs:
       # have code scanning enabled, and the job should fail loudly either way.
       #
       # Pin the analyser so both passes and local reproduction agree.
-      #   pipx run zizmor==1.32.0 --config .github/zizmor.yml \
+      #   pipx run zizmor==1.33.1 --config .github/zizmor.yml \
       #     --min-confidence medium --persona regular .github
       #
       # `inputs` is narrowed from the action's default `.` to `.github`: the
@@ -90,7 +90,7 @@ jobs:
           annotations: true
           config: .github/zizmor.yml
           min-confidence: medium
-          version: 1.32.0
+          version: 1.33.1
 
       # The run above uses `--persona regular`, which is the right default:
       # pedantic surfaces dozens of stylistic findings. But the audits that
@@ -111,7 +111,7 @@ jobs:
           annotations: true
           online-audits: true
           config: .github/zizmor.yml
-          version: 1.32.0
+          version: 1.33.1
           persona: pedantic
           min-severity: high
           min-confidence: high

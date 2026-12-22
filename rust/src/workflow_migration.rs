@@ -13,9 +13,9 @@ use std::{
     path::Path,
 };
 
-/// Reviewed v1.0.5 commit, shared with JavaScript.
+/// Reviewed v1.0.6 commit, shared with JavaScript.
 pub const CRATES_AUTH_ACTION: &str =
-    "rust-lang/crates-io-auth-action@c6f97d42243bad5fab37ca0427f495c86d5b1a18";
+    "rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9";
 type Targets = BTreeMap<String, BTreeMap<String, BTreeSet<Registry>>>;
 fn rx(pattern: &str) -> regex::Regex {
     regex::Regex::new(pattern).expect("valid pattern")
@@ -377,7 +377,7 @@ fn convert_job(
                     let mut auth = vec![
                         String::new(),
                         format!("{prefix}- name: Authenticate with crates.io (trusted publishing)"),
-                        format!("{prefix}  uses: {CRATES_AUTH_ACTION} # v1.0.5"),
+                        format!("{prefix}  uses: {CRATES_AUTH_ACTION} # v1.0.6"),
                         format!("{prefix}  id: {id}"),
                         format!("{prefix}  continue-on-error: true"),
                     ];
@@ -446,10 +446,10 @@ fn convert_job(
         edits.insert(
             first,
             vec![
-                format!("{prefix}- uses: actions/setup-node@v6"),
+                format!("{prefix}- uses: actions/setup-node@v7"),
                 format!("{prefix}  with:"),
-                format!("{prefix}    node-version: '22'"),
-                format!("{prefix}- run: npm install --global npm@^11"),
+                format!("{prefix}    node-version: '26.15.1'"),
+                format!("{prefix}- run: npm install --global npm@^12.2.3"),
             ],
         );
     }

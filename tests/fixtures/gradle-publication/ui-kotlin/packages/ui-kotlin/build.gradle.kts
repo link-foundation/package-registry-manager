@@ -1,24 +1,19 @@
-import org.jetbrains.kotlin.gradle.plugin.KotlinJsCompilerType.IR
-
 plugins {
-    kotlin("multiplatform") version "1.9.25"
-    id("com.android.library") version "8.5.2"
-    id("com.vanniktech.maven.publish") version "0.29.0"
+    kotlin("multiplatform") version "2.5.0"
+    id("com.android.kotlin.multiplatform.library") version "9.5.3"
+    id("com.vanniktech.maven.publish") version "0.37.0"
 }
 
 kotlin {
     jvm("desktop")
-    androidTarget() {
-        publishLibraryVariants("release")
+    android {
+        namespace = "io.github.linkfoundation.ui"
+        compileSdk = 36
+        minSdk = 21
     }
-    js(IR) {
+    js() {
         browser()
     }
-}
-
-android {
-    namespace = "io.github.linkfoundation.ui"
-    compileSdk = 34
 }
 
 mavenPublishing {

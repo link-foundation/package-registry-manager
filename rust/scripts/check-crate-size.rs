@@ -24,7 +24,7 @@
 //! standalone-script = []
 //!
 //! [dependencies]
-//! regex = "1"
+//! regex = "1.13.2"
 //! ```
 
 #[cfg(not(test))]

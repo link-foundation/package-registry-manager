@@ -1,5 +1,5 @@
 [build-system]
-requires = ["hatchling"]
+requires = ["hatchling>=1.33.0"]
 build-backend = "hatchling.build"
 
 [project]
@@ -7,8 +7,8 @@ name = "my-package"
 version = "0.1.0"
 description = "A Python package template for AI-driven development"
 readme = "README.md"
-license = {text = "Unlicense"}
-requires-python = ">=3.9"
+license = "Unlicense"
+requires-python = ">=3.11"
 authors = [
     {name = "Your Name", email = "your.email@example.com"},
 ]
@@ -16,10 +16,7 @@ keywords = ["template", "python", "ai-driven"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",
-    "License :: OSI Approved :: The Unlicense (Unlicense)",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.9",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
@@ -27,18 +24,18 @@ classifiers = [
 
 [project.optional-dependencies]
 dev = [
-    "ruff>=0.8.0,<0.9",
-    "mypy>=1.13.0,<2.0",
-    "pytest>=8.3.0",
-    "pytest-asyncio>=0.24.0",
-    "pytest-cov>=6.0.0",
-    "pre-commit>=4.0.0",
-    "scriv[toml]>=1.7.0",
+    "ruff>=0.17.8",
+    "mypy>=2.5.0",
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+    "pytest-cov>=7.1.0",
+    "pre-commit>=4.7.0",
+    "scriv[toml]>=1.8.2",
 ]
 docs = [
-    "sphinx>=7.4",
-    "furo>=2024.8.6",
-    "myst-parser>=3.0",
+    "sphinx>=9.2.0",
+    "furo>=2025.12.19",
+    "myst-parser>=5.2.1",
 ]
 
 [project.urls]
@@ -51,7 +48,7 @@ packages = ["src/my_package"]
 
 [tool.ruff]
 line-length = 88
-target-version = "py39"
+target-version = "py311"
 
 [tool.ruff.lint]
 select = [

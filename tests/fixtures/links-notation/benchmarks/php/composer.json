@@ -4,7 +4,7 @@
     "type": "project",
     "license": "Unlicense",
     "require": {
-        "php": ">=8.4",
+        "php": ">=8.5",
         "ext-json": "*",
         "ext-mbstring": "*",
         "link-foundation/links-notation": "*",

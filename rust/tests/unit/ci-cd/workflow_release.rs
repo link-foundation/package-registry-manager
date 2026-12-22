@@ -429,7 +429,7 @@ fn release_workflow_sets_git_initial_branch_before_checkout() {
         .find("GIT_CONFIG_KEY_0: init.defaultBranch")
         .expect("workflow should set Git's default initial branch");
     let first_checkout = workflow
-        .find("uses: actions/checkout@v6")
+        .find("uses: actions/checkout@v7")
         .expect("workflow should use actions/checkout");
     assert!(
         git_config < first_checkout,

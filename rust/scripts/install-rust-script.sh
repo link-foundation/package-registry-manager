@@ -13,7 +13,7 @@ if command -v rust-script >/dev/null 2>&1; then
 fi
 
 for attempt in 1 2 3; do
-  if cargo install rust-script --locked; then
+  if cargo install rust-script --locked --version 0.36.0; then
     exit 0
   fi
   echo "cargo install rust-script failed (attempt $attempt/3); retrying..." >&2

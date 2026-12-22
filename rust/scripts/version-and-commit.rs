@@ -9,11 +9,11 @@
 //! standalone-script = []
 //!
 //! [dependencies]
-//! regex = "1"
+//! regex = "1.13.2"
 //! time = { version = "0.3.55", features = ["formatting", "macros"] }
-//! ureq = "2"
-//! serde = { version = "1", features = ["derive"] }
-//! serde_json = "1"
+//! ureq = "3.6.0"
+//! serde = { version = "1.0.230", features = ["derive"] }
+//! serde_json = "1.0.157"
 //! ```
 
 // Test harnesses do not enter `main`, so its otherwise reachable helpers look unused.
@@ -281,10 +281,10 @@ fn check_tag_exists(tag_prefix: &str, version: &str) -> bool {
 fn check_version_on_crates_io(crate_name: &str, version: &str) -> bool {
     let url = format!("https://crates.io/api/v1/crates/{}/{}", crate_name, version);
     match ureq::get(&url)
-        .set("User-Agent", "rust-script-version-and-commit")
+        .header("User-Agent", "rust-script-version-and-commit")
         .call()
     {
-        Ok(response) => response.status() == 200,
+        Ok(response) => response.status().as_u16() == 200,
         Err(_) => false,
     }
 }
@@ -293,12 +293,12 @@ fn check_version_on_crates_io(crate_name: &str, version: &str) -> bool {
 fn get_max_published_version(crate_name: &str) -> Option<(u32, u32, u32)> {
     let url = format!("https://crates.io/api/v1/crates/{}", crate_name);
     match ureq::get(&url)
-        .set("User-Agent", "rust-script-version-and-commit")
+        .header("User-Agent", "rust-script-version-and-commit")
         .call()
     {
         Ok(response) => {
-            if response.status() == 200 {
-                if let Ok(body) = response.into_string() {
+            if response.status().as_u16() == 200 {
+                if let Ok(body) = response.into_body().read_to_string() {
                     if let Ok(data) = serde_json::from_str::<CratesIoCrate>(&body) {
                         if let Some(versions) = data.versions {
                             let mut max: Option<(u32, u32, u32)> = None;
