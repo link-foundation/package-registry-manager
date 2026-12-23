@@ -90,6 +90,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 
 
+
+## [0.31.1] - 2026-12-23
+
+### Changed
+
+- Use the published gh-manager package and generate release workflows with current checkout, Node.js and crates.io authentication actions.
+
+### Fixed
+
+- Retry CI jobs that GitHub could not assign to a hosted runner and pin the operating system in proposed publishing workflows.
+
 ## [0.29.0] - 2026-12-22
 
 ### Added
