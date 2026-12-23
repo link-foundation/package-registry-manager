@@ -3,8 +3,9 @@
 use anyhow::{bail, Result};
 use serde_json::Value;
 
-use super::{json_list, json_text, Session};
+use super::{json_list, json_text, Instant, Session};
 use crate::model::{SetupStep, StepKind};
+use crate::registry_state::{npm_trusted, truthy, Lookup};
 use crate::release_runs::{eligible_release_runs, failed_publishing_job, RELEASE_RUN_FIELDS};
 use crate::repository_identity::repository_slug;
 
@@ -18,6 +19,35 @@ pub(super) struct ReleaseSelection {
 
 #[allow(clippy::future_not_send)] // Session includes native browser automation.
 impl Session<'_> {
+    pub(super) async fn wait(&mut self, step: &SetupStep) -> Result<()> {
+        let url = self.expand_text(step.url.as_deref().unwrap_or_default());
+        let deadline = Instant::now() + self.options.wait_timeout;
+        loop {
+            if let Lookup::Found(document) = self.client.get_json(&url).await {
+                if truthy(&document)
+                    && (step.id != "confirm-provenance" || self.is_trusted_release(&document))
+                {
+                    if step.id == "confirm-provenance" {
+                        self.conditions.insert("oidc-release-verified");
+                    }
+                    println!("  {url} is ready");
+                    return Ok(());
+                }
+            }
+            if Instant::now() > deadline {
+                bail!("timed out waiting for {url}");
+            }
+            tokio::time::sleep(self.options.poll_interval).await;
+        }
+    }
+
+    fn is_trusted_release(&self, document: &Value) -> bool {
+        npm_trusted(document)
+            && truthy(&document["dist"]["attestations"])
+            && document["version"].as_str()
+                != self.values.get("previous_version").map(String::as_str)
+    }
+
     pub(super) async fn release_query(&self, args: &[&str]) -> Result<String> {
         let step = SetupStep::new(
             "release-lookup",

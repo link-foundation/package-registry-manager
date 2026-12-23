@@ -5,8 +5,7 @@
 //! (lycheeverse/lychee#2297), so a healthy URL behind a RST -- routine for a
 //! rate-limiting host seen from a CI address range -- is reported broken
 //! without a single retry. The workflow now re-asks exactly those URLs
-//! outside lychee and downgrades the ones that answer healthy; a failure
-//! carrying a status code is a host's answer and stays final.
+//! outside lychee. Transient HTTP responses also require a healthy retry.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -46,11 +45,12 @@ fn the_recheck_step_runs_only_when_lychee_failed() {
         .split("\njobs:\n")
         .nth(1)
         .expect("links.yml should declare jobs");
-    let step = step_block(job, "Re-check links that never got an answer");
+    let step = step_block(job, "Re-check transport errors and transient HTTP failures");
 
     assert!(step.contains("if: steps.lychee.outputs.exit_code != 0"));
     assert!(step.contains("id: recheck"));
     assert!(step.contains("run: node scripts/recheck-broken-links.mjs"));
+    assert!(step.contains("LYCHEE_EXIT_CODE: ${{ steps.lychee.outputs.exit_code }}"));
     assert!(step.contains("LYCHEE_OUTPUT: lychee/out.md"));
     assert!(step.contains("RECOVERED_OUTPUT: lychee/recovered.txt"));
 }

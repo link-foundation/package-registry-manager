@@ -9,6 +9,7 @@ on: # zizmor: ignore[dangerous-triggers]
     types: [opened, synchronize, reopened, ready_for_review]
   workflow_run:
     workflows: [CI/CD Pipeline]
+    branches: [main]
     types: [completed]
   workflow_dispatch:
     inputs:
@@ -31,10 +32,22 @@ jobs:
       group: desktop-${{ (github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.ref) || (github.event_name == 'push' && github.sha) || github.run_id }}-resolve
       cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' }}
     name: Resolve release
-    if: ${{ vars.DESKTOP_RELEASE_ENABLED == 'true' && (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success') }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    if: |
+      vars.DESKTOP_RELEASE_ENABLED == 'true' && (
+        github.event_name == 'workflow_dispatch' || (
+          github.event_name == 'workflow_run' &&
+          github.event.workflow_run.head_repository.full_name == github.repository &&
+          (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch') &&
+          github.event.workflow_run.conclusion == 'success'
+        )
+      )
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     outputs:
+      sha: ${{ steps.revision.outputs.sha }}
       tag: ${{ steps.release.outputs.tag }}
       should_build: ${{ steps.release.outputs.should_build }}
     steps:
@@ -48,8 +61,42 @@ jobs:
           EVENT: ${{ github.event_name }}
           INPUT_TAG: ${{ inputs.tag }}
           REPO: ${{ github.repository }}
+          UPSTREAM_EVENT: ${{ github.event.workflow_run.event }}
+          UPSTREAM_ID: ${{ github.event.workflow_run.id }}
           WORKFLOW_RUN_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
         run: bash rust/scripts/desktop-release-resolve.sh
+
+      - name: Resolve immutable release revision
+        id: revision
+        if: steps.release.outputs.should_build == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          sha="$(gh api "repos/$REPO/commits/$TAG" --jq .sha)"
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+          printf 'sha=%s\n' "$sha" >> "$GITHUB_OUTPUT"
+
+      - name: Install cargo-audit
+        if: steps.release.outputs.should_build == 'true'
+        uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
+        with:
+          tool: cargo-audit@0.23.0
+      - name: Audit the release before packaging
+        if: steps.release.outputs.should_build == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ steps.revision.outputs.sha }}
+        run: |
+          # Keep the trusted audit script and fetch only data for the exact tag.
+          # Checking out another revision before installing tools can taint caches.
+          directory="$(mktemp -d)"
+          mkdir "$directory/rust"
+          gh api -H 'Accept: application/vnd.github.raw+json' \
+            "repos/$GITHUB_REPOSITORY/contents/rust/Cargo.lock?ref=$SHA" > "$directory/rust/Cargo.lock"
+          cd "$directory"
+          bash "$GITHUB_WORKSPACE/scripts/audit-cargo-lock.sh"
 
   build:
     concurrency:
@@ -57,16 +104,20 @@ jobs:
       cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' }}
     name: Build ${{ matrix.label }}
     needs: resolve
-    if: ${{ !cancelled() && (github.event_name == 'pull_request' || needs.resolve.outputs.should_build == 'true') }}
+    if: |
+      !cancelled() && (
+        (github.event_name == 'pull_request' && !github.event.pull_request.draft) ||
+        (needs.resolve.result == 'success' && needs.resolve.outputs.should_build == 'true' && needs.resolve.outputs.sha != '')
+      )
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { label: linux-x64, runner: ubuntu-latest }
+          - { label: linux-x64, runner: ubuntu-24.04 }
           - { label: linux-arm64, runner: ubuntu-24.04-arm }
           - { label: macos-x64, runner: macos-15-intel }
           - { label: macos-arm64, runner: macos-15 }
-          - { label: windows-x64, runner: windows-latest }
+          - { label: windows-x64, runner: windows-2025 }
           - { label: windows-arm64, runner: windows-11-arm }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
@@ -79,7 +130,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-          ref: ${{ github.event_name != 'pull_request' && needs.resolve.outputs.tag || '' }}
+          ref: ${{ github.event_name != 'pull_request' && needs.resolve.outputs.sha || '' }}
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master @ 2026-10-01
         with:
           # The `stable` ref is what supplied the action's default toolchain;
@@ -119,23 +170,33 @@ jobs:
           MATRIX_LABEL: ${{ matrix.label }}
         run: |
           set -euo pipefail
+          mkdir -p desktop-checksums
           cd desktop-dist
+          fragment="../desktop-checksums/SHA256SUMS-$MATRIX_LABEL.partial"
           if command -v sha256sum >/dev/null; then
-            find . -type f -print0 | sort -z | xargs -0 sha256sum
+            hash=(sha256sum)
           else
-            find . -type f -exec shasum -a 256 {} +
-          fi | sed 's#  \./#  #' > "SHA256SUMS-$MATRIX_LABEL.partial"
+            hash=(shasum -a 256)
+          fi
+          find . -type f ! -name '*.partial' ! -name 'SHA256SUMS.txt' \
+            -exec "${hash[@]}" {} + | sed 's#  \./#  #' > "$fragment"
+          test -s "$fragment" || { echo '::error::No desktop assets to checksum'; exit 1; }
       - name: Upload packaged assets
         uses: actions/upload-artifact@v7
         with:
           name: desktop-assets-${{ matrix.label }}
-          path: desktop-dist
+          path: |
+            desktop-dist/
+            !desktop-dist/**/*.partial
+            !desktop-dist/**/SHA256SUMS.txt
+          if-no-files-found: error
           retention-days: 7
       - name: Upload checksum fragment
         uses: actions/upload-artifact@v7
         with:
           name: desktop-checksums-${{ matrix.label }}
-          path: desktop-dist/SHA256SUMS-${{ matrix.label }}.partial
+          path: desktop-checksums/SHA256SUMS-${{ matrix.label }}.partial
+          if-no-files-found: error
           retention-days: 7
 
   finalize:
@@ -145,8 +206,11 @@ jobs:
       queue: max
     name: Publish checksums and provenance
     needs: [resolve, build]
-    if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.build.result == 'success' && needs.resolve.outputs.should_build == 'true' }}
-    runs-on: ubuntu-latest
+    if: |
+      !cancelled() && github.event_name != 'pull_request' &&
+      needs.resolve.result == 'success' && needs.resolve.outputs.should_build == 'true' &&
+      needs.build.result == 'success'
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       actions: read
@@ -154,15 +218,16 @@ jobs:
       id-token: write
       attestations: write
     steps:
-      - uses: actions/download-artifact@v8
-        env:
-          NODE_OPTIONS: --disable-warning=DEP0005
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # actionlint 1.7.12 rejects the newer $/ syntax; use the checked-out adapter.
+      - uses: ./.github/actions/download-artifact # zizmor: ignore[self-repository]
         with:
           pattern: desktop-assets-*
           path: release-assets
-      - uses: actions/download-artifact@v8
-        env:
-          NODE_OPTIONS: --disable-warning=DEP0005
+          merge-multiple: true
+      - uses: ./.github/actions/download-artifact # zizmor: ignore[self-repository]
         with:
           pattern: desktop-checksums-*
           path: checksums
@@ -175,7 +240,11 @@ jobs:
           RUN_ID: ${{ github.run_id }}
         run: |
           set -euo pipefail
+          for label in linux-x64 linux-arm64 macos-x64 macos-arm64 windows-x64 windows-arm64; do
+            test -s "checksums/SHA256SUMS-$label.partial"
+          done
           cat checksums/*.partial | sort -k2 > SHA256SUMS.txt
+          (cd release-assets && sha256sum --strict -c ../SHA256SUMS.txt)
           {
             echo 'Desktop build provenance'
             echo '========================'
@@ -186,6 +255,18 @@ jobs:
             echo "Attestation: verify each asset with gh attestation verify <file> --repo $REPOSITORY"
             echo "Run        : $SERVER_URL/$REPOSITORY/actions/runs/$RUN_ID"
           } > BUILD-PROVENANCE.txt
+      - name: Confirm the release tag still points to the audited revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ needs.resolve.outputs.tag }}
+          AUDITED_SHA: ${{ needs.resolve.outputs.sha }}
+        run: |
+          sha="$(gh api "repos/$REPO/commits/$TAG" --jq .sha)"
+          if [[ "$sha" != "$AUDITED_SHA" ]]; then
+            echo '::error::Release tag moved after the dependency audit'
+            exit 1
+          fi
       - name: Attest build provenance
         uses: actions/attest@v4
         with:
@@ -201,8 +282,10 @@ jobs:
           set -euo pipefail
           mapfile -d '' assets < <(find release-assets -type f ! -name '*.partial' -print0)
           [ ${#assets[@]} -gt 0 ] || { echo 'No release assets were downloaded' >&2; exit 1; }
-          gh release upload "$TAG" "${assets[@]}" SHA256SUMS.txt BUILD-PROVENANCE.txt \
+          gh release upload "$TAG" "${assets[@]}" SHA256SUMS.txt \
             --repo "$REPOSITORY" --clobber
+          # Never publish the completion marker alongside a partial upload.
+          gh release upload "$TAG" BUILD-PROVENANCE.txt --repo "$REPOSITORY" --clobber
 
   # Terminal status gate (issue #156): GitHub reports jobs killed by
   # timeout-minutes as cancelled. Observe every other job so a timeout becomes
@@ -215,15 +298,28 @@ jobs:
       - build
       - finalize
     if: ${{ !cancelled() }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      checks: read
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
 
+      - name: Explain skipped desktop publication
+        if: github.event_name == 'workflow_run' && needs.build.result == 'skipped'
+        env:
+          UPSTREAM: ${{ github.event.workflow_run.conclusion }}
+          ENABLED: ${{ vars.DESKTOP_RELEASE_ENABLED == 'true' }}
+        run: echo "::notice::No desktop build. Pipeline result $UPSTREAM, desktop publishing enabled $ENABLED. A successful pipeline with a matching release is required."
+
       - name: Check aggregate pipeline status
         env:
+          GH_TOKEN: ${{ github.token }}
+          PIPELINE_STATUS_VERBOSE: ${{ vars.PIPELINE_STATUS_VERBOSE || '0' }}
           NEEDS_JSON: ${{ toJSON(needs) }}
           IS_MAIN: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}
           RUN_SHA: ${{ github.event.pull_request.head.sha || github.sha }}

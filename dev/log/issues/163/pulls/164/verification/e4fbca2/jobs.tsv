@@ -1,0 +1,24 @@
+0	0_Pipeline Status.txt	302
+7	7_Build Package.txt	1097
+8	8_Test (macos-26).txt	1714
+9	9_Test (ubuntu-24.04).txt	1718
+10	10_Test (windows-2025).txt	1967
+11	11_Browser Parity Smoke Test.txt	655
+12	12_Code Coverage.txt	1247
+13	13_Lint and Format Check.txt	914
+14	14_Release Script Tests.txt	954
+15	15_JavaScript (Node 24 on windows-2025).txt	1312
+16	16_JavaScript (Node 22 on ubuntu-24.04).txt	5078
+17	17_JavaScript (Node 26 on windows-2025).txt	1288
+18	18_Docker Image Build Check.txt	191
+19	19_Changelog Fragment Check.txt	816
+20	20_JavaScript (Node 24 on ubuntu-24.04).txt	1532
+21	21_JavaScript (Node 26 on ubuntu-24.04).txt	1896
+23	23_JavaScript (Node 24 on macos-26).txt	1515
+24	24_Cargo.lock Guard.txt	603
+25	25_Validate Documentation.txt	184
+26	26_Fresh Merge Simulation.txt	2949
+27	27_Version Modification Check.txt	687
+28	28_Secrets Scan.txt	245
+29	29_Detect Changes.txt	953
+30	30_Release Preflight.txt	199

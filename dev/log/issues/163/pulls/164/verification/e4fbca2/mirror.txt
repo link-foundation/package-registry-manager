@@ -1,0 +1,14 @@
+200 15551 https://maven-central.storage-download.googleapis.com/maven2/io/github/link-foundation/links-notation-kotlin/0.31.0/links-notation-kotlin-0.31.0.module
+e28ec4cc9479737363d8db3f816a01c334191c9c04bc611a3333ea492acbac82  maven-central.storage-download.googleapis.com-links-notation-kotlin
+200 3506 https://maven-central.storage-download.googleapis.com/maven2/io/github/link-foundation/links-notation-kotlin-jvm/0.31.0/links-notation-kotlin-jvm-0.31.0.module
+401f5c0b504acd235d6e22bd60acff6d7dced7643d47757c705aeffb6fd3dc63  maven-central.storage-download.googleapis.com-links-notation-kotlin-jvm
+200 15551 https://repo1.maven.org/maven2/io/github/link-foundation/links-notation-kotlin/0.31.0/links-notation-kotlin-0.31.0.module
+e28ec4cc9479737363d8db3f816a01c334191c9c04bc611a3333ea492acbac82  repo1.maven.org-links-notation-kotlin
+200 3506 https://repo1.maven.org/maven2/io/github/link-foundation/links-notation-kotlin-jvm/0.31.0/links-notation-kotlin-jvm-0.31.0.module
+401f5c0b504acd235d6e22bd60acff6d7dced7643d47757c705aeffb6fd3dc63  repo1.maven.org-links-notation-kotlin-jvm
+200 15551 https://repo.maven.apache.org/maven2/io/github/link-foundation/links-notation-kotlin/0.31.0/links-notation-kotlin-0.31.0.module
+e28ec4cc9479737363d8db3f816a01c334191c9c04bc611a3333ea492acbac82  repo.maven.apache.org-links-notation-kotlin
+200 3506 https://repo.maven.apache.org/maven2/io/github/link-foundation/links-notation-kotlin-jvm/0.31.0/links-notation-kotlin-jvm-0.31.0.module
+401f5c0b504acd235d6e22bd60acff6d7dced7643d47757c705aeffb6fd3dc63  repo.maven.apache.org-links-notation-kotlin-jvm
+401f5c0b504acd235d6e22bd60acff6d7dced7643d47757c705aeffb6fd3dc63  tests/fixtures/gradle-publication/jvm.module.json
+e28ec4cc9479737363d8db3f816a01c334191c9c04bc611a3333ea492acbac82  tests/fixtures/gradle-publication/root.module.json

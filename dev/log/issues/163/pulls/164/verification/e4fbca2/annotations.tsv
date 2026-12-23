@@ -1,0 +1,14 @@
+158198349672	failure	Process completed with exit code 1.
+158198349672	failure	Failing jobs: javascript
+158198349672	notice	No code ran in ['JavaScript (Node 26 on macos-26)'].
+158171686091	failure	The job was not acquired by Runner of type hosted even after multiple attempts
+158171686091	notice	Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times.
+158171686091	notice	Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times.
+158170973936	failure	Process completed with exit code 1.
+158170973936	failure	Broken live links were detected.
+158170973936	failure	Process completed with exit code 1.
+158170973936	failure	Broken link detected: https://repo.maven.apache.org/maven2/io/github/link-foundation/links-notation-kotlin/0.31.0/links-notation-kotlin-0.31.0.module
+158170973936	failure	Broken link detected: https://repo.maven.apache.org/maven2/io/github/link-foundation/links-notation-kotlin-jvm/0.31.0/links-notation-kotlin-jvm-0.31.0.module
+158170973936	notice	Summary report available at: https://github.com/link-foundation/package-registry-manager/actions/runs/51209109453#summary-158170973936
+158175040239	failure	Process completed with exit code 1.
+158175040239	failure	Failing jobs: link-checker

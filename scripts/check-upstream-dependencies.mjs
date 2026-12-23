@@ -11,15 +11,18 @@
  * Usage:
  *   node scripts/check-upstream-dependencies.mjs
  *
- * Exit codes:
+ * On a push, a newly published upstream version is advisory. Malformed or
+ * missing dependencies still fail. Otherwise the exit codes are:
  *   - 0: every link-foundation dependency requires its latest release
  *   - 1: a dependency is behind, missing from its manifest, or not found
  */
 
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
+import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
+const semver = createRequire(new URL('../js/package.json', import.meta.url))('semver');
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 /** The link-foundation packages each manifest must keep current. */
@@ -60,15 +63,15 @@ export function cargoRequirement(text, name) {
   return match ? (match[1] ?? match[2]) : null;
 }
 
-/** The lowest version a caret, tilde, or exact requirement accepts. */
+/** Resolve the entire range. A wildcard alone does not set a version floor. */
 export function minimumVersion(requirement) {
-  const match = String(requirement).match(
-    /^\s*[\^~=]?\s*v?(\d+)(?:\.(\d+))?(?:\.(\d+))?/
-  );
-  if (!match) {
+  if (typeof requirement !== 'string' || !/\d/.test(requirement)) return null;
+  try {
+    const minimum = semver.minVersion(requirement);
+    return minimum && [minimum.major, minimum.minor, minimum.patch];
+  } catch {
     return null;
   }
-  return [match[1], match[2] ?? '0', match[3] ?? '0'].map(Number);
 }
 
 /** Negative, zero, or positive as version `left` is below, equal to, or above `right`. */
@@ -129,7 +132,7 @@ export async function checkUpstreamDependencies({
     const latest = await latestVersion(registry, name, fetchJson);
     const minimum = minimumVersion(requirement);
     const behind =
-      !minimum || compareVersions(minimum, minimumVersion(latest)) < 0;
+      !minimum || !semver.valid(latest) || compareVersions(minimum, minimumVersion(latest)) < 0;
     results.push({
       manifest,
       name,
@@ -143,16 +146,26 @@ export async function checkUpstreamDependencies({
   return results;
 }
 
+export function severity(result, event) {
+  if (!result.problem) return 'ok';
+  if (event === 'push' && minimumVersion(result.requirement) && semver.valid(result.latest)) {
+    return 'warning';
+  }
+  return 'error';
+}
+
 async function main() {
   const results = await checkUpstreamDependencies();
   for (const result of results) {
     console.log(
       result.problem
-        ? `✗ ${result.problem}`
+        ? severity(result, process.env.GITHUB_EVENT_NAME) === 'warning'
+          ? `::warning::${result.problem}`
+          : `✗ ${result.problem}`
         : `✓ ${result.manifest}: ${result.name} ${result.requirement} (latest ${result.latest})`
     );
   }
-  if (results.some((result) => result.problem)) {
+  if (results.some((result) => severity(result, process.env.GITHUB_EVENT_NAME) === 'error')) {
     console.log(
       '\nBump the requirement to the latest release (a 0.x caret never reaches the next minor).'
     );

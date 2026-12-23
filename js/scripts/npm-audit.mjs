@@ -23,17 +23,23 @@ const ignored = new Set(
 );
 
 let report;
+let failed = false;
 try {
-  report = execFileSync("npm", ["audit", "--package-lock-only", "--json"], {
-    encoding: "utf8",
-    maxBuffer: 64 * 1024 * 1024,
-  });
+  report = execFileSync(
+    "npm",
+    ["audit", "--package-lock-only", "--audit-level=low", "--json"],
+    {
+      encoding: "utf8",
+      maxBuffer: 64 * 1024 * 1024,
+    },
+  );
 } catch (error) {
   // npm audit exits non-zero whenever it finds anything; the JSON is still
   // on stdout. Anything else (no stdout) is a real failure.
   if (!error.stdout || error.status !== 1 || error.signal) {
     throw error;
   }
+  failed = true;
   report = error.stdout;
 }
 
@@ -53,7 +59,7 @@ if (
   throw new Error("npm audit returned an invalid vulnerability report");
 }
 const { vulnerabilities } = parsed;
-const advisories = collectAdvisories(vulnerabilities);
+const advisories = collectAdvisories(vulnerabilities, failed);
 
 const unhandled = [...advisories].filter(([id]) => !ignored.has(id));
 for (const [id, description] of advisories) {

@@ -100,7 +100,7 @@ else
   echo "::endgroup::"
 
   echo "::group::cargo clippy --manifest-path rust/Cargo.toml --all-targets --all-features"
-  cargo clippy --manifest-path rust/Cargo.toml --all-targets --all-features || status=1
+  bash rust/scripts/check-cargo-warnings.sh || status=1
   echo "::endgroup::"
 
   echo "::group::cargo test --manifest-path rust/Cargo.toml --all-features"

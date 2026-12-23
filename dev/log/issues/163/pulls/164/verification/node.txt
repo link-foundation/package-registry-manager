@@ -1,0 +1,16 @@
+✔ registry setup is advisory on PRs and required for main releases (809.404167ms)
+✔ only a superseded synchronize run may lose a read-only job (519.190417ms)
+✔ reads requirements from package.json and Cargo.toml (2.092667ms)
+✔ compares the lowest accepted version with the latest release (4.806417ms)
+✔ flags a dependency frozen behind its latest release (1.255667ms)
+✔ only upstream version drift is advisory on push (0.261292ms)
+✔ uses complete semver ranges and rejects ambiguous registry answers (0.664292ms)
+✔ compare all unvalidated commits and fall back to a full scan (82.758375ms)
+ℹ tests 8
+ℹ suites 0
+ℹ pass 8
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1376.560084

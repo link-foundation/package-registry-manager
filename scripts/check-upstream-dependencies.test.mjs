@@ -7,6 +7,7 @@ import {
   compareVersions,
   minimumVersion,
   npmRequirement,
+  severity,
 } from './check-upstream-dependencies.mjs';
 
 const CARGO = `[package]
@@ -95,4 +96,29 @@ test('flags a dependency frozen behind its latest release', async () => {
       'lino-arguments is not a dependency in rust/Cargo.toml',
     ]
   );
+});
+
+test('only upstream version drift is advisory on push', () => {
+  const drift = { problem: 'old', requirement: '^0.1.0', latest: '0.2.0' };
+  assert.equal(severity(drift, 'push'), 'warning');
+  for (const event of [undefined, 'pull_request', 'schedule', 'workflow_dispatch']) {
+    assert.equal(severity(drift, event), 'error');
+  }
+  assert.equal(severity({ problem: 'missing' }, 'push'), 'error');
+  assert.equal(severity({ ...drift, requirement: '*' }, 'push'), 'error');
+  assert.equal(severity({ problem: null }, 'push'), 'ok');
+});
+
+test('uses complete semver ranges and rejects ambiguous registry answers', async () => {
+  assert.deepEqual(minimumVersion('^22.22.2 || ^24.15.0 || >=26.0.0'), [22, 22, 2]);
+  assert.deepEqual(minimumVersion('>=1.1.0 <2.0.0'), [1, 1, 0]);
+  assert.deepEqual(minimumVersion('1.2 - 2'), [1, 2, 0]);
+  assert.deepEqual(minimumVersion('2.x'), [2, 0, 0]);
+  assert.equal(minimumVersion('1.2.3 invalid'), null);
+  const [result] = await checkUpstreamDependencies({
+    upstream: [{ registry: 'npm', name: 'demo', manifest: 'package.json' }],
+    readManifest: () => '{"dependencies":{"demo":"^1.0.0"}}',
+    fetchJson: async () => ({ version: '2.x' }),
+  });
+  assert.equal(severity(result, 'push'), 'error');
 });

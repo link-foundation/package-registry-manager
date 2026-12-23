@@ -92,6 +92,11 @@ failed="$(join_names "$failed_lines")"; cancelled="$(join_names "$cancelled_line
 echo "Failed jobs:    ${failed:-<none>}"
 echo "Cancelled jobs: ${cancelled:-<none>}"
 status=0
+if [[ -n "$failed$cancelled" && -n "${GH_TOKEN:-}" && -n "${GITHUB_RUN_ATTEMPT:-}" ]]; then
+  # The matrix result can be failure even when no runner started. Keep the
+  # verdict independent of this diagnostic and of Checks API availability.
+  python3 "$SCRIPT_DIR/runner_recovery.py" report || echo "Runner diagnostics unavailable" >&2
+fi
 if [ -n "$failed" ]; then
   echo "::error title=Pipeline failed::Failing jobs: ${failed}"; status=1
 fi

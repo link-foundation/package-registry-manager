@@ -9,6 +9,7 @@ on:
       - '**.html'
       - '.github/workflows/links.yml'
       - '.lycheeignore'
+      - 'lychee.toml'
       - 'scripts/check-web-archive.mjs'
       - 'scripts/check-web-archive.test.mjs'
       - 'scripts/recheck-broken-links.mjs'
@@ -21,6 +22,7 @@ on:
       - '**.html'
       - '.github/workflows/links.yml'
       - '.lycheeignore'
+      - 'lychee.toml'
       - 'scripts/check-web-archive.mjs'
       - 'scripts/check-web-archive.test.mjs'
       - 'scripts/recheck-broken-links.mjs'
@@ -42,7 +44,7 @@ env:
 jobs:
   link-checker:
     name: Check Links
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     # Typical run: <1min with lychee cache. 10min prevents slow
     # external hosts or Wayback Machine probes from hanging the workflow.
     timeout-minutes: 10
@@ -93,16 +95,17 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Re-check links that never got an answer
+      - name: Re-check transport errors and transient HTTP failures
         # --max-retries never retries a failure during the connect phase
         # (lycheeverse/lychee#2297), so a healthy URL behind a connection
         # reset is reported broken without one retry. Ask those URLs again
-        # outside lychee. A failure carrying a status code is a host's
-        # answer and stays final.
+        # outside lychee. Rate limits and server failures also require
+        # a successful live response before the gate can pass.
         if: steps.lychee.outputs.exit_code != 0
         id: recheck
         run: node scripts/recheck-broken-links.mjs
         env:
+          LYCHEE_EXIT_CODE: ${{ steps.lychee.outputs.exit_code }}
           LYCHEE_OUTPUT: lychee/out.md
           RECOVERED_OUTPUT: lychee/recovered.txt
 
@@ -115,6 +118,7 @@ jobs:
         id: webarchive
         run: node scripts/check-web-archive.mjs
         env:
+          LYCHEE_EXIT_CODE: ${{ steps.lychee.outputs.exit_code }}
           LYCHEE_OUTPUT: lychee/out.md
           RECOVERED_URLS: lychee/recovered.txt
 
@@ -152,8 +156,12 @@ jobs:
     needs:
       - link-checker
     if: ${{ !cancelled() }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      checks: read
     steps:
       - uses: actions/checkout@v7
         with:
@@ -161,6 +169,8 @@ jobs:
 
       - name: Check aggregate pipeline status
         env:
+          GH_TOKEN: ${{ github.token }}
+          PIPELINE_STATUS_VERBOSE: ${{ vars.PIPELINE_STATUS_VERBOSE || '0' }}
           NEEDS_JSON: ${{ toJSON(needs) }}
           IS_MAIN: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}
           RUN_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
