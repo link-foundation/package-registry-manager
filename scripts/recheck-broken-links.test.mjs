@@ -37,6 +37,22 @@ const linksWorkflow = readFileSync(
   'utf8'
 );
 
+it('links both Gradle fixtures on the mirror using their published coordinates', () => {
+  const dir = path.join(repoRoot, 'tests', 'fixtures', 'gradle-publication');
+  const read = (file) => readFileSync(path.join(dir, file), 'utf8');
+  const { component, variants } = JSON.parse(read('root.module.json'));
+  const jvm = variants.find(
+    (variant) => variant['available-at']?.module === `${component.module}-jvm`
+  )['available-at'];
+  const docs = read('README.md');
+  // Shared runner throttling persisted through every retry in run 51209109453.
+  const mirror = 'https://maven-central.storage-download.googleapis.com/maven2';
+  for (const { group, module, version } of [component, jvm]) {
+    const url = `${mirror}/${group.replaceAll('.', '/')}/${module}/${version}/${module}-${version}.module`;
+    assert.ok(docs.includes(`](${url})`), `Missing fixture link to ${url}`);
+  }
+});
+
 function once(fn) {
   let called = false;
   return (...args) => {

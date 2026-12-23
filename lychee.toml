@@ -4,7 +4,7 @@
 concurrency = 2
 request_interval = "1s"
 
-# Maven Central can throttle even a pair of simultaneous fixture requests.
-[hosts."repo.maven.apache.org"]
+# Keep requests for the mirrored Gradle fixtures sequential.
+[hosts."maven-central.storage-download.googleapis.com"]
 concurrency = 1
 request_interval = "2s"
