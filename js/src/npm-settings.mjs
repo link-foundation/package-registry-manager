@@ -108,7 +108,10 @@ export async function approveNpmList(item, session, auth) {
       ],
       "check-trust",
     );
-  let result = await list();
+  let result =
+    auth.expired && !auth.attempted
+      ? { code: 1, stderr: "E401" }
+      : await list();
   if (
     result.code !== 0 &&
     /\bE401\b|\bENEEDAUTH\b/.test(`${result.stderr} ${result.stdout}`) &&

@@ -143,7 +143,7 @@ test("PyPI provenance names its publisher; unavailable configuration never means
             },
       ),
   });
-  assert.equal(result.packages[0].publisher_settings_verified, false);
+  assert.equal(result.packages[0].publisher_settings_verified, undefined);
   assert.equal(buildPlans(result)[0].mode, "repair");
 });
 
@@ -207,7 +207,10 @@ test("only exact repository, workflow and environment matches count as the repla
 });
 
 function sessionWith(publishers) {
-  let stored = structuredClone(publishers);
+  let stored = structuredClone(publishers).map((entry) => ({
+    permissions: ["createPackage"],
+    ...entry,
+  }));
   const commands = [];
   const plan = buildPlans(fixture)[0];
   return {
@@ -681,3 +684,17 @@ const handle=setInterval(()=>{
     );
   },
 );
+
+test("repair cannot remove a publisher using a stage-only replacement", async () => {
+  const session = sessionWith(
+    evidence.publishers.map((entry) => ({
+      ...entry,
+      permissions: ["createStagedPackage"],
+    })),
+  );
+  await assert.rejects(
+    runRepositoryRepair(session, { id: "verify-repository-publisher" }),
+    /old publishers were kept/,
+  );
+  assert.ok(!session.conditions.has("repository-publisher-verified"));
+});

@@ -12,7 +12,12 @@ import nugetPage from "./nuget-page.mjs";
 export async function webSettings(page, item, repo, options) {
   if (item.registry === "pypi") {
     const rows = await page.evaluate(
-      `document.querySelector(".table--publisher-list") ? ${PYPI_PUBLISHERS_SCRIPT} : null`,
+      `(() => {
+        const table = document.querySelector(".table--publisher-list");
+        if (!table) return null;
+        const rows = ${PYPI_PUBLISHERS_SCRIPT};
+        return rows.length === table.querySelectorAll("tbody tr").length ? rows : null;
+      })()`,
     );
     if (!Array.isArray(rows)) {
       throw new Error("PyPI settings unavailable");
@@ -30,37 +35,54 @@ export async function webSettings(page, item, repo, options) {
   }
   const slug = repositorySlug(repo);
   const { workflow } = nugetWorkflowIdentity({ workflow: item.workflow }, item);
-  const candidates = snapshot.policies.filter(
+  const relevant = snapshot.policies.filter(
     (p) =>
       `${p.organization}/${p.repository}`.toLowerCase() ===
         slug.toLowerCase() &&
-      p.workflow === workflow &&
-      (p.environment ?? "") === (item.environment ?? ""),
+      (p.workflow === workflow ||
+        p.package_ids.some(
+          (id) => id.toLowerCase() === item.name.toLowerCase(),
+        )),
   );
+  // Gallery evaluates policies in creation order, before checking scopes.
+  const candidates = relevant
+    .filter(
+      (p) =>
+        p.workflow === workflow &&
+        (p.environment ?? "") === (item.environment ?? ""),
+    )
+    .sort((a, b) => a.evaluation_order - b.evaluation_order);
   const policy =
     candidates.find((p) => p.activation !== "inactive") ?? candidates[0];
   const result = {
-    configured_publishers: candidates.map((p) => ({
+    configured_publishers: relevant.map((p) => ({
       repository: slug,
       workflow: p.workflow,
       environment: p.environment || null,
       permissions: p.operations,
       activation: p.activation,
       package_ids: p.package_ids,
+      package_owner: p.package_owner,
     })),
     publisher_settings_verified: false,
   };
   if (!policy) {
     return result;
   }
-  const ids = JSON.parse(
-    await identityCommand(
-      "gh",
-      ["api", `repos/${slug}`, "--jq", "[.owner.id,.id]"],
-      options,
-    ),
+  const output = await identityCommand(
+    "gh",
+    ["api", `repos/${slug}`, "--jq", "[.owner.id,.id]"],
+    options,
   );
+  if (!output) {
+    delete result.publisher_settings_verified;
+    result.publisher_settings_reason =
+      "check GitHub repository and owner IDs with gh api before trusting this NuGet policy";
+    return result;
+  }
+  const ids = JSON.parse(output);
   result.publisher_settings_verified =
+    Boolean(policy.package_owner) &&
     policy.activation === "active" &&
     policy.owner_id === String(ids[0]) &&
     policy.repository_id === String(ids[1]) &&

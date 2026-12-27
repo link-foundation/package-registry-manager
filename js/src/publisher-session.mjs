@@ -30,6 +30,10 @@ export function publisherSession(values, browser, connectPage) {
     (!values.registry?.length ||
       values.registry.map(parseRegistry).includes("npm"))
   ) {
+    options.onNpmExpired = () => {
+      auth.expired = true;
+    };
+    options.hasNpmSession = () => auth.attempted;
     options.readNpmPublishers = (item, repository) => {
       if (values.package && values.package !== item.name) {
         return;
@@ -88,7 +92,7 @@ export function publisherSession(values, browser, connectPage) {
     });
     return connection;
   }
-  if (values["verify-publishers"]) {
+  if (values["verify-publishers"] && !values["no-browser"]) {
     options.readWebPublishers = (item, repo) =>
       enqueue(async () => {
         const { webSettings } = await import("./web-settings.mjs");

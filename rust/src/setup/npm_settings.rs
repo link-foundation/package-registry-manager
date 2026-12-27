@@ -17,17 +17,33 @@ fn receipt(name: &str) -> Option<PathBuf> {
     )))
 }
 
-pub(super) fn remember(plan: &SetupPlan) {
+pub(super) fn remember(plan: &SetupPlan, output: &str) -> anyhow::Result<()> {
     let (Some(target), Some(file)) = (&plan.oidc_publisher, receipt(&plan.package.name)) else {
-        return;
+        return Ok(());
     };
+    let entries = npm_publishers(output);
+    let actual = entries
+        .iter()
+        .find(|entry| crate::repository_identity::publisher_matches(entry, target));
+    if actual.is_some_and(|entry| {
+        crate::repository_identity::grants_match(entry, &plan.package) == Some(false)
+    }) {
+        anyhow::bail!("npm stored a publisher without the required publish permissions");
+    }
+    let grants = actual
+        .and_then(|entry| entry.permissions.as_ref())
+        .map_or_else(
+            || serde_json::json!(crate::repository_identity::required_grants(&plan.package)),
+            |values| serde_json::json!(values),
+        );
     save(
         &file,
         &serde_json::json!({
             "repository":format!("{}/{}",target.organization,target.repository),
-            "permissions":crate::repository_identity::required_grants(&plan.package), "workflow":target.workflow,"environment":target.environment
+            "permissions":grants, "workflow":target.workflow,"environment":target.environment
         }),
     );
+    Ok(())
 }
 
 fn save(file: &Path, publisher: &serde_json::Value) {

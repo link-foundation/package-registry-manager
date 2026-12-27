@@ -48,6 +48,8 @@ pub fn scan_matches() -> Vec<String> {
         [
             ".github/workflows/*.yml",
             ".github/workflows/*.yaml",
+            ".github/actions/**/action.yml",
+            ".github/actions/**/action.yaml",
             ".package-registry-manager.json",
         ]
         .map(str::to_owned),
@@ -391,7 +393,12 @@ pub async fn scan_repositories_with_checkpoints(
                 .collect();
             let scripts: Vec<String> = crate::publishers::script_references(&lines)
                 .into_iter()
-                .map(|reference| reference.trim_start_matches("./").to_owned())
+                .map(|reference| {
+                    reference
+                        .trim_start_matches("../")
+                        .trim_start_matches("./")
+                        .to_owned()
+                })
                 .filter(|reference| !reference.split('/').any(|part| part == ".."))
                 .collect();
             if !scripts.is_empty() {

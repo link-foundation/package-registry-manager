@@ -1,3 +1,4 @@
+import { reviewPath } from "./readiness.mjs";
 import { credentialRequirements } from "./credential-requirements.mjs";
 import { auditConfig, applyAuditConfig } from "./audit-config.mjs";
 import { cppDistribution } from "./cpp-distribution.mjs";
@@ -253,7 +254,8 @@ export async function inspectRepository(repository, options = {}) {
           const matchDirectories =
             (counts.get(item.registry) > 1 &&
               TRUSTED_REGISTRIES.includes(item.registry)) ||
-            SCOPED_REGISTRIES.includes(item.registry);
+            SCOPED_REGISTRIES.includes(item.registry) ||
+            reviewPath.test(item.manifest);
           const scoped =
             matchDirectories || item.registry === "npm"
               ? new Map([
@@ -434,13 +436,14 @@ function withPublisher(item, workflows, publishers) {
     result.workflow_callees = publisher.callees;
   }
   if (publisher.gate) {
-    result.authentication_gate = publisher.gate;
+    result.authentication_gate = { ...publisher.gate };
   }
   if (publisher.environment) {
     result.environment = publisher.environment;
   }
   if (publisher.candidates.length > 1) {
     result.workflow_candidates = publisher.candidates;
+    result.workflow_details = publisher.details;
   }
   const credentials = credentialRequirements(item.registry, workflows);
   if (credentials) {

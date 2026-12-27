@@ -51,41 +51,9 @@ export async function workflowReport(inspection, options) {
     expectedVersions: true,
     probeOptions: {
       ...options,
+      slug,
       readCratesPublishers: undefined,
       readNpmPublishers: undefined,
     },
   });
-}
-
-// Job ids can be replaced by display names or prefixed by a reusable caller.
-export function matchingRelease(item, release) {
-  if (!release || !release.jobs?.length) {
-    return release;
-  }
-  const names = [
-    ...(item.workflow_jobs ?? []),
-    ...(item.workflow_job_names ?? []),
-  ].map((name) => name.toLowerCase());
-  const matching = release.jobs.filter((job) =>
-    job.name
-      ?.toLowerCase()
-      .split(" / ")
-      .some((part) =>
-        names.some((n) => part === n || part.startsWith(`${n} (`)),
-      ),
-  );
-  const failed = matching.some((j) => j.conclusion === "failure");
-  const succeeded = matching.some((j) => j.conclusion === "success");
-  return {
-    ...release,
-    state: failed
-      ? "failed"
-      : succeeded
-        ? "succeeded"
-        : matching.some((j) => j.status !== "completed")
-          ? "running"
-          : "unknown",
-    wait_timeout:
-      release.wait_timeout && matching.some((j) => j.status !== "completed"),
-  };
 }

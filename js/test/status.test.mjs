@@ -350,6 +350,7 @@ test("status text shows live jobs and pending packages", () => {
       {
         registry: "crates-io",
         name: "router",
+        workflow: "release.yml",
         version: "1.25.0",
         expected_version: "1.25.1",
         expected_version_exists: false,

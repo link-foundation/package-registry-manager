@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, writeFile, rm, readFile } from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 import { inspectRepository } from "../src/discovery.mjs";
@@ -191,4 +191,163 @@ test("foreign registry and patched dependencies stay visible outside the release
   const [result] = packageStatuses([item], { state: "failed" });
   assert.equal(result.state, "excluded");
   assert.doesNotMatch(result.action, /retry/);
+});
+
+test("dispatchers follow only publish mode, including Rust workspace scripts", async (t) => {
+  const items = await fixture(t, {
+    "js/package.json": '{"name":"meta-ontology"}',
+    "rust/lang/Cargo.toml": '[package]\nname="lang"\nversion="1.2.3"',
+    "js/scripts/release.mjs": `function npm(...args) { execFileSync("npm",args); }
+ if(process.argv[2]==="publish") npm(
+ "publish",archive);`,
+    "rust/scripts/publish-crate.rs":
+      'let mut cmd = Command::new("cargo");\ncmd.arg("publish").arg("-p").arg(&name);',
+    "release.yml": `jobs:
+  ship:
+    permissions: {id-token: write}
+    steps:
+      - run: node js/scripts/release.mjs publish registry-package`,
+    "credentials.yml": `jobs:
+  preflight:
+    permissions: {id-token: write}
+    steps:
+      - run: node js/scripts/release.mjs preflight`,
+    "rust.yml": `jobs:
+  ship:
+    steps:
+      - run: rust-script rust/scripts/publish-crate.rs --rust-root rust`,
+  });
+  assert.deepEqual(
+    items.map((p) => p.workflow),
+    ["release.yml", "rust.yml"],
+  );
+});
+
+test("a bindings callee maps tarball and NuGet uploads to its token-only caller", async (t) => {
+  const items = await fixture(t, {
+    "bindings/js/package.json": '{"name":"links-fs"}',
+    "bindings/cs/LinksFs.csproj": "<PackageId>LinksFs</PackageId>",
+    "release.yml": `jobs:
+  bindings:
+    uses: ./.github/workflows/bindings.yml`,
+    "bindings.yml": `on: workflow_call
+jobs:
+  ship:
+    steps:
+      - run: npm publish "dist/links-fs-$VERSION.tgz"
+        env:
+          NODE_AUTH_TOKEN: ${"${{ secrets.NPM_TOKEN }}"}
+      - run: dotnet nuget push "dist/LinksFs.$VERSION.nupkg"
+        env:
+          NUGET_API_KEY: ${"${{ secrets.NUGET_API_KEY }}"}`,
+  });
+  assert.equal(items.length, 2);
+  for (const item of items) {
+    assert.equal(item.workflow, "release.yml");
+    assert.equal(item.publishing_policy, "token-only");
+    assert.match(item.warnings.join(" "), /token-only/);
+  }
+});
+
+test("Kotlin stages and Swift exports the root and named source tree only", async (t) => {
+  const manifest = (name) =>
+    `let package = Package(name: "${name}", products: [.library(name: "${name}", targets: ["Core"])])`;
+  const items = await fixture(t, {
+    "Package.swift": manifest("UI"),
+    "native/swift/LinksNotation/Package.swift": manifest("LinksNotation"),
+    "other/Package.swift": manifest("Other"),
+    "scripts/publish-swift.py": `PARSER_PATH = "native/swift/LinksNotation"
+PARSER_REPOSITORY = "org/links-notation-swift"
+run("git","tag",version)
+run("git","push",repository)`,
+    "publish-swift.yml": `jobs:
+  publish:
+    steps:
+      - run: python3 -B scripts/publish-swift.py publish
+  check:
+    steps:
+      - run: python3 -B scripts/publish-swift.py verify-published`,
+    "packages/ui-kotlin/build.gradle.kts": await readFile(
+      new URL(
+        "../../tests/fixtures/gradle-publication/ui-kotlin/packages/ui-kotlin/build.gradle.kts",
+        import.meta.url,
+      ),
+      "utf8",
+    ),
+    "publish-kotlin.yml": `jobs:
+  upload:
+    defaults:
+      run:
+        working-directory: packages/ui-kotlin
+    steps:
+      - run: |
+          bash ../../kotlin/scripts/gradle-check.sh --no-configuration-cache \\
+            -PuiKotlinRequireAndroid=true publishToMavenCentral`,
+  });
+  const kotlin = items.find((p) => p.registry === "maven-central");
+  assert.equal(kotlin.workflow, "publish-kotlin.yml");
+  assert.equal(kotlin.publish_operation, "stage");
+  const swift = items.filter((p) => p.workflow === "publish-swift.yml");
+  assert.deepEqual(swift.map((p) => p.manifest).sort(), [
+    "Package.swift",
+    "native/swift/LinksNotation/Package.swift",
+  ]);
+  assert.deepEqual(swift[0].workflow_jobs, ["publish"]);
+  assert.equal(
+    swift.find((p) => p.name === "LinksNotation").distribution_repository,
+    "org/links-notation-swift",
+  );
+});
+
+test("push shell script belongs to the packed C# project and not the C++ package", async (t) => {
+  const items = await fixture(t, {
+    "csharp/Interfaces.csproj": "<PackageId>Platform.Interfaces</PackageId>",
+    "cpp/Native.csproj": "<PackageId>Platform.Native</PackageId>",
+    ".github/scripts/push-nuget-package.sh":
+      'dotnet nuget push "$1" --api-key "$NUGET_API_KEY"',
+    "csharp.yml": `jobs:
+  publish:
+    permissions: {id-token: write}
+    steps:
+      - run: dotnet pack csharp/Interfaces.csproj
+      - uses: NuGet/login@v1
+      - working-directory: csharp
+        run: bash ../.github/scripts/push-nuget-package.sh "$PACKAGE"
+        env:
+          NUGET_API_KEY: ${"${{ steps.login.outputs.NUGET_API_KEY || secrets.NUGET_TOKEN }}"}`,
+    "deploy-cpp.yml": `jobs:
+  ship:
+    steps:
+      - run: dotnet nuget push dist/Platform.Native.1.nupkg`,
+  });
+  const library = items.find((p) => p.name === "Platform.Interfaces");
+  assert.equal(library.workflow, "csharp.yml");
+  assert.equal(library.publishing_policy, "oidc-with-token-fallback");
+  assert.equal(
+    items.find((p) => p.name === "Platform.Native").workflow,
+    "deploy-cpp.yml",
+  );
+});
+
+test("templates and copies remain visible, explicit nested releases remain actionable", async (t) => {
+  const items = await fixture(t, {
+    "package.json": '{"name":"@org/example-package-name"}',
+    "testapp/package.json": '{"name":"sample"}',
+    "tools/x/upstream/package.json": '{"name":"upstream"}',
+    "examples/sdk/package.json": '{"name":"sdk"}',
+    "sdk.yml": `jobs:
+  ship:
+    steps:
+      - working-directory: examples/sdk
+        run: npm publish`,
+  });
+  assert.equal(
+    items.find((p) => p.name.includes("example-package")).template_manifest,
+    true,
+  );
+  const rows = packageStatuses(items);
+  assert.deepEqual(
+    rows.filter((p) => p.state !== "excluded").map((p) => p.name),
+    ["sdk"],
+  );
 });

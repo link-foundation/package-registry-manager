@@ -202,7 +202,7 @@ export class SetupBrowserSession {
     }
     const page = await this.visiblePage();
     try {
-      if (this.options.publisherAudit) {
+      if (this.options.publisherAudit || this.plan.registry === "npm") {
         await page.selectOrigin?.(url);
         await page.focus?.();
       }
@@ -244,7 +244,7 @@ export class SetupBrowserSession {
           ...this.options.importDiscovery,
         }),
         headless,
-        passive: headless || this.plan.registry === "crates-io",
+        passive: headless || ["npm", "crates-io"].includes(this.plan.registry),
         profile: this.options.browserProfile,
         verbose: quiet ? false : this.options.verbose,
         domains,

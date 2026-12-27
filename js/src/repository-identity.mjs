@@ -224,10 +224,10 @@ export async function identityCommand(program, args, options = {}) {
     }
     return cache.get(key);
   }
-  if (options.runIdentity) {
-    return options.runIdentity(program, args);
-  }
   try {
+    if (options.runIdentity) {
+      return await options.runIdentity(program, args, options);
+    }
     const { stdout } = await execute(program, args, {
       cwd: options.repository,
       timeout: 10_000,
@@ -235,7 +235,16 @@ export async function identityCommand(program, args, options = {}) {
       env: options.env ?? process.env,
     });
     return stdout;
-  } catch {
+  } catch (error) {
+    if (
+      program === "npm" &&
+      args[0] === "trust" &&
+      /\b(?:E401|ENEEDAUTH)\b/.test(
+        `${error.stderr} ${error.stdout} ${error.code}`,
+      )
+    ) {
+      options.onNpmExpired?.();
+    }
     if (options.verbose) {
       console.error(`${program} repository identity lookup unavailable`);
     }
@@ -347,7 +356,10 @@ export function publisherIdentities(document) {
   ];
 }
 
-export function publisherMatches(publisher, expected) {
+export function publisherMatches(publisher, expected, item) {
+  if (item?.registry === "npm" && !npmGrant(publisher, item)) {
+    return false;
+  }
   return (
     publisher.repository.toLowerCase() ===
       `${expected.organization}/${expected.repository}`.toLowerCase() &&
@@ -364,7 +376,12 @@ export function applyPublisherTarget(item, options) {
   if (options.workflow && options.workflow !== item.workflow) {
     item.workflow = options.workflow;
     delete item.workflow_jobs;
+    delete item.workflow_job_names;
     delete item.workflow_callees;
+    delete item.authentication_gate;
+    delete item.publishing_policy;
+    delete item.publish_operation;
+    Object.assign(item, item.workflow_details?.[options.workflow]);
   }
   if (options.publisherEnvironment !== undefined) {
     item.environment = options.publisherEnvironment;
@@ -413,11 +430,7 @@ export function verifyPublisherSettings(item, repository) {
       delete item.warnings;
     }
   }
-  if (
-    unknown ||
-    (!item.configured_publishers &&
-      !(item.registry === "pypi" && item.trusted_publishing))
-  ) {
+  if (unknown || !item.configured_publishers) {
     delete item.publisher_settings_verified;
     return;
   }

@@ -214,6 +214,13 @@ export async function connectAutomation(
     }
     headless = false;
   }
+  if (
+    existingOnly &&
+    (browser.attach ||
+      findBrowserSource(browser.channel)?.controlProtocol === "bidi")
+  ) {
+    return;
+  }
   if (browser.attach?.mode === "extension") {
     return connectExtension();
   }
@@ -283,18 +290,9 @@ export async function connectAutomation(
       .pages()
       .find((tab) => !tab.isClosed?.() && tab.url()?.startsWith(`${origin}/`));
     if (existing) {
-      // Some adapters create a blank tab when connecting. Only discard
-      // that tab, never another registry's loaded page.
-      if (
-        page !== existing &&
-        page?.url?.() === "about:blank" &&
-        !page.isClosed?.()
-      ) {
-        await page.close();
-      }
       page = existing;
     } else if (
-      (endpoint && page?.url?.() !== "about:blank") ||
+      (endpoint && page === connection.page) ||
       page?.isClosed?.() ||
       page?.url()?.startsWith("https://")
     ) {

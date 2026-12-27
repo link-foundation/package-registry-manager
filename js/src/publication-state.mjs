@@ -60,6 +60,27 @@ export async function versionEvidence(item, document, url, options, getJson) {
         }
       }
       break;
+    case "rubygems":
+      if (!options.statusOnly) {
+        state.registry_state_reason =
+          "exact-version lookup is unsupported for this provider";
+        break;
+      }
+      state.latest_version = document.version;
+      if (expected) {
+        state.version_evidence_url = url.replace("/gems/", "/versions/");
+        const releases = await getJson(state.version_evidence_url, options);
+        if (
+          Array.isArray(releases) &&
+          releases.every((v) => typeof v.number === "string")
+        ) {
+          versions = releases.map((v) => v.number);
+        } else {
+          state.registry_state_reason =
+            "RubyGems versions unavailable; check the gem version list";
+        }
+      }
+      break;
     case "docker-hub":
       if (expected) {
         state.version_evidence_url = `${url}/tags/${encodeURIComponent(expected)}`;

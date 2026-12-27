@@ -124,8 +124,8 @@ export async function probeRegistryState(inspection, options = {}) {
   options = { probeReads: new Map(), ...options };
   const probed = structuredClone(inspection);
   let npmAccount, checkout;
-  options.slug = repositorySlug(probed.repository);
   await resolveRepository(probed, options);
+  options.slug = repositorySlug(probed.repository);
   await inspectManifestRepositories(probed);
   await Promise.all(
     probed.packages.map(async (packageInfo) => {
@@ -133,6 +133,14 @@ export async function probeRegistryState(inspection, options = {}) {
         return;
       }
       try {
+        if (
+          options.statusOnly &&
+          options.containerTag &&
+          ["docker-hub", "ghcr"].includes(packageInfo.registry)
+        ) {
+          packageInfo.version = options.containerTag;
+          packageInfo.version_source = "--container-tag";
+        }
         const state = await probePackage(packageInfo, {
           ...options,
           onError: (error) =>
@@ -167,6 +175,9 @@ export async function probeRegistryState(inspection, options = {}) {
             packageInfo[key] = state[key];
           }
         }
+        // A previous authenticated read cannot stand in for this probe.
+        delete packageInfo.configured_publishers;
+        delete packageInfo.publisher_settings_verified;
         const evidence = { ...packageInfo, ...state };
         if (state.configured_publishers !== undefined) {
           packageInfo.configured_publishers = state.configured_publishers;
@@ -174,7 +185,15 @@ export async function probeRegistryState(inspection, options = {}) {
         if (state.provenance_repositories?.length) {
           packageInfo.provenance_repositories = state.provenance_repositories;
         }
-        const reviewOnly = options.statusOnly && exclusion(packageInfo);
+        compareRepositories(packageInfo, probed.repository, evidence);
+        const reviewOnly =
+          options.statusOnly &&
+          exclusion(packageInfo) &&
+          !(
+            packageInfo.workflow &&
+            packageInfo.identity_conflicts?.length &&
+            !packageInfo.repository_mismatches?.length
+          );
         if (packageInfo.registry === "npm" && state.exists && !reviewOnly) {
           if (state.registry_owners?.length) {
             npmAccount ??= identityCommand(
@@ -192,11 +211,9 @@ export async function probeRegistryState(inspection, options = {}) {
             ...options,
             repository: inspection.repository.root,
           };
-          let output = await identityCommand(
-            "npm",
-            [...args, "--json"],
-            context,
-          );
+          let output = options.hasNpmSession?.()
+            ? undefined
+            : await identityCommand("npm", [...args, "--json"], context);
           if (typeof output === "string" && !output.trim()) {
             output = await identityCommand("npm", args, context);
           }
@@ -214,11 +231,14 @@ export async function probeRegistryState(inspection, options = {}) {
               "npm settings unavailable; check npm login and approve the browser request";
           }
         }
+        if (options.statusOnly) {
+          applyPublisherTarget(packageInfo, options);
+        }
         if (
           !reviewOnly &&
           options.readWebPublishers &&
-          ["pypi", "nuget"].includes(packageInfo.registry) &&
-          state.exists
+          (packageInfo.registry === "nuget" ||
+            (packageInfo.registry === "pypi" && state.exists))
         ) {
           Object.assign(
             packageInfo,
@@ -245,7 +265,7 @@ export async function probeRegistryState(inspection, options = {}) {
               .map((p) => p.workflow),
           );
           if (names.size === 1) {
-            packageInfo.workflow = [...names][0];
+            applyPublisherTarget(packageInfo, { workflow: [...names][0] });
             packageInfo.workflow_source = "registry setting matched checkout";
             packageInfo.warnings = packageInfo.warnings?.filter(
               (w) =>
@@ -256,6 +276,9 @@ export async function probeRegistryState(inspection, options = {}) {
             packageInfo.publisher_settings_reason =
               "configured workflow does not match the checkout";
           }
+        }
+        if (packageInfo.registry === "pypi") {
+          evidence.configured_publishers = packageInfo.configured_publishers;
         }
         compareRepositories(packageInfo, probed.repository, evidence);
         if (options.statusOnly && !reviewOnly) {
@@ -292,6 +315,55 @@ export async function probePackage(packageInfo, options = {}) {
   const env = options.env ?? process.env;
   const url = registryStateUrl(packageInfo, env);
   if (!url) {
+    if (packageInfo.registry === "ghcr" && options.statusOnly) {
+      const [owner, ...parts] = packageInfo.name
+        .replace(/^ghcr\.io\//, "")
+        .split("/");
+      if (/^[\w.-]+$/.test(owner) && parts.length) {
+        for (const scope of ["orgs", "users"]) {
+          const api = `${scope}/${owner}/packages/container/${encodeURIComponent(parts.join("/"))}/versions`;
+          const tags = await identityCommand(
+            "gh",
+            [
+              "api",
+              api,
+              "--paginate",
+              "--jq",
+              ".[] | .metadata.container.tags[]",
+            ],
+            options,
+          );
+          if (
+            typeof tags === "string" &&
+            tags.trim() &&
+            tags
+              .trim()
+              .split("\n")
+              .every((tag) => /^[\w][\w.-]{0,127}$/.test(tag))
+          ) {
+            return {
+              exists: true,
+              registry_evidence_url: `https://api.github.com/${api}`,
+              ...(packageInfo.version
+                ? {
+                    manifest_version_exists: tags
+                      .trim()
+                      .split("\n")
+                      .includes(packageInfo.version),
+                  }
+                : {
+                    registry_state_reason:
+                      "specify an image tag to check GHCR visibility",
+                  }),
+            };
+          }
+        }
+      }
+      return {
+        registry_state_reason:
+          "GHCR versions unavailable; check the image owner and read:packages access",
+      };
+    }
     if (
       packageInfo.registry === "swiftpm" &&
       packageInfo.version &&

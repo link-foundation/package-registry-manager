@@ -1,5 +1,7 @@
 import { repositorySlug, identityCommand } from "./repository-identity.mjs";
 
+export const reviewPath =
+  /(?:^|\/)(?:vendor(?:ed)?|upstream(?:-translation-candidates)?|raw\/original|patch(?:es|ed)?|testapp|samples?|examples?|tests?|fixtures?)(?:\/|$)/i;
 export function exclusion(item) {
   if (!item.publishable) {
     return "not publishable";
@@ -16,9 +18,7 @@ export function exclusion(item) {
   if (
     !item.workflow &&
     !item.workflow_candidates?.length &&
-    /(?:^|\/)(?:vendor(?:ed)?|upstream(?:-translation-candidates)?|raw\/original|patch(?:es|ed)?|testapp|samples?|examples?|tests?|fixtures?)(?:\/|$)/i.test(
-      item.manifest,
-    )
+    reviewPath.test(item.manifest)
   ) {
     return "review upstream copy or sample";
   }
@@ -50,7 +50,8 @@ export async function checkGate(item, repository, options) {
       ? [`repos/${slug}/environments/${encodeURIComponent(item.environment)}`]
       : []),
     `repos/${slug}/actions`,
-    `orgs/${repository.github_owner}/actions`,
+    // GitHub filters this list by the repository's access, including selected repositories.
+    `repos/${slug}/actions/organization-variables`,
   ];
   gate.state = "unknown";
   for (const scope of scopes) {
@@ -61,7 +62,7 @@ export async function checkGate(item, repository, options) {
       "gh",
       [
         "api",
-        `${scope}/variables`,
+        scope.endsWith("organization-variables") ? scope : `${scope}/variables`,
         "--paginate",
         "--jq",
         `.variables[] | select(.name == "${gate.variable}") | [.value,.visibility] | @json`,
@@ -75,11 +76,16 @@ export async function checkGate(item, repository, options) {
       continue;
     }
     try {
-      const [value, visibility] = JSON.parse(output);
-      if (scope.startsWith("orgs/") && visibility !== "all") {
+      const [value] = JSON.parse(output);
+      if (typeof value !== "string") {
         break;
       }
-      gate.state = value === gate.value ? "enabled" : "disabled";
+      gate.state =
+        value.toLowerCase() === gate.value.toLowerCase()
+          ? "enabled"
+          : gate.alternative
+            ? "unknown"
+            : "disabled";
       gate.scope = scope;
     } catch {
       /* Unknown response shape. */
@@ -113,6 +119,17 @@ export function readiness(item) {
   const workflow = item.workflow ?? null;
   const result = (state, action) => ({ workflow, state, action });
   const reason = exclusion(item);
+  if (
+    reason &&
+    item.repository_mismatches?.length &&
+    item.repository_mismatches.every((m) => m.source === "trusted publisher") &&
+    item.publisher_settings_verified === false
+  ) {
+    return result(
+      "mismatch",
+      "confirm the publisher repository before changing settings",
+    );
+  }
   if (reason) {
     return result("excluded", reason);
   }
@@ -122,6 +139,15 @@ export function readiness(item) {
   if (!["npm", "crates-io", "pypi", "nuget"].includes(item.registry)) {
     return result("unsupported", check);
   }
+  if (
+    item.publisher_settings_reason ===
+    "configured workflow does not match the checkout"
+  ) {
+    return result(
+      "mismatch",
+      "compare the configured filename with .github/workflows and update the publisher",
+    );
+  }
   if (!workflow) {
     return result(
       item.workflow_candidates?.length ? "unknown" : "missing",
@@ -130,10 +156,13 @@ export function readiness(item) {
         : "identify or add the package publishing workflow",
     );
   }
+  if (item.publisher_settings_reason?.startsWith("npm grant unknown")) {
+    return result("unknown", item.publisher_settings_reason);
+  }
   if (item.configured_publishers?.length === 0) {
     return result(
       "missing",
-      `register ${workflow} for ${item.name} on ${item.registry}`,
+      `register ${workflow} for ${item.name} on ${item.registry}${item.publishing_policy === "token-only" ? " and configure OIDC with id-token: write" : ""}`,
     );
   }
   if (
@@ -149,7 +178,12 @@ export function readiness(item) {
     !item.publisher_settings_verified ||
     item.publisher_settings_reason === "recently confirmed npm publisher"
   ) {
-    return result("inaccessible", item.publisher_settings_reason ?? check);
+    return result(
+      "inaccessible",
+      item.publisher_settings_reason === "recently confirmed npm publisher"
+        ? check
+        : (item.publisher_settings_reason ?? check),
+    );
   }
   if (!item.publishing_policy?.includes("oidc")) {
     return result("unknown", `verify OIDC and id-token: write in ${workflow}`);

@@ -18,7 +18,11 @@ export function permissionAliases(contents) {
         if (key && Object.hasOwn(doc.jobs ?? {}, key[2])) {
           job = key[2];
         }
-        const match = /^(\s*)permissions:\s*[&*]/.exec(line);
+        // Preserve block anchors as ordinary mappings after resolving aliases.
+        if (/^\s*permissions:\s*&/.test(line)) {
+          return line.replace(/&[\w-]+\s*/, "");
+        }
+        const match = /^(\s*)permissions:\s*\*/.exec(line);
         if (!match) {
           return line;
         }

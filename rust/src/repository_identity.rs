@@ -382,7 +382,7 @@ pub(crate) fn required_grants(package: &Package) -> &'static [&'static str] {
     }
 }
 
-fn grants_match(entry: &PublisherIdentity, package: &Package) -> Option<bool> {
+pub(crate) fn grants_match(entry: &PublisherIdentity, package: &Package) -> Option<bool> {
     if package.registry != Registry::Npm {
         return Some(true);
     }

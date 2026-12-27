@@ -1,4 +1,3 @@
-import { matchingRelease } from "./status-workflows.mjs";
 import { exclusion, readiness, summarizeReadiness } from "./readiness.mjs";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -391,6 +390,42 @@ export async function addExpectedVersions(
   );
 }
 
+// Job ids can be replaced by display names or prefixed by a reusable caller.
+function matchingRelease(item, release) {
+  if (release?.workflow && release.workflow !== item.workflow) {
+    return null;
+  }
+  if (!release || !release.jobs?.length) {
+    return release;
+  }
+  const names = [
+    ...(item.workflow_jobs ?? []),
+    ...(item.workflow_job_names ?? []),
+  ].map((name) => name.toLowerCase());
+  const matching = release.jobs.filter((job) =>
+    job.name
+      ?.toLowerCase()
+      .split(" / ")
+      .some((part) =>
+        names.some((n) => part === n || part.startsWith(`${n} (`)),
+      ),
+  );
+  const failed = matching.some((j) => FAILED_CONCLUSIONS.has(j.conclusion));
+  const succeeded = matching.some((j) => j.conclusion === "success");
+  return {
+    ...release,
+    state: failed
+      ? "failed"
+      : succeeded
+        ? "succeeded"
+        : matching.some((j) => j.status !== "completed")
+          ? "running"
+          : "unknown",
+    wait_timeout:
+      release.wait_timeout && matching.some((j) => j.status !== "completed"),
+  };
+}
+
 const ACTIONS = {
   published: "none",
   pending: "wait for the release workflow to finish",
@@ -461,7 +496,7 @@ export function packageStatuses(packages, release) {
               : "unknown",
       },
       release_evidence: {
-        workflow: release?.workflow ?? null,
+        workflow: related?.workflow ?? null,
         job_state: related?.state ?? "unknown",
         trusted: packageInfo.trusted_publishing ?? null,
         version_exists: packageInfo.expected_version_exists ?? null,
@@ -570,9 +605,11 @@ function packageLine(packageInfo, verbose) {
     packageInfo.configured_publishers
   ) {
     lines.push(
-      packageInfo.trusted_publishing
-        ? "  publisher configured and exercised"
-        : "  publisher configured, not yet exercised by a release",
+      packageInfo.registry_settings?.source === "receipt"
+        ? "  publisher recorded in a recent receipt"
+        : packageInfo.trusted_publishing === false
+          ? "  publisher configured, not yet exercised"
+          : "  publisher settings match",
     );
   }
   if (packageInfo.configured_publishers?.length === 0) {
@@ -734,7 +771,10 @@ export async function buildStatusReport(inspection, options = {}) {
       const packages = options.expectedVersions
         ? await addExpectedVersions(
             [item],
-            current?.version,
+            item.version_source === "--container-tag" ||
+              (current?.workflow && current.workflow !== item.workflow)
+              ? undefined
+              : current?.version,
             options.probeOptions ?? {},
           )
         : [item];

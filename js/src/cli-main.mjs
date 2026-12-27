@@ -252,6 +252,10 @@ async function runCommand(values, command, browserOptions, probeOptions) {
   }
   if (command === "status") {
     probeOptions.statusOnly = true;
+    probeOptions.containerTag = nonEmpty(
+      values["container-tag"],
+      "--container-tag",
+    );
   }
   if (!values.org && !values.user) {
     Object.assign(values, await defaultScope(values));

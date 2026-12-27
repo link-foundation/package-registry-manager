@@ -64,7 +64,7 @@ if (process.env.FAKE_TRANSFER && ((tool === "npm" && args[0] === "trust") || (to
   for (const [id, repository, file] of [
     ...(!flag("old-revoked") ? [["old-id", "old/pipeline-app", "release.yml"]] : []),
     ...(flag("trusted") ? [["new-id", "acme/pipeline-app", "release.yml"], ["other-id", "acme/pipeline-app", "other.yml"]] : []),
-  ]) console.log(`type: github\nid: ${id}\nrepository: ${repository}\nfile: ${file}\n`);
+  ]) console.log(`type: github\nid: ${id}\nrepository: ${repository}\nfile: ${file}\npermissions: publish\n`);
   process.exit(0);
 }
 if (tool === "xdg-settings") console.log("firefox.desktop");
@@ -226,7 +226,7 @@ if (tool === "npx" && args.includes("trust")) {
   }
   if (command.includes("trust github") || flag("trusted"))
     console.log(
-      "\ntype: \u001b[32mgithub\u001b[39m\nid: \u001b[32mfake-id\u001b[39m\nfile: \u001b[32mrelease.yml\u001b[39m\nrepository: \u001b[32macme/pipeline-app\u001b[39m\n",
+      "\ntype: \u001b[32mgithub\u001b[39m\nid: \u001b[32mfake-id\u001b[39m\nfile: \u001b[32mrelease.yml\u001b[39m\nrepository: \u001b[32macme/pipeline-app\u001b[39m\npermissions: publish\n",
     );
   else console.log("No trust configurations found for package (pipeline-app)");
 }

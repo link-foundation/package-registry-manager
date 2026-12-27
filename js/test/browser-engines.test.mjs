@@ -346,7 +346,8 @@ test("two setup batches share a dedicated browser and check the saved session on
   };
   let endpoint;
   const connection = () => ({
-    page: context.newPage(),
+    // Browser Commander selects an existing page before creating one.
+    page: context.pages()[0] ?? context.newPage(),
     detach() {
       assert.deepEqual(
         context.pages().map((tab) => tab.url()),

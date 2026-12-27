@@ -307,11 +307,14 @@ export async function withAccountScan(options, callback) {
                 {
                   ...options,
                   onError,
-                  runIdentity: async (program, args) =>
+                  runIdentity: async (program, args, context) =>
                     program === "gh" && args.includes(".full_name")
                       ? slug
                       : identityCommand(program, args, {
                           ...options,
+                          // The outer identity query already owns this cache key.
+                          probeReads: undefined,
+                          onNpmExpired: context?.onNpmExpired,
                           repository: root,
                         }),
                   repository: root,

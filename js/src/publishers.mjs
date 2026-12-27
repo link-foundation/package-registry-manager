@@ -18,10 +18,7 @@ export const TRUSTED_REGISTRIES = Object.freeze([
 
 export const JOB_PATTERNS = new Map([
   ["rubygems", /\bgem\s+push\b|rubygems\/release-gem/],
-  [
-    "nuget",
-    /\bdotnet\s+nuget\s+push\b|PRM_NUGET_OIDC|\bnuget\s+push\b|NuGet\/login@/i,
-  ],
+  ["nuget", /\bdotnet\s+nuget\s+push\b|PRM_NUGET_OIDC|\bnuget\s+push\b/i],
   ["jsr", /\bdeno\s+publish\b|\bjsr\s+publish\b/],
   ["docker-hub", /docker\/login-action|\bdocker\s+(?:login|push)\b/],
   [
@@ -177,6 +174,24 @@ export function parseWorkflow(contents) {
  */
 export async function detectPublisher(root, workflows, registry) {
   const result = await detectPublisherDetails(root, workflows, registry);
+  if (result.candidates.length > 1) {
+    result.details = {};
+    for (const name of result.candidates) {
+      const selected = workflows.filter(
+        (w) => w.name === name || onlyCalled(parseWorkflow(w.contents).header),
+      );
+      const entry = await detectPublisher(root, selected, registry);
+      result.details[name] = {
+        workflow_jobs: entry.jobs,
+        workflow_job_names: entry.jobNames,
+        workflow_callees: entry.callees,
+        environment: entry.environment,
+        publishing_policy: entry.policy,
+        authentication_gate: entry.gate,
+        publish_operation: entry.operation,
+      };
+    }
+  }
   if (
     ["crates-io", "npm", "pypi", "nuget"].includes(registry) &&
     (result.workflow || result.candidates.length)
@@ -185,6 +200,7 @@ export async function detectPublisher(root, workflows, registry) {
       root,
       workflows,
       registry,
+      result.workflow,
     );
     result.policy = policy;
     if (operations.size) {
@@ -233,7 +249,7 @@ export async function detectPublisher(root, workflows, registry) {
   return result;
 }
 
-async function publishingPolicies(root, workflows, registry) {
+async function publishingPolicies(root, workflows, registry, selected) {
   const parsed = new Map(
     workflows.map((workflow) => [
       workflow.name,
@@ -312,7 +328,10 @@ async function publishingPolicies(root, workflows, registry) {
     }
   };
   for (const workflow of workflows) {
-    if (!onlyCalled(parsed.get(workflow.name).header)) {
+    if (
+      (!selected || workflow.name === selected) &&
+      !onlyCalled(parsed.get(workflow.name).header)
+    ) {
       await visit(workflow.name);
     }
   }
@@ -569,6 +588,12 @@ export async function jobPublishes(root, parsed, job, registry) {
       );
     }
     if (!commands.length) {
+      continue;
+    }
+    if (
+      registry === "nuget" &&
+      /nuget[.]pkg[.]github[.]com|--source\s+["']?github\b/i.test(step)
+    ) {
       continue;
     }
     const directories = workingDirectories([...defaults, ...lines]);

@@ -94,6 +94,9 @@ export function authenticationFacts(contents, registry) {
     : null;
   if (gate) {
     facts.gate = { variable: gate, value: "true" };
+    if (/\|\|\s*(?:env|inputs)\.\w+\s*==\s*['"]{2}/.test(auth)) {
+      facts.gate.alternative = "empty legacy credential";
+    }
   }
   facts.shellFallback =
     /outputs\.token\s*\|\|\s*\(*\s*secrets\./.test(text) ||
