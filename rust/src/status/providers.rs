@@ -66,6 +66,44 @@ fn merge_publications(versions: &mut serde_json::Map<String, Value>, log: &str, 
     }
 }
 
+/// Only successful upload jobs can bind a push run to a package version.
+pub(super) async fn resolve_versions(record: &mut Value, items: &[Package], slug: &str) {
+    use package_registry_manager::github::{GhManager, GithubGateway};
+    let names: Vec<_> = items
+        .iter()
+        .filter(|p| {
+            p.registry == Registry::Npm && p.workflow.as_deref() == record["workflow"].as_str()
+        })
+        .map(|p| p.name.clone())
+        .collect();
+    if names.is_empty() || !record["version"].is_null() || record["state"] != "succeeded" {
+        return;
+    }
+    let mut versions = serde_json::Map::new();
+    let Some(jobs) = record["jobs"].as_array() else {
+        return;
+    };
+    for id in jobs
+        .iter()
+        .filter(|j| {
+            j["conclusion"] == "success"
+                && package_registry_manager::release_runs::published(std::slice::from_ref(*j))
+        })
+        .filter_map(|j| j["id"].as_u64())
+        .take(8)
+    {
+        if let Ok(log) = GhManager.job_log(slug, id, std::path::Path::new(".")).await {
+            merge_publications(&mut versions, &log, &names);
+        }
+    }
+    if let Some(first) = versions.values().next() {
+        if versions.values().all(|v| v == first) {
+            record["version"] = first.clone();
+        }
+    }
+    record["npm_versions"] = Value::Object(versions);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -122,42 +160,4 @@ mod tests {
             Some("enabled")
         );
     }
-}
-
-/// Only successful upload jobs can bind a push run to a package version.
-pub(super) async fn resolve_versions(record: &mut Value, items: &[Package], slug: &str) {
-    use package_registry_manager::github::{GhManager, GithubGateway};
-    let names: Vec<_> = items
-        .iter()
-        .filter(|p| {
-            p.registry == Registry::Npm && p.workflow.as_deref() == record["workflow"].as_str()
-        })
-        .map(|p| p.name.clone())
-        .collect();
-    if names.is_empty() || !record["version"].is_null() || record["state"] != "succeeded" {
-        return;
-    }
-    let mut versions = serde_json::Map::new();
-    let Some(jobs) = record["jobs"].as_array() else {
-        return;
-    };
-    for id in jobs
-        .iter()
-        .filter(|j| {
-            j["conclusion"] == "success"
-                && package_registry_manager::release_runs::published(std::slice::from_ref(*j))
-        })
-        .filter_map(|j| j["id"].as_u64())
-        .take(8)
-    {
-        if let Ok(log) = GhManager.job_log(slug, id, std::path::Path::new(".")).await {
-            merge_publications(&mut versions, &log, &names);
-        }
-    }
-    if let Some(first) = versions.values().next() {
-        if versions.values().all(|v| v == first) {
-            record["version"] = first.clone();
-        }
-    }
-    record["npm_versions"] = Value::Object(versions);
 }
