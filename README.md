@@ -237,7 +237,7 @@ package-registry-manager setup --repository ../one --repository ../two --registr
 package-registry-manager-js status --repository ../one --registry crates-io --verify-publishers
 ```
 
-JavaScript `status` and Rust `inspect` can read npm and crates.io settings with
+Both implementations of `status` and `inspect` can read npm and crates.io settings with
 `--verify-publishers`. Use a signed-in profile. The same option works for
 planning and setup. JavaScript also checks an already running dedicated
 profile. The settings check distinguishes a configured publisher from a
@@ -245,12 +245,25 @@ release that used it. With no authenticated settings, current configuration
 remains unknown. Setup checks for an exact match before sending a request
 to attach trust and confirms the result by reading settings again.
 
-For JavaScript `status`, use `--require-ready` to check automatic publishing
+For `status`, use `--require-ready` to check automatic publishing
 independently of `--require-published`, which checks the expected release.
 Use both to require both conditions. An unavailable setting, historical
 provenance or a recent receipt alone cannot establish readiness. Use
 `--verify-publishers` to read signed-in PyPI and NuGet settings as well.
 For containers, `--container-tag TAG` selects the tag to check.
+
+Use `status --wait` on a checkout to follow the selected workflow, or
+`--run ID` to inspect a specific run. A failed wait returns a nonzero status.
+For an account scan use `--org` or `--user` without run selection or waiting.
+Use `--no-release` to skip release diagnostics. Strict checks require a
+nonempty set of targets.
+
+Online `inspect` and release status report classic branch protection,
+matching rulesets and push restrictions when GitHub permits these reads.
+A preparation workflow can require a release App whenever a ref is protected,
+even when ordinary pushes are allowed. Review the workflow guard and the
+reported branch settings before retrying. PRM does not change protection
+or grant access to an App.
 
 Select targets with `--registry` and `--package` before network checks.
 Use `status --offline` on a local checkout to skip registry, browser and
@@ -406,13 +419,20 @@ GitHub owner when the npm account is unavailable. If those names differ,
 sign in with an authorized npm account before planning. Correct the package
 name and repository in the manifest and rerun setup.
 
+If a package defines `prepack` or `prepare`, review the scripts and their
+dependencies first. Set `PRM_REVIEWED_NPM_BUILD` to the full reviewed commit
+SHA for that invocation. Only a matching disposable checkout runs
+`npm ci --ignore-scripts` followed by the explicit hooks. The worktree
+isolates files, but scripts still run with your user permissions.
+
 A bootstrap run:
 
 1. Validates `package.json` and checks the npm session with `npm whoami`.
 2. Checks out the default branch into a temporary worktree, runs
    `npm pack --ignore-scripts`, lists every file with the packed and
    unpacked size, installs the tarball into a scratch directory, and runs
-   each bin through its `node_modules/.bin` link with `--version`. A bin that
+   each bin through its verified `node_modules/.bin` link with `--version`.
+   Unsupported version flags fall back to `--help`. A bin that
    fails or prints nothing stops the run before anything is published, and
    so does a tarball with repository development directories (`.github/`,
    `tests/`, `test/`, `__tests__/`, `coverage/`, `experiments/`, `target/`,
@@ -423,9 +443,10 @@ A bootstrap run:
    opens the printed login URL in the dedicated profile reused for subsequent
    approvals; the maintainer completes sign-in and 2FA if asked. It
    then checks that the account has 2FA turned on.
-4. After confirmation, publishes that tarball once with
+4. After confirmation, rechecks the archive SHA-512 digest and publishes that tarball once with
    `npm publish --auth-type=web`. npm asks for 2FA in the browser.
-5. Waits until the registry serves the version.
+5. Waits for the exact public version and matching integrity. If npm returns
+   `0.0.0-stage`, check status again after processing. Avoid a second publish.
 6. Attaches the trusted publisher with
    `npx -y npm@^11.10 trust github <package> --repo <owner/repo> --file <workflow>`.
    If that command fails, the CLI opens the package's access page and prefills

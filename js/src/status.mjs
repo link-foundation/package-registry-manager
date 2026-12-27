@@ -269,6 +269,13 @@ export async function collectReleaseStatus(options) {
     options.branch === undefined && runId === undefined
       ? await readDefaultBranch({ slug, capture })
       : options.branch;
+  if (!branch && runId === undefined) {
+    return releaseRecord({
+      workflow,
+      branch,
+      error: "Cannot resolve the default branch. Check repository access.",
+    });
+  }
   let selected = runId;
   if (selected === undefined) {
     const history = await listRuns({ slug, workflow, capture });
@@ -385,6 +392,21 @@ export async function addExpectedVersions(
             : undefined);
         return result;
       }
+      const sameVersion = packageInfo.version === expected;
+      delete result.expected_version_exists;
+      if (sameVersion) {
+        for (const key of [
+          "exists_on_registry",
+          "manifest_version_exists",
+          "version_state",
+          "registry_state_reason",
+          "latest_version",
+          "version_evidence_url",
+          "registry_http_status",
+        ]) {
+          delete result[key];
+        }
+      }
       const errors = [];
       try {
         const state = await probe(
@@ -397,6 +419,18 @@ export async function addExpectedVersions(
             },
           },
         );
+        if (sameVersion) {
+          for (const key of [
+            "manifest_version_exists",
+            "version_state",
+            "version_evidence_url",
+            "registry_http_status",
+          ]) {
+            if (state[key] !== undefined) {
+              result[key] = state[key];
+            }
+          }
+        }
         if (state.exists !== undefined) {
           result.exists_on_registry = state.exists;
         }

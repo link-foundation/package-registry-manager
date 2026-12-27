@@ -22,7 +22,12 @@ fn root() -> PathBuf {
 fn inspection() -> Inspection {
     static FIXTURE: std::sync::OnceLock<Inspection> = std::sync::OnceLock::new();
     FIXTURE
-        .get_or_init(|| inspect_repository(&root()).expect("inspect links-notation"))
+        .get_or_init(|| {
+            let start = std::time::Instant::now();
+            let result = inspect_repository(&root()).expect("inspect links-notation");
+            eprintln!("links-notation inspection {:?}", start.elapsed());
+            result
+        })
         .clone()
 }
 
@@ -168,7 +173,9 @@ fn links_notation_nuget_migration_keeps_pack_guard_fallback_and_id_token() {
         .into_iter()
         .find(|p| p.registry == Registry::NuGet)
         .expect("nuget package");
+    let start = std::time::Instant::now();
     let files = workflow_migration_proposal(&root(), &[nuget], &workflows).expect("proposal");
+    eprintln!("NuGet proposal {:?}", start.elapsed());
     let csharp = &files["publish-csharp.yml"];
     assert!(regex::Regex::new(
         r"- name: Pack\n\s+if: steps.version-check.outputs.should_publish == 'true'"

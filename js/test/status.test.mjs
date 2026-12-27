@@ -557,3 +557,38 @@ test("provider contract separates publication and readiness", async () => {
     assert.notEqual(row.readiness.state, "verified");
   }
 });
+
+test("a successful wait refreshes duplicate negatives and drops inaccessible evidence", async () => {
+  const { buildStatusReport } = await import("../src/status.mjs");
+  const pkg = {
+    registry: "npm",
+    name: "demo",
+    workflow: "release.yml",
+    publishable: true,
+    version: "1.0.0",
+    manifest_version_exists: false,
+    exists_on_registry: false,
+  };
+  const inspection = { repository: { root: "." }, packages: [pkg, { ...pkg }] };
+  for (const found of [true, undefined]) {
+    let calls = 0;
+    const report = await buildStatusReport(inspection, {
+      wait: true,
+      expectedVersions: true,
+      release: { state: "succeeded", workflow: "release.yml" },
+      probeOptions: {
+        sleep: async () => {},
+        probePackage: async () =>
+          ++calls === 1
+            ? { exists: false }
+            : { exists: found, manifest_version_exists: found },
+      },
+    });
+    assert.equal(calls, 2);
+    for (const item of report.packages) {
+      assert.equal(item.state, found ? "published" : "unknown");
+      assert.equal(item.manifest_version_exists, found);
+      assert.equal(item.exists_on_registry, found);
+    }
+  }
+});

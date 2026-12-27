@@ -194,10 +194,6 @@ pub async fn run(args: &Args) -> Result<()> {
                     std::fs::create_dir_all(&root)?;
                     inspection.repository.root = root.to_string_lossy().into_owned();
                     *inspection = client.probe_known_repository(inspection).await;
-                    for pkg in &mut inspection.packages {
-                        pkg.configured_publishers = None;
-                        pkg.publisher_settings_verified = None;
-                    }
                 }
                 let (registries, package) = args.command.verification_scope();
                 super::verify_publishers(
