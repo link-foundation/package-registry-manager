@@ -63,7 +63,7 @@ if (process.env.FAKE_TRANSFER && ((tool === "npm" && args[0] === "trust") || (to
   }
   for (const [id, repository, file] of [
     ...(!flag("old-revoked") ? [["old-id", "old/pipeline-app", "release.yml"]] : []),
-    ...(flag("trusted") ? [["new-id", "acme/pipeline-app", "release.yml"], ["other-id", "acme/pipeline-app", "other.yml"]] : []),
+    ...(flag("trusted") ? [["new-id", "acme/pipeline-app", "release.yml"], ["other-id", "acme/release-tools", "release.yml"]] : []),
   ]) console.log(`type: github\nid: ${id}\nrepository: ${repository}\nfile: ${file}\npermissions: publish\n`);
   process.exit(0);
 }
@@ -176,8 +176,13 @@ if (tool === "npm") {
         : process.env.FAKE_BIN_SILENT
           ? ""
           : `console.log(${JSON.stringify(manifest.version)});`;
+      const target = path.join(root, manifest.bin[name]);
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      if (process.platform === "win32")
+        fs.writeFileSync(path.join(bin, name + ".cmd"), "../" + manifest.name + "/" + manifest.bin[name]);
+      else fs.symlinkSync(target, path.join(bin, name));
       fs.writeFileSync(
-        path.join(bin, name),
+        target,
         `#!${process.execPath}\n${body}\n`,
         { mode: 0o755 },
       );

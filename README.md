@@ -967,3 +967,15 @@ a changelog fragment for user-facing changes.
 ## License
 
 [Unlicense](LICENSE) — this software is released into the public domain.
+
+### Reviewing npm bootstrap builds
+
+Both CLIs stop before packing a package with a prepack or prepare script.
+Review those scripts and the locked dependencies at the selected revision.
+For a trusted build, set `PRM_REVIEWED_NPM_BUILD` to that full Git commit SHA
+for one setup invocation. PRM checks HEAD in the disposable worktree, runs
+`npm ci --ignore-scripts`, then explicitly runs the reviewed prepack and
+prepare hooks. These commands run with your account permissions. A worktree
+isolates checkout files but provides no process sandbox. Packing and installation
+still disable lifecycle scripts. PRM checks the exported files, including wildcard
+targets, and compares the archive SHA-512 again before upload.

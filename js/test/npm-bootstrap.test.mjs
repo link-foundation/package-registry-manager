@@ -204,9 +204,15 @@ test(
     const plan = await npmPlan({
       exists_on_registry: true,
       trusted_publishing: true,
-      configured_publishers: [{ repository: "old/pipeline-app" }],
+      configured_publishers: [
+        {
+          id: "old-id",
+          workflow: "release.yml",
+          repository: "old/pipeline-app",
+        },
+      ],
       repository_mismatches: [
-        { source: "trusted publisher", repository: "old/pipeline-app" },
+        { source: "registry", repository: "old/pipeline-app" },
       ],
     });
     const { log } = await withEnv({ FAKE_TRANSFER: "1" }, () =>
@@ -250,9 +256,15 @@ test(
     const plan = await npmPlan({
       exists_on_registry: true,
       trusted_publishing: true,
-      configured_publishers: [{ repository: "old/pipeline-app" }],
+      configured_publishers: [
+        {
+          id: "old-id",
+          workflow: "release.yml",
+          repository: "old/pipeline-app",
+        },
+      ],
       repository_mismatches: [
-        { source: "trusted publisher", repository: "old/pipeline-app" },
+        { source: "registry", repository: "old/pipeline-app" },
       ],
     });
     await assert.rejects(

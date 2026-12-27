@@ -167,7 +167,14 @@ pub async fn verify_bins(source: &Path, prefix: &Path, name: &str, verbose: bool
         .split('/')
         .fold(prefix.join("node_modules"), |path, part| path.join(part));
     // npm extracts the tarball's package/package.json unchanged.
-    let packed = bin_entries(&read_manifest(&root.join("package.json"))?);
+    let installed = read_manifest(&root.join("package.json"))?;
+    if installed["name"] != name
+        || installed["version"] != source["version"]
+        || !installed["version"].is_string()
+    {
+        bail!("Installed package identity/version mismatch");
+    }
+    let packed = bin_entries(&installed);
     let removed = bin_entries(&source)
         .into_iter()
         .filter(|(bin, _)| !packed.iter().any(|(packed, _)| packed == bin))
@@ -182,66 +189,92 @@ pub async fn verify_bins(source: &Path, prefix: &Path, name: &str, verbose: bool
     if packed.is_empty() {
         println!("  The package has no bin entries.");
     }
+    let unsupported = Regex::new(
+        r"(?i)(unexpected|unknown|unsupported|unrecognized|invalid) (argument|option|flag)[^\n]*--version",
+    )?;
     for (bin, file) in &packed {
-        // Windows links bins as .cmd shims, which cannot run without a shell.
-        let (program, args) = if cfg!(windows) {
-            (
-                "node".into(),
-                vec![root.join(file).into_os_string(), "--version".into()],
-            )
-        } else {
-            (
-                prefix
-                    .join("node_modules")
-                    .join(".bin")
-                    .join(bin)
-                    .into_os_string(),
-                vec!["--version".into()],
-            )
-        };
-        if verbose {
-            eprintln!(
-                "+ (cd {} && {} --version)",
-                prefix.display(),
-                Path::new(&program).display()
-            );
-        }
-        // A bin that cannot be started reports 127, as a shell would.
-        let (code, stdout, stderr) = match StreamingRunner::from_argv(program, args)
-            .cwd(prefix)
-            .collect()
-            .await
+        let target = root.join(file).canonicalize()?;
+        let link = prefix.join("node_modules").join(".bin").join(bin);
+        if !target.starts_with(root.canonicalize()?)
+            || !bin_entries(&source).contains(&(bin.clone(), file.clone()))
+            || if cfg!(windows) {
+                !std::fs::read_to_string(link.with_file_name(format!("{bin}.cmd")))?
+                    .replace('\\', "/")
+                    .contains(&format!("../{name}/{}", file.trim_start_matches("./")))
+            } else {
+                link.canonicalize()? != target
+            }
         {
-            Ok(result) => (
-                result.code,
-                result.stdout.to_string(),
-                result.stderr.to_string(),
-            ),
-            Err(error) => (127, String::new(), format!("{error}\n")),
-        };
-        if verbose || code != 0 {
-            io::stdout().write_all(stdout.as_bytes())?;
-            io::stderr().write_all(stderr.as_bytes())?;
+            bail!("Incorrect installed bin link for {bin}");
         }
-        if code != 0 {
-            bail!(
-                "bin {bin} ({file}) exited with status {code} when run with --version from the installed tarball"
+        for flag in ["--version", "--help"] {
+            // Windows links bins as .cmd shims, which cannot run without a shell.
+            let (program, args) = if cfg!(windows) {
+                (
+                    "node".into(),
+                    vec![root.join(file).into_os_string(), flag.into()],
+                )
+            } else {
+                (
+                    prefix
+                        .join("node_modules")
+                        .join(".bin")
+                        .join(bin)
+                        .into_os_string(),
+                    vec![flag.into()],
+                )
+            };
+            if verbose {
+                eprintln!(
+                    "+ (cd {} && {} {flag})",
+                    prefix.display(),
+                    Path::new(&program).display()
+                );
+            }
+            // A bin that cannot be started reports 127, as a shell would.
+            let (code, stdout, stderr) = match StreamingRunner::from_argv(program, args)
+                .cwd(prefix)
+                .collect()
+                .await
+            {
+                Ok(result) => (
+                    result.code,
+                    result.stdout.to_string(),
+                    result.stderr.to_string(),
+                ),
+                Err(error) => (127, String::new(), format!("{error}\n")),
+            };
+            if code != 0
+                && flag == "--version"
+                && unsupported.is_match(&format!("{stdout}\n{stderr}"))
+            {
+                continue;
+            }
+            if verbose || code != 0 {
+                io::stdout().write_all(stdout.as_bytes())?;
+                io::stderr().write_all(stderr.as_bytes())?;
+            }
+            if code != 0 {
+                bail!(
+                "bin {bin} ({file}) exited with status {code} when run with {flag} from the installed tarball"
             );
-        }
-        // A bin whose entry point never runs exits 0 without output.
-        let output = match stdout.trim() {
-            "" => stderr.trim(),
-            text => text,
-        };
-        if output.is_empty() {
-            bail!(
-                "bin {bin} ({file}) printed nothing when run with --version from the installed tarball; make sure it runs when started through the node_modules/.bin symlink"
+            }
+            // A bin whose entry point never runs exits 0 without output.
+            let output = match stdout.trim() {
+                "" => stderr.trim(),
+                text => text,
+            };
+            if output.is_empty() {
+                bail!(
+                "bin {bin} ({file}) printed nothing when run with {flag} from the installed tarball; make sure it runs when started through the node_modules/.bin symlink"
             );
+            }
+            println!(
+                "  {bin} {flag}: {}",
+                output.lines().next().unwrap_or_default()
+            );
+            break;
         }
-        println!(
-            "  {bin} --version: {}",
-            output.lines().next().unwrap_or_default()
-        );
     }
     Ok(())
 }

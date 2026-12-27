@@ -200,7 +200,8 @@ async function removeOldPublishers(session) {
       .map((item) => item.repository.toLowerCase())
       .filter((name) => name !== current),
   );
-  if (former.size !== 1 || !pkg.configured_publishers) {
+  const initial = session.plannedPublishers ?? pkg.configured_publishers;
+  if (former.size !== 1 || !initial) {
     throw new Error(
       "cannot identify a unique former repository and planned publisher",
     );
@@ -210,7 +211,7 @@ async function removeOldPublishers(session) {
     former.has(item.repository.toLowerCase()) &&
     item.workflow === expected.workflow &&
     (item.environment ?? null) === (expected.environment ?? null);
-  const planned = pkg.configured_publishers.filter(matches);
+  const planned = initial.filter(matches);
   const live = publishers.filter(matches);
   if (
     planned.length !== live.length ||

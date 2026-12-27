@@ -691,6 +691,16 @@ impl<'a> Session<'a> {
                 );
             }
         }
+        if step.id == "pack" {
+            pack_session::prepare_build(&self.cwd(step), self.values.get("worktree"))?;
+        }
+        if step.id == "first-publish" {
+            if let Some(file) = self.values.get("tarball") {
+                if self.values.get("pack_digest") != Some(&pack_session::digest(Path::new(file))?) {
+                    bail!("Packed artifact SHA-512 changed before publication");
+                }
+            }
+        }
         // Pack output is captured so npm's warnings can be reviewed.
         let result = if step.id == "pack" {
             self.capture(step).await?
@@ -763,7 +773,7 @@ impl<'a> Session<'a> {
             }
             "pack" => {
                 report_pack_warnings(&result.stderr);
-                self.record_pack(&result.stdout)?;
+                self.record_pack(&result.stdout, &self.cwd(step))?;
             }
             "rerun-release" => {
                 println!("  Re-running the failed release jobs.");

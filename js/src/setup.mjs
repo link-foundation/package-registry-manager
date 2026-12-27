@@ -1,6 +1,16 @@
+import {
+  prepareBuild,
+  validateExports,
+  artifactDigest,
+} from "./npm-artifact.mjs";
 import { rememberPublisher } from "./npm-settings.mjs";
 import { SetupBrowserSession } from "./setup-browser.mjs";
-import { recordPack, reportPackWarnings } from "./pack-review.mjs";
+import {
+  readManifest,
+  packedEntry,
+  recordPack,
+  reportPackWarnings,
+} from "./pack-review.mjs";
 export {
   packedEntry,
   packWarnings,
@@ -68,6 +78,7 @@ export class SetupSession extends SetupBrowserSession {
   constructor(plan, options) {
     super();
     this.plan = plan;
+    this.plannedPublishers = plan.package.configured_publishers;
     this.options = options;
     this.conditions = new Set(["verify-release", "release-dispatch"]);
     if (plan.package.exists_on_registry === false) {
@@ -577,6 +588,12 @@ export class SetupSession extends SetupBrowserSession {
         `  Re-running failed release jobs: ${this.releaseSelection.run.url}`,
       );
     }
+    if (step.id === "pack") {
+      prepareBuild(this.cwd(step), this.values.worktree);
+    }
+    if (step.id === "first-publish" && this.values.tarball) {
+      await artifactDigest(this.values.tarball, this.packDigest);
+    }
     // Pack output is captured so npm's warnings can be reviewed.
     const result =
       step.id === "pack"
@@ -640,6 +657,16 @@ export class SetupSession extends SetupBrowserSession {
     } else if (step.id === "pack") {
       reportPackWarnings(result.stderr);
       this.recordPack(result.stdout);
+      const packed = packedEntry(result.stdout);
+      const manifest = await readManifest(
+        path.join(this.cwd(step), "package.json"),
+      );
+      validateExports(manifest.exports, packed.files ?? []);
+      this.packDigest = await artifactDigest(
+        this.values.tarball,
+        packed.integrity,
+      );
+      console.log(`  ${this.packDigest}`);
     } else if (step.id === "rerun-release") {
       console.log("  Re-running the failed release jobs.");
       this.values.run_id = this.values.failed_run_id;
