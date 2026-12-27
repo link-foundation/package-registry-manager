@@ -630,7 +630,7 @@ jobs:
         # Reserve scarce cross-platform runners for full verification.
         # New commits to an already-ready PR still get the complete matrix.
         os: ${{ fromJSON(github.event.pull_request.draft && '["ubuntu-24.04"]' || '["ubuntu-24.04","macos-26","windows-2025"]') }}
-        node: [26]
+        node: ['^26.14.0']
         include:
           - { os: ubuntu-24.04, node: '26.14.0' }
     steps:
@@ -648,7 +648,7 @@ jobs:
         run: npm ci --engine-strict --ignore-scripts --prefix js
 
       - name: Check JavaScript sources
-        if: matrix.os == 'ubuntu-24.04' && matrix.node == 26
+        if: matrix.os == 'ubuntu-24.04' && matrix.node == '^26.14.0'
         run: npm run check --prefix js
 
       - name: Test JavaScript implementation
@@ -660,11 +660,11 @@ jobs:
           npm test --prefix js
 
       - name: Audit JavaScript dependencies
-        if: matrix.os == 'ubuntu-24.04' && matrix.node == 26
+        if: matrix.os == 'ubuntu-24.04' && matrix.node == '^26.14.0'
         run: npm run audit --prefix js
 
       - name: Verify JavaScript package contents
-        if: matrix.os == 'ubuntu-24.04' && matrix.node == 26
+        if: matrix.os == 'ubuntu-24.04' && matrix.node == '^26.14.0'
         run: npm run pack:check --prefix js
 
   # === BROWSER PARITY SMOKE TEST ===

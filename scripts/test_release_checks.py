@@ -72,7 +72,7 @@ esac
         release = (ROOT / ".github/workflows/release.yml").read_text()
         self.assertIn("ready_for_review", release)
         self.assertEqual(release.count('["ubuntu-24.04","macos-26","windows-2025"]'), 2)
-        self.assertIn("node: [26]", release)
+        self.assertIn("node: ['^26.14.0']", release)
         self.assertIn("os: ubuntu-24.04, node: '26.14.0'", release)
         self.assertIn("github.event.pull_request.draft", release)
 
