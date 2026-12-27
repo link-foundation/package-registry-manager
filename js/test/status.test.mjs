@@ -627,9 +627,17 @@ test("wait reads the actual npm version commit and never credits an old positive
     version: "1.5.1",
     manifest_version_exists: true,
     latest_version: "1.5.1",
+    version_publisher: "old",
+    version_commit: "old",
+    version_trusted: false,
     trusted_publishing: false,
   };
-  for (const published of [true, false]) {
+  for (const log of [
+    "✅ Published @link-foundation/gh-manager@2.0.0 to npm",
+    "No changes",
+    "+ @link-foundation/gh-manager@1.5.1\n+ @link-foundation/gh-manager@2.0.0",
+  ]) {
+    const published = log.startsWith("✅");
     const scopes = new Set();
     const report = await workflowReport(
       {
@@ -648,9 +656,7 @@ test("wait reads the actual npm version commit and never credits an old positive
           code: 0,
           stdout:
             args[0] === "api"
-              ? published
-                ? "✅ Published @link-foundation/gh-manager@2.0.0 to npm"
-                : "No changes"
+              ? log
               : JSON.stringify({
                   event: "push",
                   headBranch: "main",
@@ -674,6 +680,7 @@ test("wait reads the actual npm version commit and never credits an old positive
             manifest_version_exists: fresh || item.version === "1.5.1",
             latest_version: fresh ? "2.0.0" : "1.5.1",
             version_trusted: fresh,
+            version_publisher: fresh ? "new" : undefined,
             version_commit: fresh ? "9aaa08b" : null,
           };
         },
@@ -686,7 +693,13 @@ test("wait reads the actual npm version commit and never credits an old positive
       assert.equal(report.packages[0].version, "1.5.1");
       assert.equal(report.packages[0].latest_version, "2.0.0");
       assert.equal(report.packages[0].version_commit, "9aaa08b");
+      assert.equal(report.packages[0].version_publisher, "new");
+      assert.equal(report.packages[0].version_trusted, true);
       assert.equal(report.packages[0].release_evidence.trusted, true);
+    } else {
+      assert.equal(report.packages[0].version_commit, undefined);
+      assert.equal(report.packages[0].version_publisher, undefined);
+      assert.equal(report.packages[0].release_evidence.trusted, null);
     }
   }
 });

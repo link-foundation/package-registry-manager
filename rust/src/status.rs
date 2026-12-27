@@ -365,11 +365,11 @@ impl Options {
                 };
                 present = *seen;
                 if self.wait && release["state"] == "succeeded" {
-                    updated.trusted_publishing = state
-                        .audit
-                        .get("version_trusted")
-                        .and_then(Value::as_bool)
-                        .or(state.trusted);
+                    updated.trusted_publishing = if item.registry == Registry::Npm {
+                        state.audit.get("version_trusted").and_then(Value::as_bool)
+                    } else {
+                        state.trusted
+                    };
                     for key in [
                         "latest_version",
                         "version_commit",
@@ -401,6 +401,14 @@ impl Options {
             if by_name && item.registry == Registry::Npm && target.is_none() {
                 present = None;
                 updated.trusted_publishing = None;
+                for key in [
+                    "version_commit",
+                    "version_provenance",
+                    "version_publisher",
+                    "version_trusted",
+                ] {
+                    updated.audit.remove(key);
+                }
                 updated.audit.insert("registry_state_reason".into(),json!("No exact npm publication in this run. Check the successful publishing job log."));
             }
             if !args.offline && item.authentication_gate.is_some() && !excluded(item) {

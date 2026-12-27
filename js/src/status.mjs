@@ -362,6 +362,13 @@ function confirmedAbsent({ registry, registry_state_reason: reason }, exists) {
  * Probe the version named by the release tag. A tag dispatch runs from the
  * release commit, so the checkout's manifest may still be one version behind.
  */
+const exactFields = [
+  "version_commit",
+  "version_provenance",
+  "version_publisher",
+  "version_trusted",
+];
+
 export async function addExpectedVersions(
   packages,
   expectedVersion,
@@ -404,6 +411,15 @@ export async function addExpectedVersions(
         delete result[key];
       }
     }
+    if (options.refresh) {
+      for (const key of [
+        ...exactFields,
+        "trusted_publishing",
+        "latest_version",
+      ]) {
+        delete result[key];
+      }
+    }
     const errors = [];
     try {
       const state = await probe(
@@ -418,9 +434,15 @@ export async function addExpectedVersions(
       );
       if (options.refresh) {
         result.latest_version = state.latest_version;
-        result.trusted_publishing = state.version_trusted ?? state.trusted;
-        result.version_commit = state.version_commit;
-        result.version_provenance = state.version_provenance;
+        result.trusted_publishing =
+          packageInfo.registry === "npm"
+            ? state.version_trusted
+            : state.trusted;
+        for (const key of exactFields) {
+          if (state[key] !== undefined) {
+            result[key] = state[key];
+          }
+        }
       }
       if (sameVersion) {
         for (const key of [
@@ -949,7 +971,9 @@ export async function buildStatusReport(inspection, options = {}) {
       (!Object.hasOwn(byName, item.name) || !byName[item.name])
     ) {
       delete packages[0].expected_version_exists;
-      packages[0].trusted_publishing = undefined;
+      for (const key of ["trusted_publishing", ...exactFields]) {
+        delete packages[0][key];
+      }
       packages[0].registry_state_reason =
         "No exact npm publication in this run. Check the successful publishing job log.";
     }

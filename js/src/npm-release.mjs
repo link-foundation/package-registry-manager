@@ -2,16 +2,18 @@ import { probePackage } from "./registry-state.mjs";
 import { repositorySlug } from "./repository-identity.mjs";
 
 /** The successful npm CLI line binds each name to the actual released version. */
-export function publishedNpmVersions(source, names) {
-  const result = new Map();
+function* publicationLines(source, names) {
   for (const match of source.matchAll(
     /(?:^|\s)(?:\+|Published)\s+((?:@[a-z0-9._-]+\/)?[a-z0-9][a-z0-9._-]*)@([0-9][0-9A-Za-z.+-]*)(?=\s|$)/g,
   )) {
     if (names.includes(match[1])) {
-      result.set(match[1], match[2]);
+      yield [match[1], match[2]];
     }
   }
-  return result;
+}
+
+export function publishedNpmVersions(source, names) {
+  return new Map(publicationLines(source, names));
 }
 
 /** Verify every generated name against its own exact public version after CI. */
@@ -109,7 +111,7 @@ export async function resolveRunVersions(release, names, slug, capture) {
     if (result.code !== 0) {
       continue;
     }
-    for (const [name, version] of publishedNpmVersions(result.stdout, names)) {
+    for (const [name, version] of publicationLines(result.stdout, names)) {
       versions.set(
         name,
         versions.has(name) && versions.get(name) !== version ? null : version,

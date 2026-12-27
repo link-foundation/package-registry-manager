@@ -55,10 +55,39 @@ pub(super) async fn gate_state(
     None
 }
 
+fn merge_publications(versions: &mut serde_json::Map<String, Value>, log: &str, names: &[String]) {
+    for (name, v) in package_registry_manager::bootstrap_recovery::publication_lines(log, names) {
+        let value = if versions.get(&name).is_some_and(|prev| prev != &v) {
+            Value::Null
+        } else {
+            json!(v)
+        };
+        versions.insert(name, value);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use package_registry_manager::model::AuthenticationGate;
+    #[test]
+    fn exact_publication_is_scoped_and_rejects_conflicting_versions() {
+        let names = ["@org/demo".into()];
+        let mut versions = serde_json::Map::new();
+        merge_publications(
+            &mut versions,
+            "Published @org/demo@2.0.0 to npm\n+ other@1.5.1",
+            &names,
+        );
+        assert_eq!(json!(versions), json!({"@org/demo":"2.0.0"}));
+        merge_publications(
+            &mut versions,
+            "+ @org/demo@1.5.1\n+ @org/demo@2.0.0",
+            &names,
+        );
+        assert_eq!(json!(versions), json!({"@org/demo":null}));
+    }
+
     #[tokio::test]
     async fn environment_precedes_repository_and_denial_remains_unknown() {
         let mut item = Package::new(Registry::Npm, "demo".into(), None, "package.json".into());
@@ -97,10 +126,7 @@ mod tests {
 
 /// Only successful upload jobs can bind a push run to a package version.
 pub(super) async fn resolve_versions(record: &mut Value, items: &[Package], slug: &str) {
-    use package_registry_manager::{
-        bootstrap_recovery::published_versions,
-        github::{GhManager, GithubGateway},
-    };
+    use package_registry_manager::github::{GhManager, GithubGateway};
     let names: Vec<_> = items
         .iter()
         .filter(|p| {
@@ -125,14 +151,7 @@ pub(super) async fn resolve_versions(record: &mut Value, items: &[Package], slug
         .take(8)
     {
         if let Ok(log) = GhManager.job_log(slug, id, std::path::Path::new(".")).await {
-            for (name, v) in published_versions(&log, &names) {
-                let value = if versions.get(&name).is_some_and(|prev: &Value| prev != &v) {
-                    Value::Null
-                } else {
-                    json!(v)
-                };
-                versions.insert(name, value);
-            }
+            merge_publications(&mut versions, &log, &names);
         }
     }
     if let Some(first) = versions.values().next() {

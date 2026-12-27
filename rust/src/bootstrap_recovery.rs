@@ -5,6 +5,12 @@ use std::collections::BTreeMap;
 /// Successful npm CLI lines bind generated names to their actual release versions.
 #[must_use]
 pub fn published_versions(source: &str, names: &[String]) -> BTreeMap<String, String> {
+    publication_lines(source, names).into_iter().collect()
+}
+
+/// Keep duplicate entries so run evidence can reject conflicting versions.
+#[must_use]
+pub fn publication_lines(source: &str, names: &[String]) -> Vec<(String, String)> {
     let pattern = Regex::new(
         r"(?:^|\s)(?:\+|Published)\s+((?:@[a-z0-9._-]+/)?[a-z0-9][a-z0-9._-]*)@([0-9][0-9A-Za-z.+-]*)(?:\s|$)",
     )
