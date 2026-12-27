@@ -141,7 +141,8 @@ function ownedTab(app, id, action) {
   }
   return `tell application ${appleScriptText(app)}
  repeat with theWindow in windows
- repeat with targetTab in tabs of theWindow
+ repeat with tabIndex from 1 to count of tabs of theWindow
+ set targetTab to tab tabIndex of theWindow
  if id of targetTab is ${id} then
  ${action}
  end if
@@ -313,7 +314,7 @@ export async function driveNativeSignIn(
       log,
       pollMs: pollIntervalMs,
       locked,
-      focus: () => focusBrowser(app, run),
+      focus: () => focusOwnedTab(app, id, run),
     });
     deadline += lockedFor;
     if (lockedFor > 0) {
@@ -343,7 +344,7 @@ export async function driveNativeSignIn(
       if (!sawChallenge) {
         sawChallenge = true;
         log(CHALLENGE_SHOWING);
-        await focusBrowser(app, run);
+        await focusOwnedTab(app, id, run);
       }
       // A human needs time to pass the check; do not spend the approval
       // window while the check is showing.
@@ -398,13 +399,16 @@ export async function driveNativeSignIn(
   return undefined;
 }
 
-/**
- * Brings `app` to the front so its sign-in page is visible. `activate` alone
- * leaves the window behind on macOS; System Events raises the process.
- */
-export function focusBrowser(app, run) {
+function focusOwnedTab(app, id, run) {
   return run(
-    `tell application "System Events" to set frontmost of process ${appleScriptText(app)} to true`,
+    ownedTab(
+      app,
+      id,
+      `set active tab index of theWindow to tabIndex
+ set index of theWindow to 1
+ activate
+ return 1`,
+    ),
   ).catch(() => {});
 }
 

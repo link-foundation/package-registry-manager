@@ -426,24 +426,7 @@ export async function connectAutomation(
         page = null;
         return;
       }
-      // A retry can race a blank popup. Keep one real tab alive before
-      // closing the expired tab so the batch does not lose its browser.
-      const other = context
-        .pages()
-        .find((tab) => tab !== previous && tab.url() !== "about:blank");
-      if (other) {
-        page = other;
-      } else {
-        const next = await context.newPage();
-        try {
-          await next.goto(options.args[0]);
-        } catch (error) {
-          await next.close().catch(() => {});
-          await closeExtraPages(previous);
-          throw error;
-        }
-        page = next;
-      }
+      // Keep the dedicated slot alive until goto has a fresh target.
       await closeExtraPages(page);
     },
     close,

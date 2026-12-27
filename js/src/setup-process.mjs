@@ -108,14 +108,22 @@ export async function openLink(
     scriptableBrowser(app) &&
     process.platform === "darwin"
   ) {
-    session.nativeTab = await openTab(url, { app, id: session.nativeTab });
-    if (session.nativeTab && !signal?.aborted) {
+    const owned = await openTab(url, { app, id: session.nativeTab });
+    session.nativeTab = owned ?? session.nativeTab;
+    if (owned && !signal?.aborted) {
       return drive(session.nativeTab, { app, signal, log, onLock });
     }
-    return undefined;
+    if (signal?.aborted || session.nativeTab) {
+      return undefined;
+    }
   }
   try {
-    await session.open(url, automate);
+    await session.open(url, automate, {
+      reuse:
+        session.approvalPage === session.automation &&
+        Boolean(session.automation),
+    });
+    session.approvalPage = session.automation;
   } catch {
     console.error("warning: could not open approval link");
     return undefined;
@@ -157,7 +165,7 @@ export async function openLink(
     formGraceMs,
     signal: active,
     wait,
-    registry: undefined, // The approval watcher owns security-key interaction.
+    externalPasskey: true, // The approval watcher owns security-key interaction.
   });
   let outcome;
   try {

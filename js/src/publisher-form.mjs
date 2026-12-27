@@ -356,6 +356,7 @@ export async function submitPrefilledSignIn(
     pressKeys,
     click,
     strategyClick,
+    externalPasskey,
     registry,
     route,
     savedLogin,
@@ -414,12 +415,13 @@ export async function submitPrefilledSignIn(
           route,
           state: strategyState,
           click: selectStrategy,
+          externalPasskey,
           log,
           signal,
           passkeyWaitMs,
           githubWaitMs,
           waitForUnlock: () =>
-            waitForScreenUnlock({
+            wait({
               signal,
               log,
               focus: () => focusApplication({ app, pid }),

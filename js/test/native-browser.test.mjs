@@ -260,7 +260,8 @@ test("driveNativeSignIn reports a Cloudflare check and waits it out", async () =
     state({ failure: "the approval page reported an expired or invalid link" }),
   ];
   const run = async (source) => {
-    if (source.includes("System Events")) {
+    if (source.includes("set active tab index")) {
+      assert.match(source, /id of targetTab is 42/);
       return { code: 0, stdout: "focused" };
     }
     if (source.includes("button.click()")) {

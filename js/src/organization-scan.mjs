@@ -223,7 +223,11 @@ export async function withAccountScan(options, callback) {
           item.commit,
           options.scanProgress,
         );
-        if (saved && options.liveSettings && !options.offline) {
+        if (
+          saved &&
+          (options.liveSettings || options.statusOnly) &&
+          !options.offline
+        ) {
           const inspection = saved.item.inspection;
           await mkdir(root, { recursive: true });
           inspection.repository.root = root;

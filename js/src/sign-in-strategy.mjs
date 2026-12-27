@@ -77,6 +77,7 @@ export async function activateSignInStrategy(
     log = () => {},
     signal,
     now = Date.now,
+    externalPasskey = false,
     passkeyWaitMs = 8_000,
     githubWaitMs = 5_000,
     waitForUnlock,
@@ -148,12 +149,18 @@ export async function activateSignInStrategy(
       state.index = index;
       state.strategy = strategy;
       state.changedAt = now();
-      if (!state.logged?.[strategy]) {
+      if (
+        !(externalPasskey && strategy === "passkey") &&
+        !state.logged?.[strategy]
+      ) {
         state.logged ??= {};
         state.logged[strategy] = true;
         log(messages[strategy]);
       }
       try {
+        if (externalPasskey && strategy === "passkey") {
+          return { strategy, clicked: false, waiting: true };
+        }
         await select(selector);
         return { strategy, selector, clicked: true };
       } catch (error) {

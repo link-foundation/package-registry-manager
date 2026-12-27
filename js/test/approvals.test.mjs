@@ -192,3 +192,24 @@ test("waits to unlock before starting each short-lived link", async () => {
   assert.deepEqual(result, { code: 0 });
   assert.deepEqual(ready, [0, 1]);
 });
+
+test("repeated lock interruptions preserve the ordinary retry budget", async () => {
+  let starts = 0;
+  let ready = 0;
+  await withFreshLinks(
+    async () => {
+      assert.equal(++starts, ready);
+      return starts <= 4
+        ? { code: 1, legacyLogin: true, lockInterrupted: starts <= 3 }
+        : { code: 0 };
+    },
+    {
+      attempts: 2,
+      ready: () => {
+        ready++;
+      },
+      log: () => {},
+    },
+  );
+  assert.equal(starts, 5);
+});
