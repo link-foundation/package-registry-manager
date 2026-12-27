@@ -71,15 +71,20 @@ impl ApprovalPage for Automation {
     }
 }
 
-pub async fn watch(page: &Automation) -> String {
-    watch_page(page, APPROVAL_WINDOW, Duration::from_millis(500)).await
+pub async fn watch(page: &Automation, lock: &mut ConsoleLock) -> String {
+    watch_page(page, lock, APPROVAL_WINDOW, Duration::from_millis(500)).await
 }
 
 #[allow(clippy::future_not_send)] // The watcher stays on the same task as the approval command.
-async fn watch_page(page: &impl ApprovalPage, timeout: Duration, interval: Duration) -> String {
+async fn watch_page(
+    page: &impl ApprovalPage,
+    lock: &mut ConsoleLock,
+    timeout: Duration,
+    interval: Duration,
+) -> String {
     let mut deadline = Instant::now() + timeout;
     let mut requested_key = false;
-    let mut lock = ConsoleLock::default();
+
     let mut strategy = SignIn::default();
     loop {
         let paused = lock.wait(page.focus()).await;
@@ -165,7 +170,13 @@ mod tests {
     #[tokio::test]
     async fn npm_approval_clicks_once_after_readback_and_keeps_watching() {
         let page = Page::default();
-        let failure = watch_page(&page, Duration::from_secs(2), Duration::from_millis(1)).await;
+        let failure = watch_page(
+            &page,
+            &mut ConsoleLock::default(),
+            Duration::from_secs(2),
+            Duration::from_millis(1),
+        )
+        .await;
         assert_eq!(failure, "Something went wrong");
         assert_eq!(*page.clicks.borrow(), [COOLDOWN, COOLDOWN, KEY]);
     }

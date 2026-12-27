@@ -364,6 +364,7 @@ export async function submitPrefilledSignIn(
     state = {},
     passkeyWaitMs,
     githubWaitMs,
+    wait = waitForScreenUnlock,
     locked,
     log = () => {},
   } = {},
@@ -387,7 +388,7 @@ export async function submitPrefilledSignIn(
       : undefined);
   while (!signal?.aborted) {
     const started = Date.now();
-    const lockedFor = await waitForScreenUnlock({
+    const lockedFor = await wait({
       signal,
       log,
       locked,

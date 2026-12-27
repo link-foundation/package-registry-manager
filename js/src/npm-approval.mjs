@@ -57,6 +57,7 @@ export async function watchNpmApproval(
     log = console.log,
     focus,
     snapshot,
+    wait = waitForScreenUnlock,
     locked = cachedLockReader(),
   } = {},
 ) {
@@ -86,7 +87,7 @@ export async function watchNpmApproval(
   while (!signal?.aborted) {
     const started = Date.now();
     // A locked Mac cannot approve anything; wait instead of clicking blindly.
-    const lockedFor = await waitForScreenUnlock({
+    const lockedFor = await wait({
       signal,
       log,
       pollMs: pollIntervalMs,
@@ -131,19 +132,22 @@ export async function watchNpmApproval(
     } else if (!requestedKey && state?.key) {
       // Raise the browser so the passkey prompt is visible when it opens.
       await focus?.();
+      if (signal?.aborted) {
+        break;
+      }
       // A click can start navigation before its driver acknowledgement arrives.
       requestedKey = true;
       const clicked = await page.click(KEY, { timeout: 1_000 }).then(
         () => true,
-        (error) => {
-          log(`  Could not click "${keyLabel}": ${error.message}`);
+        () => {
+          log(`  Could not click "${keyLabel}"`);
           return false;
         },
       );
       if (clicked && !signal?.aborted) {
         clickedAt = Date.now();
         log(
-          `  Clicked "${keyLabel}"${state.url ? ` on ${state.url}` : ""}; approve with Touch ID or your security key.`,
+          `  Clicked "${keyLabel}"; approve with Touch ID or your security key.`,
         );
       }
     } else if (
@@ -155,6 +159,9 @@ export async function watchNpmApproval(
         .then(() => locked?.())
         .catch(() => false))
     ) {
+      if (signal?.aborted) {
+        break;
+      }
       // Some clicks land before the button is ready; retry once after a pause.
       retried = true;
       const clicked = await page.click(KEY, { timeout: 1_000 }).then(

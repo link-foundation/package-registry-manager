@@ -469,7 +469,7 @@ async function connectExtension() {
   await cp(EXTENSION_DIRECTORY, directory, { recursive: true });
   const relay = await attachViaExtension({
     timeoutMs: EXTENSION_TIMEOUT_MS,
-    onListening: () => console.log(extensionInstructions(directory)),
+    onListening: () => console.error(extensionInstructions(directory)),
   });
   let session = null;
   let currentUrl = "";

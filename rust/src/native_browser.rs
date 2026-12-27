@@ -160,9 +160,9 @@ impl NativeTab {
     }
 
     /// Return a retry reason, or leave the opened tab available for manual approval.
-    pub async fn watch(&self, window: Duration) -> Option<String> {
+    pub async fn watch(&self, window: Duration, lock: &mut ConsoleLock) -> Option<String> {
         let mut deadline = Instant::now() + window;
-        let mut lock = ConsoleLock::default();
+
         let mut progress = Progress::default();
         loop {
             let paused = lock.wait(self.focus()).await;

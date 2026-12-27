@@ -17,6 +17,8 @@ fn parse_console_locked(plist: &str) -> Option<bool> {
 
 #[derive(Default)]
 pub struct ConsoleLock {
+    pub(crate) interrupted: bool,
+    awaiting_unlock: bool,
     previous: Option<(Instant, Option<bool>)>,
 }
 
@@ -53,16 +55,19 @@ impl ConsoleLock {
         log: impl Fn(&str),
     ) -> Duration {
         let start = Instant::now();
-        if !self.locked(start, read()).await {
+        if !self.awaiting_unlock && !self.locked(start, read()).await {
             return Duration::ZERO;
         }
         log("The screen is locked; waiting for you to unlock it before continuing.");
+        self.interrupted = true;
+        self.awaiting_unlock = true;
         wake.await;
         let mut failures = 0;
         loop {
             sleep(interval).await;
             match read().await {
                 Some(false) => {
+                    self.awaiting_unlock = false;
                     self.previous = Some((Instant::now(), Some(false)));
                     break;
                 }

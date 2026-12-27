@@ -83,6 +83,16 @@ export async function withFreshLinks(
     if (!reason) {
       return result;
     }
+    if (
+      result.lockInterrupted &&
+      (pageFailure ? /expired or invalid link/.test(pageFailure) : expired)
+    ) {
+      log(
+        "The approval expired during screen lock. Requesting a fresh link after unlock.",
+      );
+      number -= 1;
+      continue;
+    }
     if (number >= attempts) {
       if (pageFailure) {
         throw new Error(

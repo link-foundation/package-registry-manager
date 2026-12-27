@@ -60,22 +60,31 @@ impl Session<'_> {
         }
         let trust_create = npm && step.id == "attach-trusted-publisher";
         let mut lock = crate::session_lock::ConsoleLock::default();
-        for attempt in 1.. {
+        let mut attempt = 1;
+        loop {
             if npm {
                 lock.wait(async {}).await;
+                lock.interrupted = false;
             }
             // Each attempt holds the subprocess buffer and browser watcher across awaits.
             let (result, linked, failure) =
-                Box::pin(self.run_once(&command, &cwd, &env, mirror, npm, trust_create)).await?;
+                Box::pin(self.run_once(&command, &cwd, &env, mirror, &mut lock, trust_create))
+                    .await?;
             if !npm {
                 return Ok(result);
+            }
+            if lock.interrupted
+                && crate::approvals::interrupted_expiry(&result, linked, failure.as_deref())
+            {
+                self.approval_message("The approval expired during screen lock. Requesting a fresh link after unlock.");
+                continue;
             }
             match next_approval(&result, linked, failure.as_deref(), attempt)? {
                 Some(message) => self.approval_message(&message),
                 None => return Ok(result),
             }
+            attempt += 1;
         }
-        unreachable!()
     }
 
     async fn run_once(
@@ -84,9 +93,10 @@ impl Session<'_> {
         cwd: &Path,
         env: &BTreeMap<String, String>,
         mirror: bool,
-        npm: bool,
+        lock: &mut crate::session_lock::ConsoleLock,
         trust_create: bool,
     ) -> Result<(CommandOutput, bool, Option<String>)> {
+        let npm = matches!(command.program.as_str(), "npm" | "npx");
         let (sender, mut urls) = mpsc::unbounded_channel();
         let (stop, cancel) = oneshot::channel();
         let (finished, mut done) = watch::channel(false);
@@ -136,7 +146,7 @@ impl Session<'_> {
                                     next = link;
                                     continue;
                                 }
-                                failure = tab.watch(crate::approvals::APPROVAL_WINDOW) => {
+                                failure = tab.watch(crate::approvals::APPROVAL_WINDOW,lock) => {
                                     if let Some(failure) = failure {
                                         tab.close().await;
                                         let _ = stop.send(());
@@ -150,8 +160,8 @@ impl Session<'_> {
                     }
                 }
                 if !monitor || !*done.borrow() {
-                    if let Err(error) = self.open(&url, automate).await {
-                        eprintln!("warning: could not open browser link: {error:#}");
+                    if self.open(&url, automate).await.is_err() {
+                        eprintln!("warning: could not open browser link");
                     } else if let Some(page) = self.browser.as_ref().filter(|_| monitor) {
                         tokio::select! {
                             biased;
@@ -160,7 +170,7 @@ impl Session<'_> {
                                 next = link;
                                 continue;
                             }
-                            failure = browser::watch(page) => {
+                            failure = browser::watch(page,lock) => {
                                 let _ = stop.send(());
                                 return (linked, Some(failure));
                             }
