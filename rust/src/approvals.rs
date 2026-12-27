@@ -184,6 +184,8 @@ mod tests {
         output.stderr =
             "npm error 404 Not Found - GET https://registry.npmjs.org/-/v1/done?authId=fake"
                 .to_owned();
+        assert!(interrupted_expiry(&output, true, None));
+        assert!(!interrupted_expiry(&output, true, Some("user rejected")));
         let expired = next_approval(&output, true, None, 2)?;
         assert!(expired.unwrap().contains("approval session ended"));
         output.code = 0;

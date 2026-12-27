@@ -731,3 +731,51 @@ test("automatic transfer cleanup preserves unrelated publishers and stops on cha
     );
   }
 });
+
+for (const registry of ["pypi", "crates-io"]) {
+  test(`${registry} transfer cleanup preserves concurrent additions and checks the planned ID`, async () => {
+    for (const changed of [false, true]) {
+      const session = sessionWith(evidence.publishers);
+      session.plan = structuredClone(session.plan);
+      session.plan.registry = registry;
+      session.plan.package.registry = registry;
+      let rows = structuredClone(evidence.publishers);
+      const removed = [];
+      const page = {
+        goto: async () => {},
+        evaluate: async (script) => {
+          if (script.includes('"DELETE"') || script.includes("publisher_id")) {
+            const id = rows.find((row) => script.includes(row.id))?.id;
+            removed.push(id);
+            rows = rows.filter((row) => row.id !== id);
+            return { status: 204 };
+          }
+          return registry === "pypi"
+            ? rows
+            : { status: 200, body: { github_configs: rows } };
+        },
+      };
+      session.automatedPage = async () => page;
+      session.automation = page;
+      await runRepositoryRepair(session, { id: "verify-repository-publisher" });
+      rows.push({
+        ...rows[0],
+        repository: "acme/release-tools",
+        id: "another",
+      });
+      if (changed) {
+        rows[0].id = "changed";
+      }
+      const cleanup = runRepositoryRepair(session, {
+        id: "remove-old-publisher",
+      });
+      if (changed) {
+        await assert.rejects(cleanup, /changed or ambiguous/);
+      } else {
+        await cleanup;
+      }
+      assert.deepEqual(removed, changed ? [] : ["old-id"]);
+      assert.ok(rows.some((row) => row.id === "another"));
+    }
+  });
+}
