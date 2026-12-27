@@ -117,7 +117,7 @@ pub async fn run(args: &Args) -> Result<()> {
         &GhManager,
         args.org.as_deref(),
         args.user.as_deref(),
-        args.offline,
+        args.offline || matches!(args.command, Commands::Status(_)),
         &client,
         args.verbose,
         args.rotate_token.is_some() || args.migrate,
@@ -142,6 +142,16 @@ pub async fn run(args: &Args) -> Result<()> {
         },
     )
     .await?;
+    if let Commands::Status(options) = &args.command {
+        // Account discovery has already resolved the canonical repository.
+        // Probe the requested packages only and leave all release reads to status.
+        for repo in &mut scan.report.repositories {
+            if let Some(inspection) = &mut repo.inspection {
+                options.select(inspection);
+                *inspection = client.probe_known_repository(inspection).await;
+            }
+        }
+    }
     if args.verify_publishers {
         let (browser, profile) = super::verification_browser(args)?;
         scan.report.findings.retain(|f| f.get("package").is_none());
@@ -151,6 +161,7 @@ pub async fn run(args: &Args) -> Result<()> {
                     let root = scan.workspace.path().join(index.to_string());
                     std::fs::create_dir_all(&root)?;
                     inspection.repository.root = root.to_string_lossy().into_owned();
+                    *inspection = client.probe_known_repository(inspection).await;
                     for pkg in &mut inspection.packages {
                         pkg.configured_publishers = None;
                         pkg.publisher_settings_verified = None;
@@ -200,6 +211,34 @@ pub async fn run(args: &Args) -> Result<()> {
             write_stdout(rendered.split_once('\n').map_or("", |(_, rows)| rows))?;
         }
         scan.report.findings.extend(findings);
+    }
+    if let Commands::Status(options) = &args.command {
+        use serde_json::json;
+        let mut reports = Vec::new();
+        let mut errors = Vec::new();
+        let mut packages = Vec::new();
+        for repo in &scan.report.repositories {
+            if repo.error.is_some() || repo.inspection.is_none() {
+                errors.push(json!({"repository":repo.repository,"error":repo.error}));
+            }
+            if let Some(inspection) = &repo.inspection {
+                let mut report = Box::pin(options.report(
+                    args,
+                    inspection,
+                    repo.default_branch.as_deref(),
+                    &client,
+                ))
+                .await?;
+                report["repository"]["root"] =
+                    json!(format!("https://github.com/{}", repo.repository));
+                packages.extend(report["packages"].as_array().into_iter().flatten().cloned());
+                reports.push(report);
+            }
+        }
+        let mut output = json!({"schema_version":1,"account":scan.report.github_owner,"repositories":reports,"errors":errors});
+        super::status::summarize(&mut output, &packages, !errors.is_empty());
+        output["summary"]["repositories"] = json!(reports.len());
+        return options.output(&output, args.format);
     }
     if matches!(args.command, Commands::Inspect) {
         scan.report.public_paths();
@@ -277,7 +316,7 @@ pub async fn run(args: &Args) -> Result<()> {
                 publisher,
             )
         }
-        Commands::Inspect => unreachable!(),
+        Commands::Inspect | Commands::Status(_) => unreachable!(),
     };
     let environment = probe_environment(
         args.offline,

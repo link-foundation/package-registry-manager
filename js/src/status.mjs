@@ -530,6 +530,14 @@ export function packageStatuses(packages, release) {
             ? "check staging and approve public release"
             : ACTIONS[state],
       readiness: readiness(packageInfo),
+      capabilities: {
+        publisher_settings: ["npm", "crates-io", "pypi", "nuget"].includes(
+          packageInfo.registry,
+        ),
+        publication: ["swiftpm", "go-modules"].includes(packageInfo.registry)
+          ? "tag"
+          : "registry",
+      },
       workflow_intent: {
         workflow: packageInfo.workflow ?? null,
         policy: packageInfo.publishing_policy ?? null,

@@ -532,3 +532,28 @@ test("Go tag expectations preserve canonical positive evidence", async () => {
   );
   assert.equal(result.expected_version_exists, true);
 });
+
+test("provider contract separates publication and readiness", async () => {
+  const { default: contract } = await import(
+    "../../tests/fixtures/status-contract.json",
+    { with: { type: "json" } }
+  );
+  const rows = Object.entries(contract).flatMap(([group, providers]) =>
+    providers.map((registry) => ({
+      group,
+      registry,
+      name: "demo",
+      version: "1.0.0",
+      manifest: "manifest",
+      publishable: true,
+      expected_version_exists: true,
+    })),
+  );
+  assert.equal(rows.length, 18);
+  for (const row of packageStatuses(rows)) {
+    assert.equal(row.capabilities.publisher_settings, row.group === "settings");
+    assert.equal(row.capabilities.publication === "tag", row.group === "tag");
+    assert.equal(row.state, "published");
+    assert.notEqual(row.readiness.state, "verified");
+  }
+});

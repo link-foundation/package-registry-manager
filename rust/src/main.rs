@@ -21,6 +21,7 @@ use package_registry_manager::{
 mod cli_output;
 mod default_scope;
 mod organization_cli;
+mod status;
 
 fn browser_channel_help() -> String {
     format!(
@@ -121,6 +122,8 @@ struct Args {
 enum Commands {
     /// Discover publishable package manifests without changing the repository.
     Inspect,
+    /// Report release jobs, expected versions and publisher readiness.
+    Status(status::Options),
     /// Produce an ordered, machine-readable registry setup plan.
     Plan {
         /// Plan all packages (the default when no target is selected).
@@ -326,6 +329,7 @@ async fn verify_publishers(
 impl Commands {
     fn verification_scope(&self) -> (&[Registry], Option<&str>) {
         match self {
+            Self::Status(options) => (&options.registry, options.package.as_deref()),
             Self::Inspect => (&[], None),
             Self::Plan {
                 registry, package, ..
@@ -436,6 +440,9 @@ async fn main() -> Result<()> {
     {
         (args.org, args.user) = default_scope::resolve().await;
     }
+    if let Commands::Status(options) = &args.command {
+        options.validate(&args)?;
+    }
     if args.org.is_some() || args.user.is_some() {
         return Box::pin(organization_cli::run(&args)).await;
     }
@@ -460,7 +467,7 @@ async fn main() -> Result<()> {
         .as_deref()
         .map(package_registry_manager::bootstrap_reference::bootstrap_ref)
         .transpose()?;
-    let discovered = if let Some(reference) = &bootstrap_ref {
+    let mut discovered = if let Some(reference) = &bootstrap_ref {
         package_registry_manager::bootstrap_reference::inspect_reference(
             &repository,
             reference,
@@ -469,6 +476,9 @@ async fn main() -> Result<()> {
     } else {
         inspect_repository_with(&repository, inspect_options)?
     };
+    if let Commands::Status(options) = &args.command {
+        options.select(&mut discovered);
+    }
     let mut inspection = if args.offline {
         discovered
     } else {
@@ -490,6 +500,16 @@ async fn main() -> Result<()> {
         .await?;
     }
     let selected = match &args.command {
+        Commands::Status(options) => {
+            let report = Box::pin(options.report(
+                &args,
+                &inspection,
+                None,
+                &RegistryClient::new(endpoints, args.verbose),
+            ))
+            .await?;
+            return options.output(&report, args.format);
+        }
         Commands::Inspect => return output_inspection(&inspection, args.format),
         Commands::Plan { registry, .. } => registry.iter().copied().collect::<BTreeSet<_>>(),
         Commands::Setup { registry, .. } => registry.iter().copied().collect::<BTreeSet<_>>(),
@@ -515,7 +535,7 @@ async fn main() -> Result<()> {
         None
     };
     match args.command {
-        Commands::Inspect => Ok(()),
+        Commands::Inspect | Commands::Status(_) => Ok(()),
         Commands::Plan {
             verify_release,
             package,
