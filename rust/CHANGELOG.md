@@ -91,6 +91,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 
 
+
+## [0.32.0] - 2026-12-27
+
+### Added
+- Check publisher readiness independently of version visibility with `status --require-ready`. Report workflow intent, live publisher settings and release evidence separately.
+
+### Fixed
+- Match package-specific release workflows, registry owners and npm grants. Reuse registry tabs during publisher checks and avoid network access in offline status.
+
+### Fixed
+
+- Check publisher identity and planned IDs before removing trust after a transfer. Preserve existing browser profile ignore files.
+- Handle unreadable console state and human checks during npm approvals. Recognize missing-package preflight diagnostics and reconcile exact Go versions.
+
 ## [0.31.1] - 2026-12-23
 
 ### Changed
