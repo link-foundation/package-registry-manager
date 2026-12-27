@@ -319,8 +319,34 @@ if (tool === "gh") {
         },
       }),
     );
+  if (args.includes("--include")) {
+    const resource = args.at(-1);
+    const send = doc => console.log("HTTP/2.0 200 OK\r\n\r\n" + JSON.stringify(doc));
+    if (/^repos\/[^/]+\/[^/]+$/.test(resource)) send({default_branch:"main"});
+    if (resource.includes("/commits/")) send({sha:"original-sha"});
+    if (resource.includes("/runs?")) {
+      const query = new URLSearchParams(resource.split("?")[1]);
+      const event = query.get("event");
+      const failed = process.env.FAKE_RELEASE_RUN === "failed-publish";
+      const id = failed ? 42 : 41;
+      const fixture = process.env.FAKE_RELEASE_RUN === "mixed"
+        ? JSON.parse(fs.readFileSync(path.join(process.env.FAKE_STATE, "release-runs.json"), "utf8"))
+        : [{databaseId:id, event:"push", headBranch:"main", headSha:"original-sha",
+           conclusion: failed ? "failure" : "success", status:"completed", createdAt:"2026-10-10T09:00:00Z",
+           url:`https://github.com/acme/pipeline-app/actions/runs/${id}`}];
+      send({workflow_runs: fixture.filter(run => run.event === event && run.headBranch === query.get("branch"))
+        .slice(0, Number(query.get("per_page"))).map(run => ({
+          id:run.databaseId, event, head_branch:run.headBranch, head_sha:run.headSha,
+          created_at:run.createdAt, html_url:run.url, conclusion:run.conclusion, status:run.status,
+        }))});
+    }
+  }
   if(args.includes("--include") && command.includes("/jobs?")){
     const failed=process.env.FAKE_RELEASE_RUN;
+    if (failed==="mixed" && command.includes("/runs/200/")) {
+      console.log('HTTP/2.0 200 OK\r\n\r\n{"jobs":[{"name":"Release","conclusion":"success"}]}');
+      process.exit(0);
+    }
     const lint=failed==="mixed"&&!/runs\/(42|41)\//.test(command);
     console.log("HTTP/2.0 200 OK\r\n\r\n"+JSON.stringify({jobs:[{name:lint?"lint":"release-preflight",conclusion:failed?"failure":"success"}]}));
   }

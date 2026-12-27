@@ -112,12 +112,13 @@ export async function selectReleaseRun(session) {
   const slug = repositorySlug(session.plan.repository);
   const capture = (args) =>
     session.capture({ command: { program: "gh", args }, cwd: "." });
-  const result = await capture([
-    "api",
-    `repos/${slug}`,
-    "--jq",
-    ".default_branch",
-  ]);
+  const gateway = await session.options?.releaseGateway?.();
+  const result = gateway
+    ? {
+        code: 0,
+        stdout: (await gateway.request(`/repos/${slug}`)).default_branch,
+      }
+    : await capture(["api", `repos/${slug}`, "--jq", ".default_branch"]);
   const branch = String(result.stdout ?? "").trim();
   if (
     result.code !== 0 ||
@@ -207,18 +208,29 @@ export async function guardRetry(session) {
   session.releaseSelection = undefined;
   const fresh = await selectReleaseRun(session);
   const slug = repositorySlug(session.plan.repository);
-  const head = await session.capture({
-    command: {
-      program: "gh",
-      args: [
-        "api",
-        `repos/${slug}/commits/${encodeURIComponent(fresh.branch)}`,
-        "--jq",
-        ".sha",
-      ],
-    },
-    cwd: ".",
-  });
+  const gateway = await session.options?.releaseGateway?.();
+  const head = gateway
+    ? {
+        code: 0,
+        stdout:
+          (
+            await gateway.request(
+              `/repos/${slug}/commits/${encodeURIComponent(fresh.branch)}`,
+            )
+          ).sha ?? "",
+      }
+    : await session.capture({
+        command: {
+          program: "gh",
+          args: [
+            "api",
+            `repos/${slug}/commits/${encodeURIComponent(fresh.branch)}`,
+            "--jq",
+            ".sha",
+          ],
+        },
+        cwd: ".",
+      });
   if (
     !fresh.publishFailure ||
     selected.branch !== fresh.branch ||

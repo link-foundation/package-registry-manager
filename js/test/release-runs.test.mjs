@@ -393,3 +393,38 @@ test("two hundred runs cost at most seven reads and a released version supersede
     }
   }
 });
+
+test("gateway selection stops after the newest successful publication", async () => {
+  const calls = [];
+  const gateway = {
+    request: async (path) => {
+      calls.push(path);
+      if (path === "/repos/acme/app") {
+        return { default_branch: "main" };
+      }
+      if (path.endsWith("/200/jobs?per_page=100")) {
+        return { jobs: [{ name: "Release", conclusion: "success" }] };
+      }
+      const event = path.includes("event=push") ? "push" : "workflow_dispatch";
+      assert.match(path, /branch=main&per_page=4$/);
+      return {
+        workflow_runs: Array.from({ length: 100 }, (_, n) => ({
+          id: (event === "push" ? 200 : 100) - n,
+          event,
+          head_branch: "main",
+          conclusion: n === 0 && event === "push" ? "success" : "failure",
+        })),
+      };
+    },
+  };
+  const selection = await selectReleaseRun({
+    plan: {
+      repository: { github_owner: "acme", github_repository: "app" },
+      trusted_publisher: { workflow: "release.yml" },
+    },
+    options: { releaseGateway: async () => gateway },
+  });
+  assert.equal(selection.publishFailure, false);
+  assert.equal(selection.run.databaseId, 200);
+  assert.equal(calls.length, 4);
+});

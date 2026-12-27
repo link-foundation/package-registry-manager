@@ -145,7 +145,9 @@ fn release_retry_skips_newer_pr_and_lint_runs() {
         let log = commands(&read_log(&state));
         assert_eq!(
             log.iter()
-                .filter(|args| args.starts_with(&["gh".into(), "run".into(), "list".into()]))
+                .filter(|args| args
+                    .last()
+                    .is_some_and(|path| path.contains("/runs?event=")))
                 .count(),
             4
         );
@@ -192,18 +194,66 @@ fn release_retry_skips_newer_pr_and_lint_runs() {
         assert!(selected < retry, "{stdout}");
         assert!(stdout.contains("OIDC"));
         assert!(!stdout.contains("trusted publishing alone will not fix it"));
-        for args in log
+        for path in log
             .iter()
-            .filter(|args| args.starts_with(&["gh".into(), "run".into(), "list".into()]))
+            .filter_map(|args| args.last())
+            .filter(|p| p.contains("/runs?event="))
         {
-            assert_eq!(
-                args[args.iter().position(|arg| arg == "--branch").unwrap() + 1],
-                "main"
-            );
-            assert!(matches!(
-                args[args.iter().position(|arg| arg == "--event").unwrap() + 1].as_str(),
-                "push" | "workflow_dispatch"
-            ));
+            assert!(path.ends_with("&branch=main&per_page=4"));
+            assert!(path.contains("event=push&") || path.contains("event=workflow_dispatch&"));
         }
+        let job_reads = log
+            .iter()
+            .filter(|args| args.last().is_some_and(|path| path.contains("/jobs?")))
+            .count();
+        assert!(
+            (1..=8).contains(&job_reads),
+            "two selections allow four job reads each"
+        );
     }
+}
+
+#[test]
+fn latest_publication_stops_bounded_history_reads_before_obsolete_failure() {
+    let temporary = TempDir::new().unwrap();
+    let Some((repository, state)) = prepare(&temporary) else {
+        return;
+    };
+    let history = (1..=200)
+        .rev()
+        .map(|id| {
+            serde_json::json!({
+                "databaseId":id, "headBranch":"main", "headSha":"original-sha",
+                "event":if id>100 {"push"} else {"workflow_dispatch"},
+                "conclusion":if id==200 {"success"} else {"failure"},
+                "createdAt":"2026-10-10T10:00:00Z",
+                "status":"completed"
+            })
+        })
+        .collect::<Vec<_>>();
+    fs::write(
+        state.join("release-runs.json"),
+        serde_json::to_vec(&history).unwrap(),
+    )
+    .unwrap();
+    let output = setup_command(
+        &repository,
+        &state,
+        &super::npm_bootstrap_e2e::published_registry(),
+        &["--no-browser"],
+        &[("FAKE_RELEASE_RUN", "mixed")],
+    );
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let log = commands(&read_log(&state));
+    let requests = log
+        .iter()
+        .filter(|args| args.starts_with(&["gh".into(), "api".into(), "--include".into()]))
+        .collect::<Vec<_>>();
+    assert_eq!(requests.len(), 4, "{requests:?}");
+    assert!(requests[3].last().unwrap().contains("/runs/200/jobs?"));
+    assert!(!log.iter().any(|args| args.contains(&"rerun".into())));
 }

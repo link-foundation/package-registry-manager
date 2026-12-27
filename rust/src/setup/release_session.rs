@@ -4,10 +4,10 @@ use crate::github::{GhManager, GithubGateway};
 use anyhow::{bail, Result};
 use serde_json::Value;
 
-use super::{json_list, json_text, Instant, Session};
+use super::{json_text, Instant, Session};
 use crate::model::{SetupStep, StepKind};
 use crate::registry_state::{npm_trusted, truthy, Lookup};
-use crate::release_runs::{eligible_release_runs, failed_publishing_job, RELEASE_RUN_FIELDS};
+use crate::release_runs::{eligible_release_runs, failed_publishing_job, MAX_JOB_READS};
 use crate::repository_identity::repository_slug;
 
 #[derive(Clone)]
@@ -94,26 +94,30 @@ impl Session<'_> {
         branch: &str,
     ) -> Result<Vec<Value>> {
         let mut runs = Vec::new();
+        let file = crate::registry_state::encode_uri_component(workflow);
+        let encoded = crate::registry_state::encode_uri_component(branch);
         for event in ["push", "workflow_dispatch"] {
-            let output = self
-                .release_query(&[
-                    "run",
-                    "list",
-                    "--repo",
-                    slug,
-                    "--workflow",
-                    workflow,
-                    "--branch",
-                    branch,
-                    "--event",
-                    event,
-                    "--limit",
-                    "100",
-                    "--json",
-                    RELEASE_RUN_FIELDS,
-                ])
-                .await?;
-            runs.extend(json_list(&output)?);
+            let endpoint = format!("repos/{slug}/actions/workflows/{file}/runs?event={event}&branch={encoded}&per_page={MAX_JOB_READS}");
+            let page = GhManager
+                .rest(&endpoint, self.options.repository)
+                .await?
+                .unwrap_or_default();
+            let Some(history) = page["workflow_runs"].as_array() else {
+                bail!("could not read the release workflow history");
+            };
+            for record in history {
+                let mut run = record.clone();
+                for (field, source) in [
+                    ("databaseId", "id"),
+                    ("headBranch", "head_branch"),
+                    ("headSha", "head_sha"),
+                    ("createdAt", "created_at"),
+                    ("url", "html_url"),
+                ] {
+                    run[field] = record[source].clone();
+                }
+                runs.push(run);
+            }
         }
         Ok(eligible_release_runs(runs, branch))
     }
@@ -128,10 +132,14 @@ impl Session<'_> {
             .oidc_publisher
             .as_ref()
             .map_or("", |publisher| publisher.workflow.as_str());
-        let result = self
-            .release_query(&["api", &format!("repos/{slug}"), "--jq", ".default_branch"])
-            .await?;
-        let branch = result.trim().to_owned();
+        let repo = GhManager
+            .rest(&format!("repos/{slug}"), self.options.repository)
+            .await?
+            .unwrap_or_default();
+        let branch = repo["default_branch"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
         if branch.is_empty()
             || branch.starts_with('-')
             || branch
@@ -229,14 +237,14 @@ impl Session<'_> {
         let fresh = self.select_release_run().await?;
         let slug = repository_slug(&self.plan.repository).unwrap_or_default();
         let branch = crate::registry_state::encode_uri_component(&fresh.branch);
-        let head = self
-            .release_query(&[
-                "api",
+        let commit = GhManager
+            .rest(
                 &format!("repos/{slug}/commits/{branch}"),
-                "--jq",
-                ".sha",
-            ])
-            .await?;
+                self.options.repository,
+            )
+            .await?
+            .unwrap_or_default();
+        let head = commit["sha"].as_str().unwrap_or_default();
         if !fresh.publish_failure
             || fresh.branch != old.branch
             || !old
