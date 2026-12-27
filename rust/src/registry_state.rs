@@ -289,7 +289,10 @@ impl RegistryClient {
         parse: fn(&[u8]) -> T,
     ) -> (Result<Option<T>, String>, Option<u16>) {
         const ATTEMPTS: u32 = 4;
-        let crates = reqwest::Url::parse(url).is_ok_and(|url| url.host_str() == Some("crates.io"));
+        let crates = self
+            .endpoints()
+            .base(Registry::CratesIo)
+            .is_some_and(|base| url.starts_with(&format!("{base}/crates/")));
         for attempt in 0..ATTEMPTS {
             if crates {
                 crate::request_policy::crates_permit().await;
@@ -617,8 +620,7 @@ impl RegistryClient {
                     trusted: provenance.as_ref().map(|doc| !doc.is_null()),
                     provenance_repositories: provenance
                         .as_ref()
-                        .map(provenance_repositories)
-                        .unwrap_or_default(),
+                        .map_or_default(provenance_repositories),
                     ..PackageState::default()
                 }
             }

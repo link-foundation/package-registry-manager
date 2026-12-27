@@ -1,6 +1,7 @@
 //! Where the dedicated automation browser profile lives, and how a profile
 //! inside a Git work tree is kept out of commits.
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
@@ -124,7 +125,6 @@ pub async fn ensure_profile_ignored(profile: &Path, verbose: bool) -> Result<()>
         _ => profile,
     };
     let ignore = guarded.join(".gitignore");
-    use std::io::Write;
     let tracked = git(profile, &["ls-files", "--", "."]).await;
     if guarded.canonicalize()? == Path::new(&top).canonicalize()?
         || !matches!(tracked, Some((true, ref files)) if files.is_empty())

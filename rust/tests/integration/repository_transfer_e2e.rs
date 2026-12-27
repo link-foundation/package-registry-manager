@@ -8,7 +8,7 @@ use tempfile::TempDir;
 fn published() -> MockRegistry {
     MockRegistry::start(|path| {
         path.starts_with("/npm/")
-            .then(|| r#"{"version":"0.1.0","_npmUser":{"trustedPublisher":{}}}"#.into())
+            .then(|| r#"{"version":"0.1.0","repository":{"url":"https://github.com/old/pipeline-app"},"_npmUser":{"trustedPublisher":{}}}"#.into())
     })
 }
 

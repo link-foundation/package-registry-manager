@@ -233,6 +233,10 @@ async fn account_registry_probes_keep_publisher_configuration_unknown() {
     let registry = super::mock_registry::MockRegistry::start(|path| {
         if path.contains("missing") {
             None
+        } else if path.contains("/gems/") {
+            Some(r#"{"name":"team-tool","version":"1.0.0"}"#.into())
+        } else if path.ends_with("/meta.json") {
+            Some(r#"{"name":"tool","scope":"team","versions":{"1.0.0":{}}}"#.into())
         } else {
             Some(r#"{"versions":["1.0.0"]}"#.into())
         }
