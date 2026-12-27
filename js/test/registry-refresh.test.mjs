@@ -129,3 +129,46 @@ test("npm 404 to processing to exact release requires matching public integrity"
   );
   assert.equal(responses.length, 0);
 });
+
+test("a receipt cannot cross accounts or survive live revocation", async (t) => {
+  const { rememberPublisher, npmSettings } =
+    await import("../src/npm-settings.mjs");
+  const { mkdtemp, rm } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const receiptDirectory = await mkdtemp(join(tmpdir(), "receipt-"));
+  t.after(() => rm(receiptDirectory, { recursive: true, force: true }));
+  const repo = { github_owner: "acme", github_repository: "demo" };
+  const item = { name: "demo", workflow: "release.yml", registry_account: "a" };
+  const options = { receiptDirectory };
+  await rememberPublisher(
+    {
+      ...item,
+      configured_publishers: [
+        { repository: "acme/demo", workflow: item.workflow },
+      ],
+    },
+    options,
+  );
+  assert.equal(
+    await npmSettings(
+      { ...item, registry_account: "b" },
+      repo,
+      undefined,
+      options,
+    ),
+    undefined,
+  );
+  const cached = { ...item };
+  assert.equal((await npmSettings(cached, repo, undefined, options)).length, 1);
+  assert.equal(cached.publisher_receipt.account, "a");
+  assert.deepEqual(
+    await npmSettings(item, repo, undefined, {
+      ...options,
+      liveSettings: true,
+      readNpmPublishers: async () => [],
+    }),
+    [],
+  );
+  assert.equal(await npmSettings(item, repo, undefined, options), undefined);
+});

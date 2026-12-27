@@ -6,6 +6,18 @@ import { publisherIdentities } from "./repository-identity.mjs";
 
 // A receipt is positive evidence only, never authorization to replace another
 // publisher. A live answer supersedes it, including an empty trust list.
+function context(item, options) {
+  const registry =
+    options.env?.PACKAGE_REGISTRY_MANAGER_NPM_REGISTRY ??
+    process.env.PACKAGE_REGISTRY_MANAGER_NPM_REGISTRY ??
+    "https://registry.npmjs.org";
+  const url = new URL(registry);
+  return {
+    registry: url.origin + url.pathname.replace(/\/$/, ""),
+    account: item.registry_account ?? null,
+  };
+}
+
 function receipt(name, options) {
   const base =
     options.receiptDirectory ??
@@ -23,6 +35,7 @@ export async function rememberPublisher(item, options) {
       file,
       JSON.stringify({
         created: Date.now(),
+        ...context(item, options),
         publisher: { repository, workflow, environment, permissions },
       }),
       { mode: 0o600 },
@@ -56,11 +69,15 @@ export async function npmSettings(item, repository, output, options) {
     await rm(file, { force: true }).catch(() => {});
     return entries;
   }
-  if (!options.liveSettings) {
+  if (!options.liveSettings && !options.verifyPublishers) {
     try {
-      const { created, publisher } = JSON.parse(await readFile(file, "utf8"));
+      const { created, publisher, registry, account } = JSON.parse(
+        await readFile(file, "utf8"),
+      );
       const age = Date.now() - created;
       if (
+        registry === context(item, options).registry &&
+        account === context(item, options).account &&
         age >= 0 &&
         age < 7200000 &&
         publisher.repository.toLowerCase() ===
@@ -69,6 +86,7 @@ export async function npmSettings(item, repository, output, options) {
         (publisher.environment ?? null) ===
           (options.publisherEnvironment ?? item.environment ?? null)
       ) {
+        item.publisher_receipt = { age_ms: age, registry, account };
         item.publisher_settings_reason = "recently confirmed npm publisher";
         return [publisher];
       }
@@ -77,6 +95,9 @@ export async function npmSettings(item, repository, output, options) {
     }
   }
   const approved = await options.readNpmPublishers?.(item, repository);
+  if (Array.isArray(approved) && approved.length !== 1) {
+    await rm(file, { force: true }).catch(() => {});
+  }
   if (approved?.length === 1) {
     await rememberPublisher(
       { ...item, configured_publishers: approved },

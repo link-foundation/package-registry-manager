@@ -135,7 +135,9 @@ pub async fn ensure_profile_ignored(profile: &Path, verbose: bool) -> Result<()>
     if matches!(git(profile, check).await, Some((true, _))) {
         return Ok(());
     }
-    if guarded == profile && std::fs::read_dir(profile)?.next().is_some() {
+    if std::fs::read_dir(guarded)?
+        .any(|entry| guarded == profile || !entry.is_ok_and(|entry| entry.file_name() == PROFILE))
+    {
         bail!("choose a dedicated empty browser profile directory");
     }
     std::fs::File::create_new(&ignore)?.write_all(b"*\n")?;

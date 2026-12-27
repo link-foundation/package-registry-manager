@@ -138,8 +138,11 @@ export function pypiRemovalScript(id) {
   })()`;
 }
 
+function publishingUrl(session) {
+  return `https://pypi.org/manage/project/${encodeURIComponent(session.plan.package.name)}/settings/publishing/`;
+}
 async function pypiPublishers(session) {
-  const url = `https://pypi.org/manage/project/${encodeURIComponent(session.plan.package.name)}/settings/publishing/`;
+  const url = publishingUrl(session);
   const script = `location.href.split("?")[0].split("#")[0] === ${JSON.stringify(url)} && document.querySelector(".table--publisher-list, #github-publisher-form") ? ${PYPI_PUBLISHERS_SCRIPT} : null`;
   const read = () => session.automation?.evaluate(script);
   let rows = await read();
@@ -282,6 +285,7 @@ async function removeOldPublishers(session) {
       if (result.status < 200 || result.status >= 300) {
         throw new Error("PyPI did not remove the old publisher");
       }
+      await session.automation.goto(publishingUrl(session));
     }
   }
   if ((await verifyPublisher(session)).some(matches)) {

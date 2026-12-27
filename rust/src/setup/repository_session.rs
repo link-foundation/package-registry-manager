@@ -233,6 +233,11 @@ impl Session<'_> {
                     {
                         bail!("PyPI did not remove the old publisher");
                     }
+                    let url = format!(
+                        "https://pypi.org/manage/project/{}/settings/publishing/",
+                        crate::registry_state::encode_uri_component(&self.plan.package.name)
+                    );
+                    self.automated().await?.goto(&url).await?;
                 }
             }
         }

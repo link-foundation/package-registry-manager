@@ -38,6 +38,7 @@ pub(super) fn remember(plan: &SetupPlan, output: &str) -> anyhow::Result<()> {
         );
     save(
         &file,
+        &plan.package,
         &serde_json::json!({
             "repository":format!("{}/{}",target.organization,target.repository),
             "permissions":grants, "workflow":target.workflow,"environment":target.environment
@@ -46,9 +47,18 @@ pub(super) fn remember(plan: &SetupPlan, output: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn save(file: &Path, publisher: &serde_json::Value) {
+fn registry() -> Option<String> {
+    let mut url = reqwest::Url::parse(&Endpoints::from_env().base(Registry::Npm)?).ok()?;
+    let _ = url.set_username("");
+    let _ = url.set_password(None);
+    url.set_query(None);
+    url.set_fragment(None);
+    Some(url.as_str().trim_end_matches('/').to_owned())
+}
+fn save(file: &Path, package: &crate::model::Package, publisher: &serde_json::Value) {
     let value = serde_json::json!({
         "created": time::OffsetDateTime::now_utc().unix_timestamp_nanos()/1_000_000,
+        "registry":registry(),"account":package.audit.get("registry_account"),
         "publisher": publisher
     });
     if let Some(dir) = file.parent() {
@@ -59,7 +69,7 @@ fn save(file: &Path, publisher: &serde_json::Value) {
 }
 
 pub fn recent(
-    package: &crate::model::Package,
+    package: &mut crate::model::Package,
     repository: &crate::model::RepositoryInfo,
 ) -> Option<PublisherIdentity> {
     let file = receipt(&package.name)?;
@@ -71,15 +81,27 @@ pub fn recent(
     let age = time::OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000
         - i128::from(value["created"].as_i64()?);
     let entry: PublisherIdentity = serde_json::from_value(value["publisher"].clone()).ok()?;
-    ((0..7_200_000).contains(&age)
+    if value["registry"].as_str() != Some(registry()?.as_str())
+        || value["account"]
+            != *package
+                .audit
+                .get("registry_account")
+                .unwrap_or(&serde_json::Value::Null)
+    {
+        return None;
+    }
+    let matches = (0..7_200_000).contains(&age)
         && entry.repository.eq_ignore_ascii_case(&format!(
             "{}/{}",
             repository.github_owner.as_ref()?,
             repository.github_repository.as_ref()?
         ))
         && entry.workflow == package.workflow
-        && entry.environment == package.environment)
-        .then_some(entry)
+        && entry.environment == package.environment;
+    if matches {
+        package.audit.insert("publisher_receipt".into(),serde_json::json!({"age_ms":age,"registry":value["registry"],"account":value["account"]}));
+    }
+    matches.then_some(entry)
 }
 
 /// Read unknown npm settings through the same browser approval flow as setup.
@@ -170,11 +192,18 @@ pub async fn npm_publisher_session(
                 .and_then(|r| parse(&r.stdout))
         };
         let package = &mut inspection.packages[index];
+        package.audit.remove("publisher_receipt");
         if let Some(entries) = entries {
             settings.insert(package.name.clone(), entries.clone());
+            if entries.len() != 1 {
+                if let Some(file) = receipt(&package.name) {
+                    let _ = std::fs::remove_file(file);
+                }
+            }
             if let ([entry], Some(file)) = (entries.as_slice(), receipt(&package.name)) {
                 save(
                     &file,
+                    package,
                     &serde_json::json!({
                         "permissions":entry.permissions, "repository":entry.repository, "workflow":entry.workflow, "environment":entry.environment
                     }),

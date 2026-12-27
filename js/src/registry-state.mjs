@@ -147,6 +147,8 @@ export async function probeRegistryState(inspection, options = {}) {
       "registry_state_reason",
       "tagged_release_exists",
       "registry_owners",
+      "registry_account",
+      "publisher_receipt",
       "registry_repository",
       "publisher_settings_reason",
       "configured_publishers",
@@ -625,6 +627,21 @@ export async function probePackage(packageInfo, options = {}) {
             options,
           )
         : undefined;
+      let configured;
+      if (
+        Array.isArray(settings?.github_configs) &&
+        !settings.meta?.next_page
+      ) {
+        const { parseCrateSettings } = await import("./crates-api.mjs");
+        try {
+          configured = parseCrateSettings(
+            settings.github_configs,
+            packageInfo.name,
+          );
+        } catch {
+          configured = undefined;
+        }
+      }
       return {
         ...(Array.isArray(authenticated)
           ? { configured_publishers: authenticated }
@@ -639,8 +656,8 @@ export async function probePackage(packageInfo, options = {}) {
         provenance_repositories: publisherIdentities(latest?.trustpub_data).map(
           (publisher) => publisher.repository,
         ),
-        ...(Array.isArray(settings?.github_configs) && !settings.meta?.next_page
-          ? { configured_publishers: publisherIdentities(settings) }
+        ...(configured && !Array.isArray(authenticated)
+          ? { configured_publishers: configured }
           : {}),
       };
     }

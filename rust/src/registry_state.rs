@@ -724,115 +724,119 @@ impl RegistryClient {
         }
         inspect_manifest_repositories(&mut probed);
         let mut tasks = tokio::task::JoinSet::new();
-        let mut reads = BTreeMap::new();
-        let mut limits = BTreeMap::new();
-        for (index, package) in probed.packages.iter().enumerate() {
-            if package.publishable {
+        let mut queues = BTreeMap::new();
+        for (index, package) in probed
+            .packages
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| p.publishable)
+        {
+            queues
+                .entry(package.registry)
+                .or_insert_with(BTreeMap::new)
+                .entry((package.name.clone(), package.version.clone()))
+                .or_insert_with(Vec::new)
+                .push(index);
+        }
+        // A fixed number of workers per provider. Duplicate manifests share a single lookup.
+        for queue in queues.into_values() {
+            let mut workers: [Vec<_>; 4] = std::array::from_fn(|_| Vec::new());
+            for (position, indices) in queue.into_values().enumerate() {
+                workers[position % 4].push((probed.packages[indices[0]].clone(), indices));
+            }
+            for worker in workers.into_iter().filter(|w| !w.is_empty()) {
                 let client = self.clone();
-                let package = package.clone();
-                let key = (
-                    package.registry,
-                    package.name.clone(),
-                    package.version.clone(),
-                );
-                let read = reads
-                    .entry(key)
-                    .or_insert_with(|| std::sync::Arc::new(tokio::sync::OnceCell::new()))
-                    .clone();
-                let limit = limits
-                    .entry(package.registry)
-                    .or_insert_with(|| std::sync::Arc::new(tokio::sync::Semaphore::new(4)))
-                    .clone();
                 tasks.spawn(async move {
-                    let _permit = limit.acquire().await.expect("probe queue remains open");
-                    (
-                        index,
-                        read.get_or_init(|| client.probe_package(&package))
-                            .await
-                            .clone(),
-                    )
+                    let mut results = Vec::new();
+                    for (package, indices) in worker {
+                        let state = client.probe_package(&package).await;
+                        results.extend(indices.into_iter().map(|index| (index, state.clone())));
+                    }
+                    results
                 });
             }
         }
         let mut npm_account = None;
         let mut trust = BTreeMap::new();
         while let Some(result) = tasks.join_next().await {
-            let Ok((index, state)) = result else {
-                continue;
-            };
-            let package = &mut probed.packages[index];
-            for key in [
-                "manifest_version_exists",
-                "version_state",
-                "registry_state_reason",
-                "latest_version",
-                "registry_owners",
-                "registry_repository",
-                "version_evidence_url",
-                "registry_evidence_url",
-                "stable_tag",
-                "tagged_release_exists",
-                "registry_identity",
-            ] {
-                package.audit.remove(key);
-            }
-            package.audit.extend(state.audit);
-            package.registry_http_status = state.registry_http_status;
-            package.publisher_settings_reason = state.publisher_settings_reason;
-            package.publisher_settings_verified = None;
-            package.exists_on_registry = state.exists;
-            package.trusted_publishing = state.trusted;
-            package.provenance_repositories = state.provenance_repositories;
-            package.configured_publishers = state.configured_publishers;
-            if package.registry == Registry::Npm && state.exists == Some(true) {
-                if package
-                    .audit
-                    .get("registry_owners")
-                    .and_then(Value::as_array)
-                    .is_some_and(|v| !v.is_empty())
-                {
-                    if npm_account.is_none() {
-                        npm_account = Some(
+            for (index, state) in result.unwrap_or_default() {
+                let package = &mut probed.packages[index];
+                for key in [
+                    "manifest_version_exists",
+                    "version_state",
+                    "registry_state_reason",
+                    "latest_version",
+                    "registry_owners",
+                    "registry_account",
+                    "publisher_receipt",
+                    "registry_repository",
+                    "version_evidence_url",
+                    "registry_evidence_url",
+                    "stable_tag",
+                    "tagged_release_exists",
+                    "registry_identity",
+                ] {
+                    package.audit.remove(key);
+                }
+                package.audit.extend(state.audit);
+                package.registry_http_status = state.registry_http_status;
+                package.publisher_settings_reason = state.publisher_settings_reason;
+                package.publisher_settings_verified = None;
+                package.exists_on_registry = state.exists;
+                package.trusted_publishing = state.trusted;
+                package.provenance_repositories = state.provenance_repositories;
+                package.configured_publishers = state.configured_publishers;
+                if package.registry == Registry::Npm && state.exists == Some(true) {
+                    if package
+                        .audit
+                        .get("registry_owners")
+                        .and_then(Value::as_array)
+                        .is_some_and(|v| !v.is_empty())
+                    {
+                        if npm_account.is_none() {
+                            npm_account = Some(
+                                identity_command(
+                                    "npm",
+                                    &["whoami", "--browser=false"],
+                                    std::path::Path::new(&inspection.repository.root),
+                                    self.verbose,
+                                )
+                                .await,
+                            );
+                        }
+                        if let Some(Some(account)) = &npm_account {
+                            package
+                                .audit
+                                .insert("registry_account".into(), Value::from(account.trim()));
+                        }
+                    }
+                    let publishers = match trust.entry(package.name.clone()) {
+                        std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
+                        std::collections::btree_map::Entry::Vacant(entry) => entry.insert(
                             identity_command(
                                 "npm",
-                                &["whoami", "--browser=false"],
+                                &["trust", "list", &package.name, "--browser=false"],
                                 std::path::Path::new(&inspection.repository.root),
                                 self.verbose,
                             )
-                            .await,
-                        );
-                    }
-                    if let Some(Some(account)) = &npm_account {
-                        package
-                            .audit
-                            .insert("registry_account".into(), Value::from(account.trim()));
+                            .await
+                            .and_then(|output| crate::setup::npm_settings::parse(&output)),
+                        ),
+                    };
+                    package.configured_publishers.clone_from(publishers);
+                    if let Some(entry) =
+                        crate::setup::npm_settings::recent(package, &probed.repository)
+                    {
+                        package.configured_publishers = Some(vec![entry]);
+                        package.publisher_settings_reason =
+                            Some("recently confirmed npm publisher".into());
                     }
                 }
-                let publishers = match trust.entry(package.name.clone()) {
-                    std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
-                    std::collections::btree_map::Entry::Vacant(entry) => entry.insert(
-                        identity_command(
-                            "npm",
-                            &["trust", "list", &package.name, "--browser=false"],
-                            std::path::Path::new(&inspection.repository.root),
-                            self.verbose,
-                        )
-                        .await
-                        .and_then(|output| crate::setup::npm_settings::parse(&output)),
-                    ),
-                };
-                package.configured_publishers.clone_from(publishers);
-                if let Some(entry) = crate::setup::npm_settings::recent(package, &probed.repository)
-                {
-                    package.configured_publishers = Some(vec![entry]);
-                    package.publisher_settings_reason =
-                        Some("recently confirmed npm publisher".into());
+                let urls = package.manifest_urls.clone();
+                compare_repositories(package, &probed.repository, &urls);
+                if state.exists == Some(true) {
+                    verify_publisher_settings(package, &probed.repository);
                 }
-            }
-            let urls = package.manifest_urls.clone();
-            compare_repositories(package, &probed.repository, &urls);
-            if state.exists == Some(true) {
-                verify_publisher_settings(package, &probed.repository);
             }
         }
         probed

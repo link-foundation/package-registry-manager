@@ -84,7 +84,10 @@ export async function ensureProfileIgnored(profile, options = {}) {
   if (safe && (await git("check-ignore", "--quiet", "--", probe)).code === 0) {
     return;
   }
-  if (!safe || (guarded === profile && (await readdir(profile)).length)) {
+  const unrelated = (await readdir(guarded)).some(
+    (entry) => guarded === profile || entry !== PROFILE,
+  );
+  if (!safe || unrelated) {
     throw new Error(
       `the browser profile ${profile} is inside the Git work tree ${top} and Git does not ignore it safely; choose a dedicated empty directory`,
     );

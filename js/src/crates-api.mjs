@@ -233,6 +233,26 @@ async function tokenCall(base, token, method, apiPath, body, options) {
   }
 }
 
+export function parseCrateSettings(rows, crate) {
+  const publishers = [];
+  for (const row of rows) {
+    const parsed = publisherIdentities(row);
+    if (
+      !row ||
+      Array.isArray(row) ||
+      (row.crate !== undefined && row.crate !== crate) ||
+      (row.crate_id !== undefined && row.crate_id !== crate) ||
+      parsed.length !== 1 ||
+      typeof parsed[0].workflow !== "string" ||
+      !parsed[0].workflow.trim()
+    ) {
+      throw new Error("invalid crates.io publisher settings");
+    }
+    publishers.push(parsed[0]);
+  }
+  return publishers;
+}
+
 /** Read complete authenticated settings, including later pages. */
 export async function readCratesPublishers(
   page,
@@ -279,7 +299,10 @@ export async function readCratesPublishers(
       await permit();
       try {
         response = await page.evaluate(script);
-      } catch {
+      } catch (error) {
+        if (error.name === "AbortError") {
+          throw error;
+        }
         response = undefined;
       }
       if (
@@ -307,21 +330,7 @@ export async function readCratesPublishers(
         );
       }
     }
-    for (const row of response.body.github_configs) {
-      const parsed = publisherIdentities(row);
-      if (
-        !row ||
-        Array.isArray(row) ||
-        (row.crate !== undefined && row.crate !== crate) ||
-        (row.crate_id !== undefined && row.crate_id !== crate) ||
-        parsed.length !== 1 ||
-        typeof parsed[0].workflow !== "string" ||
-        !parsed[0].workflow.trim()
-      ) {
-        throw new Error("invalid crates.io publisher settings");
-      }
-      publishers.push(parsed[0]);
-    }
+    publishers.push(...parseCrateSettings(response.body.github_configs, crate));
     query = response.body.meta?.next_page;
     if (query !== null && query !== undefined && typeof query !== "string") {
       throw new Error("invalid crates.io publisher pagination");

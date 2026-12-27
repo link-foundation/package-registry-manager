@@ -277,3 +277,14 @@ test("profile selection never overwrites a root or legacy ignore file", async ()
     assert.equal(await readFile(file, "utf8"), "dist/\n");
   }
 });
+
+test("a legacy parent with unrelated files must not be ignored wholesale", async () => {
+  const root = await repository("mixed-legacy");
+  const profile = legacyBrowserProfile(root);
+  await mkdir(profile, { recursive: true });
+  const unrelated = path.join(path.dirname(profile), "project.txt");
+  await writeFile(unrelated, "keep");
+  await assert.rejects(ensureProfileIgnored(profile), /dedicated/);
+  assert.equal(await readFile(unrelated, "utf8"), "keep");
+  assert.equal(isIgnored(root, unrelated), false);
+});

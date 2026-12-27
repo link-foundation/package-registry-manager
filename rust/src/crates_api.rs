@@ -319,6 +319,9 @@ pub(crate) async fn settings(
                 if response["status"] == 200 && response["body"]["github_configs"].is_array() {
                     break response;
                 }
+                if response["status"] == 410 {
+                    bail!("crates.io settings page unavailable or cancelled");
+                }
                 if response["status"] == 401 || response["status"] == 403 {
                     bail!("not signed in to crates.io or access denied; run package-registry-manager inspect --verify-publishers --keep-browser-open and sign in with GitHub in that profile");
                 }
@@ -597,9 +600,7 @@ pub async fn verify_selected(
         }
         return Ok(());
     }
-    let mut page = if let Some(page) = shared {
-        page
-    } else {
+    let connect = || {
         crate::automation::Automation::connect_with_visibility(
             browser,
             profile,
@@ -607,24 +608,46 @@ pub async fn verify_selected(
             &["crates.io"],
             !browser.keep_open,
         )
-        .await?
     };
-    let result = async {
-        page.ensure_registry(CRATES_IO_URL).await?;
-        verify_batch(packages, &inspection.repository, async |script: String| {
-            let result = page.evaluate(&script).await;
-            if result.is_err() {
-                // The settings reader retries GETs. Select a live tab before that retry.
-                page.ensure_registry(CRATES_IO_URL).await?;
-            }
-            result
-        })
-        .await;
-        anyhow::Ok(())
+    if shared.is_none() {
+        shared = Some(connect().await?);
     }
+    let mut recovered = false;
+    let mut initialized = false;
+    verify_batch(packages, &inspection.repository, async |script: String| {
+        // Only settings GETs use this path. Recover at most once per batch.
+        loop {
+            let Some(page) = shared.as_mut() else {
+                return Ok(json!({"status":410}));
+            };
+            if initialized || page.ensure_registry(CRATES_IO_URL).await.is_ok() {
+                initialized = true;
+                match page.evaluate(&script).await {
+                    Ok(response) => return Ok(response),
+                    Err(error) if error.to_string().to_lowercase().contains("cancel") => {
+                        return Ok(json!({"status":410}));
+                    }
+                    Err(_) => {}
+                }
+            }
+            if recovered {
+                return Ok(json!({"status":410}));
+            }
+            recovered = true;
+            if page.ensure_registry(CRATES_IO_URL).await.is_err() {
+                if let Some(dead) = shared.take() {
+                    dead.close().await;
+                }
+                shared = connect().await.ok();
+                initialized = false;
+            }
+        }
+    })
     .await;
-    page.close().await;
-    result
+    if let Some(page) = shared {
+        page.close().await;
+    }
+    Ok(())
 }
 
 #[allow(clippy::future_not_send)]
@@ -651,7 +674,11 @@ async fn verify_batch<'a>(
                         package.configured_publishers = None;
                         package.publisher_settings_verified = None;
                         package.publisher_settings_reason = Some(error.to_string());
-                        if error.to_string().starts_with("not signed in") {
+                        if error.to_string().starts_with("not signed in")
+                            || error
+                                .to_string()
+                                .starts_with("crates.io settings page unavailable")
+                        {
                             denied.clone_from(&package.publisher_settings_reason);
                         }
                         continue;

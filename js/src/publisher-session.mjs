@@ -115,7 +115,10 @@ export function publisherSession(values, browser, connectPage) {
   let reconnects = 0,
     unavailable;
   async function read(name) {
-    if (unavailable && (await connection)?.closed?.()) {
+    if (
+      unavailable?.reason?.startsWith("not signed in") &&
+      (await connection)?.closed?.()
+    ) {
       unavailable = undefined;
     }
     if (unavailable) {
@@ -192,6 +195,8 @@ export function publisherSession(values, browser, connectPage) {
     options,
     authenticationChanged() {
       unavailable = undefined;
+      reconnects = 0;
+      options.probeReads.clear();
       settings.clear();
     },
     async close() {
