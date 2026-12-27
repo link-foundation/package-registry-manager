@@ -8,6 +8,8 @@ import {
   publisherIdentities,
   publisherMatches,
 } from "./repository-identity.mjs";
+import { cratesPermit, retryDelay, delay } from "./request-policy.mjs";
+import { waitForScreenUnlock } from "./session-lock.mjs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 
@@ -67,9 +69,11 @@ export function pageFetchScript(method, apiPath, body) {
     init.body = JSON.stringify(body);
   }
   return `(async () => {
-  const response = await fetch(${JSON.stringify(apiPath)}, ${JSON.stringify(init)});
+  const request = ${JSON.stringify(init)};
+  if(request.method==="GET") request.signal=AbortSignal.timeout(10000);
+  const response = await fetch(${JSON.stringify(apiPath)}, request);
   const body = await response.json().catch(() => null);
-  return { status: response.status, body };
+  return { status: response.status, body, retryAfter: response.headers?.get("retry-after") };
 })()`;
 }
 
@@ -137,9 +141,15 @@ export async function signIn(page, options = {}) {
       formGraceMs: 5_000,
       log,
     });
-    const deadline = Date.now() + (options.timeoutMs ?? SIGN_IN_TIMEOUT_MS);
+    let deadline = Date.now() + (options.timeoutMs ?? SIGN_IN_TIMEOUT_MS);
     const interval = options.pollIntervalMs ?? 2_000;
     while (!session.signedIn) {
+      deadline +=
+        (await (options.waitForScreenUnlock ?? waitForScreenUnlock)({
+          log,
+          signal: options.signal,
+        })) ?? 0;
+      options.signal?.throwIfAborted();
       if (Date.now() > deadline) {
         throw new Error("timed out waiting for the crates.io sign-in");
       }
@@ -224,12 +234,29 @@ async function tokenCall(base, token, method, apiPath, body, options) {
 }
 
 /** Read complete authenticated settings, including later pages. */
-export async function readCratesPublishers(page, crate) {
+export async function readCratesPublishers(
+  page,
+  crate,
+  { permit = cratesPermit, sleep = delay } = {},
+) {
   const publishers = [];
   let query = `?crate=${encodeURIComponent(crate)}`;
   const seen = new Set();
   while (query) {
     if (!query.startsWith("?") || seen.has(query) || seen.size >= 100) {
+      throw new Error("invalid crates.io publisher pagination");
+    }
+    const params = new globalThis.URLSearchParams(query);
+    if (
+      params.getAll("crate").some((value) => value !== crate) ||
+      params.getAll("crate").length > 1 ||
+      query.includes("#")
+    ) {
+      throw new Error("invalid crates.io publisher pagination");
+    }
+    params.set("crate", crate);
+    query = `?${params.toString()}`;
+    if (seen.has(query)) {
       throw new Error("invalid crates.io publisher pagination");
     }
     seen.add(query);
@@ -240,8 +267,16 @@ export async function readCratesPublishers(page, crate) {
     let response;
     for (let attempt = 0; attempt < 3; attempt++) {
       if (attempt) {
-        await new Promise((resolve) => setTimeout(resolve, attempt * 150));
+        const wait = retryDelay(response?.retryAfter, attempt - 1);
+        if (wait > 60000) {
+          throw new Error("crates.io retry delay exceeds one minute");
+        }
+        await sleep(wait);
       }
+      if (page.closed?.()) {
+        throw new Error("crates.io tab closed");
+      }
+      await permit();
       try {
         response = await page.evaluate(script);
       } catch {
@@ -258,14 +293,39 @@ export async function readCratesPublishers(page, crate) {
           "not signed in to crates.io or access denied; run package-registry-manager-js status --registry crates-io --verify-publishers --keep-browser-open and sign in with GitHub in that profile",
         );
       }
+      if (
+        response &&
+        ![408, 429, 500, 502, 503, 504].includes(response.status)
+      ) {
+        throw new Error(
+          `invalid crates.io settings response (HTTP ${response.status})`,
+        );
+      }
       if (attempt === 2) {
         throw new Error(
           "crates.io publisher settings temporarily unavailable after three attempts; retry shortly",
         );
       }
     }
-    publishers.push(...publisherIdentities(response.body));
+    for (const row of response.body.github_configs) {
+      const parsed = publisherIdentities(row);
+      if (
+        !row ||
+        Array.isArray(row) ||
+        (row.crate !== undefined && row.crate !== crate) ||
+        (row.crate_id !== undefined && row.crate_id !== crate) ||
+        parsed.length !== 1 ||
+        typeof parsed[0].workflow !== "string" ||
+        !parsed[0].workflow.trim()
+      ) {
+        throw new Error("invalid crates.io publisher settings");
+      }
+      publishers.push(parsed[0]);
+    }
     query = response.body.meta?.next_page;
+    if (query !== null && query !== undefined && typeof query !== "string") {
+      throw new Error("invalid crates.io publisher pagination");
+    }
   }
   return publishers;
 }

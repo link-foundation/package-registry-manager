@@ -503,7 +503,9 @@ test("Docker, GHCR and Swift tag reads are independent of publisher trust", asyn
     {
       fetch: async (url) =>
         globalThis.Response.json(
-          url.includes("/tags/") ? { name: npm.version } : {},
+          url.includes("/tags/")
+            ? { name: npm.version }
+            : { namespace: "org", name: "image" },
         ),
     },
   );
@@ -563,7 +565,7 @@ test("expired crate settings are retried and closed connections replaced", async
       connections++;
       return {
         url: () => "https://crates.io/me",
-        closed: () => reads === 1,
+        closed: () => connections === 1 && reads === 1,
         close: async () => {
           closed++;
         },

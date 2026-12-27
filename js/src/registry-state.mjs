@@ -124,187 +124,230 @@ export async function probeRegistryState(inspection, options = {}) {
   options = { probeReads: new Map(), ...options };
   const probed = structuredClone(inspection);
   let npmAccount, checkout;
+  const approvals = new Map();
+  const reader = options.readNpmPublishers;
+  if (reader) {
+    options.readNpmPublishers = (item, repo) => {
+      if (!approvals.has(item.name)) {
+        approvals.set(item.name, reader(item, repo));
+      }
+      return approvals.get(item.name);
+    };
+  }
+  for (const pkg of probed.packages) {
+    for (const key of [
+      "exists_on_registry",
+      "trusted_publishing",
+      "registry_http_status",
+      "latest_version",
+      "manifest_version_exists",
+      "version_evidence_url",
+      "registry_evidence_url",
+      "version_state",
+      "registry_state_reason",
+      "tagged_release_exists",
+      "registry_owners",
+      "registry_repository",
+      "publisher_settings_reason",
+      "configured_publishers",
+      "publisher_settings_verified",
+      "provenance_repositories",
+      "registry_identity",
+      "repository_mismatches",
+      "stable_tag",
+    ]) {
+      delete pkg[key];
+    }
+  }
   await resolveRepository(probed, options);
   options.slug = repositorySlug(probed.repository);
   await inspectManifestRepositories(probed);
+  const queues = Map.groupBy(probed.packages, (pkg) => pkg.registry);
   await Promise.all(
-    probed.packages.map(async (packageInfo) => {
-      if (!packageInfo.publishable) {
-        return;
-      }
-      try {
-        if (
-          options.statusOnly &&
-          options.containerTag &&
-          ["docker-hub", "ghcr"].includes(packageInfo.registry)
-        ) {
-          packageInfo.version = options.containerTag;
-          packageInfo.version_source = "--container-tag";
+    [...queues.values()].flatMap((packages) => {
+      const items = packages.values();
+      return Array.from({ length: Math.min(4, packages.length) }, async () => {
+        for (const pkg of items) {
+          await probe(pkg);
         }
-        const state = await probePackage(packageInfo, {
-          ...options,
-          onError: (error) =>
-            options.onError?.({
-              ...error,
-              manifest: packageInfo.manifest,
-              package: packageInfo.name,
-            }),
-        });
-        if (state.exists !== undefined) {
-          packageInfo.exists_on_registry = state.exists;
-        }
-        if (state.trusted !== undefined) {
-          packageInfo.trusted_publishing = state.trusted;
-        }
-        delete packageInfo.manifest_version_exists;
-        delete packageInfo.version_state;
-        for (const key of [
-          "registry_http_status",
-          "latest_version",
-          "manifest_version_exists",
-          "version_evidence_url",
-          "registry_evidence_url",
-          "version_state",
-          "registry_state_reason",
-          "tagged_release_exists",
-          "registry_owners",
-          "registry_repository",
-          "publisher_settings_reason",
-        ]) {
-          if (state[key] !== undefined) {
-            packageInfo[key] = state[key];
-          }
-        }
-        // A previous authenticated read cannot stand in for this probe.
-        delete packageInfo.configured_publishers;
-        delete packageInfo.publisher_settings_verified;
-        const evidence = { ...packageInfo, ...state };
-        if (state.configured_publishers !== undefined) {
-          packageInfo.configured_publishers = state.configured_publishers;
-        }
-        if (state.provenance_repositories?.length) {
-          packageInfo.provenance_repositories = state.provenance_repositories;
-        }
-        compareRepositories(packageInfo, probed.repository, evidence);
-        const reviewOnly =
-          options.statusOnly &&
-          exclusion(packageInfo) &&
-          !(
-            packageInfo.workflow &&
-            packageInfo.identity_conflicts?.length &&
-            !packageInfo.repository_mismatches?.length
-          );
-        if (packageInfo.registry === "npm" && state.exists && !reviewOnly) {
-          if (state.registry_owners?.length) {
-            npmAccount ??= identityCommand(
-              "npm",
-              ["whoami", "--browser=false"],
-              { ...options, repository: inspection.repository.root },
-            );
-            const account = await npmAccount;
-            if (account) {
-              packageInfo.registry_account = account.trim();
-            }
-          }
-          const args = ["trust", "list", packageInfo.name, "--browser=false"];
-          const context = {
-            ...options,
-            repository: inspection.repository.root,
-          };
-          let output = options.hasNpmSession?.()
-            ? undefined
-            : await identityCommand("npm", [...args, "--json"], context);
-          if (typeof output === "string" && !output.trim()) {
-            output = await identityCommand("npm", args, context);
-          }
-          const parsed = await npmSettings(
-            packageInfo,
-            probed.repository,
-            output,
-            options,
-          );
-          if (parsed) {
-            evidence.configured_publishers = parsed;
-            packageInfo.configured_publishers = parsed;
-          } else if (options.readNpmPublishers) {
-            packageInfo.publisher_settings_reason =
-              "npm settings unavailable; check npm login and approve the browser request";
-          }
-        }
-        if (options.statusOnly) {
-          applyPublisherTarget(packageInfo, options);
-        }
-        if (
-          !reviewOnly &&
-          options.readWebPublishers &&
-          (packageInfo.registry === "nuget" ||
-            (packageInfo.registry === "pypi" && state.exists))
-        ) {
-          Object.assign(
-            packageInfo,
-            await options.readWebPublishers(packageInfo, probed.repository),
-          );
-        }
-        if (
-          !packageInfo.workflow &&
-          packageInfo.configured_publishers?.length &&
-          inspection.repository.root
-        ) {
-          checkout ??= readWorkflows(inspection.repository.root);
-          const files = await checkout;
-          const names = new Set(
-            packageInfo.configured_publishers
-              .filter(
-                (p) =>
-                  p.repository.toLowerCase() ===
-                    repositorySlug(probed.repository)?.toLowerCase() &&
-                  files.some((f) => f.name === p.workflow) &&
-                  (!packageInfo.workflow_candidates ||
-                    packageInfo.workflow_candidates.includes(p.workflow)),
-              )
-              .map((p) => p.workflow),
-          );
-          if (names.size === 1) {
-            applyPublisherTarget(packageInfo, { workflow: [...names][0] });
-            packageInfo.workflow_source = "registry setting matched checkout";
-            packageInfo.warnings = packageInfo.warnings?.filter(
-              (w) =>
-                !w.startsWith("no workflow publishes") &&
-                !w.startsWith("several workflows publish"),
-            );
-          } else if (!names.size) {
-            packageInfo.publisher_settings_reason =
-              "configured workflow does not match the checkout";
-          }
-        }
-        if (packageInfo.registry === "pypi") {
-          evidence.configured_publishers = packageInfo.configured_publishers;
-        }
-        compareRepositories(packageInfo, probed.repository, evidence);
-        if (options.statusOnly && !reviewOnly) {
-          await checkGate(packageInfo, probed.repository, options);
-        }
-        if (
-          state.exists &&
-          ["npm", "crates-io", "pypi"].includes(packageInfo.registry)
-        ) {
-          applyPublisherTarget(packageInfo, options);
-          verifyPublisherSettings(packageInfo, probed.repository);
-        }
-      } catch (error) {
-        if (!options.onError) {
-          throw error;
-        }
-        options.onError({
-          stage: "registry",
-          manifest: packageInfo.manifest,
-          package: packageInfo.name,
-          message: error.message,
-        });
-      }
+      });
     }),
   );
   return probed;
+  async function probe(packageInfo) {
+    if (!packageInfo.publishable) {
+      return;
+    }
+    try {
+      if (
+        options.statusOnly &&
+        options.containerTag &&
+        ["docker-hub", "ghcr"].includes(packageInfo.registry)
+      ) {
+        packageInfo.version = options.containerTag;
+        packageInfo.version_source = "--container-tag";
+      }
+      const state = await probePackage(packageInfo, {
+        ...options,
+        onError: (error) =>
+          options.onError?.({
+            ...error,
+            manifest: packageInfo.manifest,
+            package: packageInfo.name,
+          }),
+      });
+      if (state.exists !== undefined) {
+        packageInfo.exists_on_registry = state.exists;
+      }
+      if (state.trusted !== undefined) {
+        packageInfo.trusted_publishing = state.trusted;
+      }
+      delete packageInfo.manifest_version_exists;
+      delete packageInfo.version_state;
+      for (const key of [
+        "registry_http_status",
+        "latest_version",
+        "manifest_version_exists",
+        "version_evidence_url",
+        "registry_evidence_url",
+        "version_state",
+        "registry_state_reason",
+        "tagged_release_exists",
+        "registry_owners",
+        "registry_repository",
+        "publisher_settings_reason",
+      ]) {
+        if (state[key] !== undefined) {
+          packageInfo[key] = state[key];
+        }
+      }
+      // A previous authenticated read cannot stand in for this probe.
+      delete packageInfo.configured_publishers;
+      delete packageInfo.publisher_settings_verified;
+      const evidence = { ...packageInfo, ...state };
+      if (state.configured_publishers !== undefined) {
+        packageInfo.configured_publishers = state.configured_publishers;
+      }
+      if (state.provenance_repositories?.length) {
+        packageInfo.provenance_repositories = state.provenance_repositories;
+      }
+      compareRepositories(packageInfo, probed.repository, evidence);
+      const reviewOnly =
+        options.statusOnly &&
+        exclusion(packageInfo) &&
+        !(
+          packageInfo.workflow &&
+          packageInfo.identity_conflicts?.length &&
+          !packageInfo.repository_mismatches?.length
+        );
+      if (packageInfo.registry === "npm" && state.exists && !reviewOnly) {
+        if (state.registry_owners?.length) {
+          npmAccount ??= identityCommand("npm", ["whoami", "--browser=false"], {
+            ...options,
+            repository: inspection.repository.root,
+          });
+          const account = await npmAccount;
+          if (account) {
+            packageInfo.registry_account = account.trim();
+          }
+        }
+        const args = ["trust", "list", packageInfo.name, "--browser=false"];
+        const context = {
+          ...options,
+          repository: inspection.repository.root,
+        };
+        let output = options.hasNpmSession?.()
+          ? undefined
+          : await identityCommand("npm", [...args, "--json"], context);
+        if (typeof output === "string" && !output.trim()) {
+          output = await identityCommand("npm", args, context);
+        }
+        const parsed = await npmSettings(
+          packageInfo,
+          probed.repository,
+          output,
+          options,
+        );
+        if (parsed) {
+          evidence.configured_publishers = parsed;
+          packageInfo.configured_publishers = parsed;
+        } else if (options.readNpmPublishers) {
+          packageInfo.publisher_settings_reason =
+            "npm settings unavailable; check npm login and approve the browser request";
+        }
+      }
+      if (options.statusOnly) {
+        applyPublisherTarget(packageInfo, options);
+      }
+      if (
+        !reviewOnly &&
+        options.readWebPublishers &&
+        (packageInfo.registry === "nuget" ||
+          (packageInfo.registry === "pypi" && state.exists))
+      ) {
+        Object.assign(
+          packageInfo,
+          await options.readWebPublishers(packageInfo, probed.repository),
+        );
+      }
+      if (
+        !packageInfo.workflow &&
+        packageInfo.configured_publishers?.length &&
+        inspection.repository.root
+      ) {
+        checkout ??= readWorkflows(inspection.repository.root);
+        const files = await checkout;
+        const names = new Set(
+          packageInfo.configured_publishers
+            .filter(
+              (p) =>
+                p.repository.toLowerCase() ===
+                  repositorySlug(probed.repository)?.toLowerCase() &&
+                files.some((f) => f.name === p.workflow) &&
+                (!packageInfo.workflow_candidates ||
+                  packageInfo.workflow_candidates.includes(p.workflow)),
+            )
+            .map((p) => p.workflow),
+        );
+        if (names.size === 1) {
+          applyPublisherTarget(packageInfo, { workflow: [...names][0] });
+          packageInfo.workflow_source = "registry setting matched checkout";
+          packageInfo.warnings = packageInfo.warnings?.filter(
+            (w) =>
+              !w.startsWith("no workflow publishes") &&
+              !w.startsWith("several workflows publish"),
+          );
+        } else if (!names.size) {
+          packageInfo.publisher_settings_reason =
+            "configured workflow does not match the checkout";
+        }
+      }
+      if (packageInfo.registry === "pypi") {
+        evidence.configured_publishers = packageInfo.configured_publishers;
+      }
+      compareRepositories(packageInfo, probed.repository, evidence);
+      if (options.statusOnly && !reviewOnly) {
+        await checkGate(packageInfo, probed.repository, options);
+      }
+      if (
+        state.exists &&
+        ["npm", "crates-io", "pypi"].includes(packageInfo.registry)
+      ) {
+        applyPublisherTarget(packageInfo, options);
+        verifyPublisherSettings(packageInfo, probed.repository);
+      }
+    } catch (error) {
+      if (!options.onError) {
+        throw error;
+      }
+      options.onError({
+        stage: "registry",
+        manifest: packageInfo.manifest,
+        package: packageInfo.name,
+        message: error.message,
+      });
+    }
+  }
 }
 
 /**
@@ -498,6 +541,21 @@ export async function probePackage(packageInfo, options = {}) {
       registry_evidence_url: url,
     };
   }
+  if (!validDocument(packageInfo, document)) {
+    return {
+      registry_state_reason: `invalid ${packageInfo.registry} metadata`,
+      registry_evidence_url: url,
+      version_state: "manifest-version-unknown",
+    };
+  }
+  if (packageInfo.registry === "npm" && document.version === "0.0.0-stage") {
+    return {
+      version_state: "processing",
+      registry_state_reason:
+        "npm is processing the first release; wait for the public version before publishing again",
+      registry_evidence_url: url,
+    };
+  }
   const audit = await versionEvidence(
     packageInfo,
     document,
@@ -562,7 +620,12 @@ export async function probePackage(packageInfo, options = {}) {
       return {
         ...audit,
         exists: true,
-        trusted: Boolean(provenance),
+        ...(provenance !== undefined
+          ? { trusted: Boolean(provenance) }
+          : {
+              publisher_settings_reason:
+                "PyPI provenance incomplete or unavailable",
+            }),
         provenance_repositories: provenanceRepositories(provenance),
       };
     }
@@ -584,12 +647,83 @@ export async function probePackage(packageInfo, options = {}) {
 }
 
 async function pypiProvenance(document, options) {
-  const file = document.urls?.[0]?.filename;
-  const version = document.info?.version;
-  if (!file || !version) {
-    return false;
-  }
+  const files = [
+    ...new Set(
+      (document.urls ?? []).map((row) => row?.filename).filter(Boolean),
+    ),
+  ];
   const base = registryEndpoint("pypi", options.env ?? process.env);
-  const url = `${base}/integrity/${encodeURIComponent(document.info.name)}/${encodeURIComponent(version)}/${encodeURIComponent(file)}/provenance`;
-  return getJson(url, options);
+  let unknown = files.length === 0 || files.length > 8;
+  for (const file of files.slice(0, 8)) {
+    const url = [
+      base,
+      "integrity",
+      ...[document.info.name, document.info.version, file].map(
+        encodeURIComponent,
+      ),
+      "provenance",
+    ].join("/");
+    const doc = await getJson(url, options);
+    if (doc === null) {
+      continue;
+    }
+    const bundles = doc?.attestation_bundles;
+    if (
+      Array.isArray(bundles) &&
+      bundles.some(
+        ({ publisher } = {}) =>
+          publisher?.kind === "GitHub" &&
+          /^[\w.-]+\/[\w.-]+$/.test(publisher.repository) &&
+          typeof publisher.workflow === "string" &&
+          publisher.workflow,
+      )
+    ) {
+      return doc;
+    }
+    unknown = true;
+  }
+  return unknown ? undefined : false;
+}
+
+function validDocument({ registry, name }, doc) {
+  const text = (value) => typeof value === "string" && !!value.trim();
+  const record = (value) =>
+    value && typeof value === "object" && !Array.isArray(value);
+  const matches = (value) => value === undefined || value === name;
+  switch (registry) {
+    case "npm":
+    case "rubygems":
+      return matches(doc.name) && text(doc.version);
+    case "crates-io":
+      return (
+        matches(doc.crate?.name) &&
+        matches(doc.crate?.id) &&
+        Array.isArray(doc.versions) &&
+        doc.versions.every((v) => text(v?.num) && matches(v.crate))
+      );
+    case "docker-hub":
+      return (
+        text(doc.name) &&
+        [doc.name, `${doc.namespace}/${doc.name}`].includes(name)
+      );
+    case "pypi": {
+      const normalized = (value) =>
+        String(value)
+          .toLowerCase()
+          .replace(/[-_.]+/g, "-");
+      return (
+        normalized(doc.info?.name) === normalized(name) &&
+        text(doc.info?.version) &&
+        record(doc.releases) &&
+        (!doc.urls || Array.isArray(doc.urls))
+      );
+    }
+    case "jsr":
+      return (
+        record(doc.versions) &&
+        (!doc.name || doc.name === name || `@${doc.scope}/${doc.name}` === name)
+      );
+    default:
+      return true;
+  }
 }

@@ -1,0 +1,97 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { probePackage } from "../src/registry-state.mjs";
+import { getJson } from "../src/request-policy.mjs";
+import { readCratesPublishers } from "../src/crates-api.mjs";
+const response = (body, status = 200) => ({
+  ok: status === 200,
+  status,
+  json: async () => body,
+});
+test("empty registry objects cannot establish presence", async () => {
+  for (const registry of [
+    "npm",
+    "crates-io",
+    "pypi",
+    "docker-hub",
+    "rubygems",
+    "jsr",
+  ]) {
+    const state = await probePackage(
+      { registry, name: "demo", version: "1.0.0" },
+      { requestLimiter: async () => {}, fetch: async () => response({}) },
+    );
+    assert.equal(state.exists, undefined, registry);
+    assert.equal(state.trusted, undefined);
+    assert.equal(state.manifest_version_exists, undefined);
+  }
+});
+test("each waiter receives the failure and later reads recover", async () => {
+  const errors = [];
+  let calls = 0;
+  const opts = {
+    probeReads: new Map(),
+    sleep: async () => {},
+    fetch: async () => response({}, ++calls <= 4 ? 503 : 200),
+    onError: (e) => errors.push(e),
+  };
+  const read = () => getJson("https://example.org/test", opts);
+  await Promise.all([read(), read()]);
+  assert.equal(errors.length, 2);
+  assert.deepEqual(await read(), {});
+  assert.equal(calls, 5);
+});
+test("crates settings reject malformed rows and scope changes", async () => {
+  for (const body of [
+    { github_configs: [{}] },
+    {
+      github_configs: [
+        { crate: "other", repository: "a/b", workflow: "release.yml" },
+      ],
+    },
+    { github_configs: [], meta: { next_page: "?crate=other" } },
+  ]) {
+    await assert.rejects(
+      readCratesPublishers(
+        { evaluate: async () => ({ status: 200, body }) },
+        "demo",
+        { permit: async () => {} },
+      ),
+      /invalid/,
+    );
+  }
+});
+test("PyPI searches later unique distributions and preserves unknown evidence", async () => {
+  const doc = {
+    info: { name: "demo", version: "1.0.0" },
+    releases: { "1.0.0": [] },
+    urls: ["one", "one", "two"].map((filename) => ({ filename })),
+  };
+  const probe = (last) =>
+    probePackage(
+      { registry: "pypi", name: "demo", version: "1.0.0" },
+      {
+        fetch: async (url) =>
+          response(
+            url.includes("/one/") ? {} : url.includes("/two/") ? last : doc,
+          ),
+      },
+    );
+  assert.equal((await probe({ attestation_bundles: [] })).trusted, undefined);
+  assert.equal(
+    (
+      await probe({
+        attestation_bundles: [
+          {
+            publisher: {
+              kind: "GitHub",
+              repository: "a/b",
+              workflow: "release.yml",
+            },
+          },
+        ],
+      })
+    ).trusted,
+    true,
+  );
+});

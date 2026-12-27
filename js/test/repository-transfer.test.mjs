@@ -106,6 +106,7 @@ test("online inspection follows the canonical redirect and reads npm provenance/
       response(
         url.endsWith("/latest")
           ? {
+              version: "1.0.0",
               _npmUser: { trustedPublisher: {} },
               dist: {
                 attestations: { url: "https://registry.test/attestations" },
@@ -139,6 +140,7 @@ test("PyPI provenance names its publisher; unavailable configuration never means
           ? evidence.pypi_provenance
           : {
               info: { name: "disk-space-saviour", version: "1" },
+              releases: { 1: [] },
               urls: [{ filename: "tool.whl" }],
             },
       ),

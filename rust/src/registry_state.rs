@@ -304,11 +304,8 @@ impl RegistryClient {
                     if status == reqwest::StatusCode::NOT_FOUND {
                         return (Ok(None), None);
                     }
-                    let retry_status = if accept == "application/json" {
-                        matches!(status.as_u16(), 403 | 429)
-                    } else {
-                        matches!(status.as_u16(), 408 | 429 | 500 | 502 | 503 | 504)
-                    };
+                    let retry_status = (crates && status.as_u16() == 403)
+                        || matches!(status.as_u16(), 408 | 429 | 500 | 502 | 503 | 504);
                     if retry_status && attempt + 1 < ATTEMPTS {
                         let delay = crate::request_policy::retry_delay(
                             response
@@ -317,6 +314,12 @@ impl RegistryClient {
                                 .and_then(|value| value.to_str().ok()),
                             attempt,
                         );
+                        if delay > Duration::from_secs(60) {
+                            return (
+                                Err(format!("HTTP {status} retry delay exceeds one minute")),
+                                Some(status.as_u16()),
+                            );
+                        }
                         drop(response);
                         tokio::time::sleep(delay).await;
                         continue;
@@ -509,6 +512,24 @@ impl RegistryClient {
             }
             Lookup::Found(document) => document,
         };
+        if !valid_metadata(package, &document) {
+            return PackageState {
+                audit: invalid_version_metadata(package, &url, "invalid registry metadata"),
+                ..PackageState::default()
+            };
+        }
+        if package.registry == Registry::Npm && document["version"] == "0.0.0-stage" {
+            let mut audit = invalid_version_metadata(
+                package,
+                &url,
+                "npm is processing the first release; wait before publishing again",
+            );
+            audit.insert("version_state".into(), json!("processing"));
+            return PackageState {
+                audit,
+                ..PackageState::default()
+            };
+        }
         if package.registry == Registry::Packagist
             && document["packages"][&package.name]
                 .as_array()
@@ -593,8 +614,11 @@ impl RegistryClient {
                 let provenance = self.pypi_provenance(&document).await;
                 PackageState {
                     exists: Some(true),
-                    trusted: Some(truthy(&provenance)),
-                    provenance_repositories: provenance_repositories(&provenance),
+                    trusted: provenance.as_ref().map(|doc| !doc.is_null()),
+                    provenance_repositories: provenance
+                        .as_ref()
+                        .map(provenance_repositories)
+                        .unwrap_or_default(),
                     ..PackageState::default()
                 }
             }
@@ -609,25 +633,50 @@ impl RegistryClient {
         state
     }
 
-    async fn pypi_provenance(&self, document: &Value) -> Value {
-        let (Some(file), Some(version), Some(base)) = (
-            document["urls"][0]["filename"].as_str(),
-            document["info"]["version"].as_str(),
-            self.endpoints.base(Registry::PyPi),
-        ) else {
-            return Value::Null;
-        };
-        let name = document["info"]["name"].as_str().unwrap_or_default();
-        let url = format!(
-            "{base}/integrity/{}/{}/{}/provenance",
-            encode_uri_component(name),
-            encode_uri_component(version),
-            encode_uri_component(file)
-        );
-        match self.get_json(&url).await {
-            Lookup::Found(value) => value,
-            _ => Value::Null,
+    async fn pypi_provenance(&self, document: &Value) -> Option<Value> {
+        let files: std::collections::BTreeSet<_> = document["urls"]
+            .as_array()?
+            .iter()
+            .filter_map(|row| row["filename"].as_str())
+            .filter(|name| !name.is_empty())
+            .collect();
+        let base = self.endpoints.base(Registry::PyPi)?;
+        let name = encode_uri_component(document["info"]["name"].as_str()?);
+        let version = encode_uri_component(document["info"]["version"].as_str()?);
+        let mut complete = !files.is_empty() && files.len() <= 8;
+        for file in files.into_iter().take(8) {
+            let url = format!(
+                "{base}/integrity/{name}/{version}/{}/provenance",
+                encode_uri_component(file)
+            );
+            match self.get_json(&url).await {
+                Lookup::Missing => {}
+                Lookup::Found(doc)
+                    if doc["attestation_bundles"]
+                        .as_array()
+                        .is_some_and(|bundles| {
+                            bundles.iter().any(|bundle| {
+                                let publisher = &bundle["publisher"];
+                                publisher["kind"] == "GitHub"
+                                    && publisher["workflow"]
+                                        .as_str()
+                                        .is_some_and(|s| !s.is_empty())
+                                    && publisher["repository"].as_str().is_some_and(|s| {
+                                        s.split_once('/').is_some_and(|(owner, repo)| {
+                                            !owner.is_empty()
+                                                && !repo.is_empty()
+                                                && !repo.contains('/')
+                                        })
+                                    })
+                            })
+                        }) =>
+                {
+                    return Some(doc)
+                }
+                _ => complete = false,
+            }
         }
+        complete.then_some(Value::Null)
     }
 
     /// Look up every publishable package concurrently. Unknown state is left
@@ -653,6 +702,7 @@ impl RegistryClient {
         inspect_manifest_repositories(&mut probed);
         let mut tasks = tokio::task::JoinSet::new();
         let mut reads = BTreeMap::new();
+        let mut limits = BTreeMap::new();
         for (index, package) in probed.packages.iter().enumerate() {
             if package.publishable {
                 let client = self.clone();
@@ -666,7 +716,12 @@ impl RegistryClient {
                     .entry(key)
                     .or_insert_with(|| std::sync::Arc::new(tokio::sync::OnceCell::new()))
                     .clone();
+                let limit = limits
+                    .entry(package.registry)
+                    .or_insert_with(|| std::sync::Arc::new(tokio::sync::Semaphore::new(4)))
+                    .clone();
                 tasks.spawn(async move {
+                    let _permit = limit.acquire().await.expect("probe queue remains open");
                     (
                         index,
                         read.get_or_init(|| client.probe_package(&package))
@@ -683,17 +738,27 @@ impl RegistryClient {
                 continue;
             };
             let package = &mut probed.packages[index];
-            package.audit.remove("manifest_version_exists");
-            package.audit.remove("version_state");
+            for key in [
+                "manifest_version_exists",
+                "version_state",
+                "registry_state_reason",
+                "latest_version",
+                "registry_owners",
+                "registry_repository",
+                "version_evidence_url",
+                "registry_evidence_url",
+                "stable_tag",
+                "tagged_release_exists",
+                "registry_identity",
+            ] {
+                package.audit.remove(key);
+            }
             package.audit.extend(state.audit);
             package.registry_http_status = state.registry_http_status;
             package.publisher_settings_reason = state.publisher_settings_reason;
-            if state.exists.is_some() {
-                package.exists_on_registry = state.exists;
-            }
-            if state.trusted.is_some() {
-                package.trusted_publishing = state.trusted;
-            }
+            package.publisher_settings_verified = None;
+            package.exists_on_registry = state.exists;
+            package.trusted_publishing = state.trusted;
             package.provenance_repositories = state.provenance_repositories;
             package.configured_publishers = state.configured_publishers;
             if package.registry == Registry::Npm && state.exists == Some(true) {
@@ -766,5 +831,50 @@ pub fn truthy(value: &Value) -> bool {
         Value::Number(number) => number.as_f64().is_some_and(|number| number != 0.0),
         Value::String(text) => !text.is_empty(),
         Value::Array(_) | Value::Object(_) => true,
+    }
+}
+
+fn valid_metadata(package: &Package, doc: &Value) -> bool {
+    let name = package.name.as_str();
+    let matches = |value: &Value| value.is_null() || value == name;
+    let text = |value: &Value| value.as_str().is_some_and(|s| !s.trim().is_empty());
+    match package.registry {
+        Registry::Npm | Registry::RubyGems => matches(&doc["name"]) && text(&doc["version"]),
+        Registry::CratesIo => {
+            matches(&doc["crate"]["name"])
+                && matches(&doc["crate"]["id"])
+                && doc["versions"].as_array().is_some_and(|rows| {
+                    rows.iter().all(|v| text(&v["num"]) && matches(&v["crate"]))
+                })
+        }
+        Registry::PyPi => {
+            let normalize = |s: &str| {
+                s.split(['-', '_', '.'])
+                    .filter(|s| !s.is_empty())
+                    .collect::<Vec<_>>()
+                    .join("-")
+                    .to_lowercase()
+            };
+            doc["info"]["name"]
+                .as_str()
+                .is_some_and(|n| normalize(n) == normalize(name))
+                && text(&doc["info"]["version"])
+                && doc["releases"].is_object()
+        }
+        Registry::DockerHub => doc["name"].as_str().is_some_and(|n| {
+            n == name
+                || doc["namespace"]
+                    .as_str()
+                    .is_some_and(|owner| format!("{owner}/{n}") == name)
+        }),
+        Registry::Jsr => {
+            doc["versions"].is_object()
+                && (matches(&doc["name"])
+                    || doc["scope"]
+                        .as_str()
+                        .zip(doc["name"].as_str())
+                        .is_some_and(|(scope, n)| format!("@{scope}/{n}") == name))
+        }
+        _ => true,
     }
 }

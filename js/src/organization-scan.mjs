@@ -7,7 +7,6 @@ import { inspectRepository } from "./discovery.mjs";
 import { githubServices } from "./github.mjs";
 import { probeRegistryState } from "./registry-state.mjs";
 import { RELEASE_FAILURE_PATTERNS } from "./publishing-policy.mjs";
-import { credentialPolicy } from "./credential-cycle.mjs";
 import { identityCommand } from "./repository-identity.mjs";
 import { tokenExpiryFindings } from "./crates-tokens.mjs";
 import { scriptReferences } from "./publishers.mjs";
@@ -98,8 +97,8 @@ export function packageFindings(inspection) {
       }
       if (
         item.exists_on_registry === true &&
-        (item.trusted_publishing === false ||
-          credentialPolicy(item.registry).mode === "token")
+        item.trusted_publishing === false &&
+        ["npm", "crates-io", "pypi", "nuget"].includes(item.registry)
       ) {
         findings.push({
           ...common,
@@ -223,6 +222,33 @@ export async function withAccountScan(options, callback) {
           item.commit,
           options.scanProgress,
         );
+        if (saved && options.liveSettings && !options.offline) {
+          const inspection = saved.item.inspection;
+          await mkdir(root, { recursive: true });
+          inspection.repository.root = root;
+          const selected = selectedInspection(inspection, options);
+          const refreshed = await (options.probe ?? probeRegistryState)(
+            selected,
+            { ...options, repository: root, onError },
+          );
+          const mutable = new Map(
+            refreshed.packages.map((pkg) => [
+              JSON.stringify([pkg.registry, pkg.name, pkg.manifest]),
+              pkg,
+            ]),
+          );
+          inspection.packages = inspection.packages.map(
+            (pkg) =>
+              mutable.get(
+                JSON.stringify([pkg.registry, pkg.name, pkg.manifest]),
+              ) ?? pkg,
+          );
+          saved.findings = [
+            ...saved.findings.filter((f) => !f.package),
+            ...packageFindings(inspection),
+          ];
+          saved.item.errors = item.errors;
+        }
         if (saved) {
           scan.findings.push(...saved.findings);
           scan.repositories.push(saved.item);

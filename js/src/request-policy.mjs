@@ -35,18 +35,37 @@ export const USER_AGENT =
  * `undefined` when the state cannot be determined.
  */
 export function getJson(url, options = {}) {
-  const cache = options.probeReads;
-  if (!cache) {
-    return registryDocument(url, options, "json");
-  }
-  if (!cache.has(url)) {
-    cache.set(url, registryDocument(url, options, "json"));
-  }
-  return cache.get(url);
+  return registryDocument(url, options, "json");
 }
 
-/** Retry both the GET and the body read. Only a 404 proves absence. */
+// Cache the result and diagnostics together so each manifest gets its own errors.
 export async function registryDocument(url, options, format) {
+  const cache = options.probeReads;
+  if (!cache) {
+    return readDocument(url, options, format);
+  }
+  const key = `${format} ${url}`;
+  if (!cache.has(key)) {
+    const errors = [];
+    const pending = readDocument(
+      url,
+      { ...options, onError: (error) => errors.push(error) },
+      format,
+    ).then((value) => ({ value, errors }));
+    cache.set(key, pending);
+  }
+  const pending = cache.get(key);
+  const { value, errors } = await pending;
+  if (value === undefined && cache.get(key) === pending) {
+    cache.delete(key);
+  }
+  for (const error of errors) {
+    options.onError?.(error);
+  }
+  return value;
+}
+
+async function readDocument(url, options, format) {
   const fetcher = options.fetch ?? globalThis.fetch;
   const crates = new URL(url).hostname === "crates.io";
   const attempts = 4;
@@ -71,13 +90,20 @@ export async function registryDocument(url, options, format) {
         return null;
       }
       if (
-        ((crates && [403, 429].includes(response.status)) ||
-          (format === "text" &&
-            [408, 429, 500, 502, 503, 504].includes(response.status))) &&
+        ((crates && response.status === 403) ||
+          [408, 429, 500, 502, 503, 504].includes(response.status)) &&
         attempt + 1 < attempts
       ) {
         const wait = retryDelay(response.headers?.get("retry-after"), attempt);
         await response.body?.cancel();
+        if (wait > 60000) {
+          options.onError?.({
+            stage: "registry",
+            http_status: response.status,
+            message: "registry retry delay exceeds one minute",
+          });
+          return undefined;
+        }
         await (options.sleep ?? delay)(wait);
         continue;
       }

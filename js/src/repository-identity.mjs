@@ -223,7 +223,12 @@ export async function identityCommand(program, args, options = {}) {
         identityCommand(program, args, { ...options, probeReads: undefined }),
       );
     }
-    return cache.get(key);
+    const pending = cache.get(key);
+    const value = await pending;
+    if (value === undefined && cache.get(key) === pending) {
+      cache.delete(key);
+    }
+    return value;
   }
   try {
     if (options.runIdentity) {

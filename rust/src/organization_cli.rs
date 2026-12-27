@@ -124,7 +124,8 @@ pub async fn run(args: &Args) -> Result<()> {
         args.scan_checkpoint.as_deref(),
         true,
         |item, findings, _, _| {
-            if matches!(args.command, Commands::Inspect)
+            if !args.verify_publishers
+                && matches!(args.command, Commands::Inspect)
                 && matches!(args.format, OutputFormat::Text)
             {
                 let report = ScanReport {
@@ -142,15 +143,19 @@ pub async fn run(args: &Args) -> Result<()> {
     )
     .await?;
     if args.verify_publishers {
-        let browser = package_registry_manager::browser_options::BrowserOptions {
-            keep_open: args.keep_browser_open,
-            ..Default::default()
-        };
-        let profile = package_registry_manager::profile::default_browser_profile_for_channel(
-            &browser.channel,
-        )?;
-        for repo in &mut scan.report.repositories {
+        let (browser, profile) = super::verification_browser(args)?;
+        scan.report.findings.retain(|f| f.get("package").is_none());
+        for (index, repo) in scan.report.repositories.iter_mut().enumerate() {
             if let Some(inspection) = &mut repo.inspection {
+                if inspection.repository.root.starts_with("https://") {
+                    let root = scan.workspace.path().join(index.to_string());
+                    std::fs::create_dir_all(&root)?;
+                    inspection.repository.root = root.to_string_lossy().into_owned();
+                    for pkg in &mut inspection.packages {
+                        pkg.configured_publishers = None;
+                        pkg.publisher_settings_verified = None;
+                    }
+                }
                 let (registries, package) = args.command.verification_scope();
                 super::verify_publishers(
                     inspection,
@@ -161,7 +166,16 @@ pub async fn run(args: &Args) -> Result<()> {
                     package,
                 )
                 .await?;
+                scan.report
+                    .findings
+                    .extend(package_registry_manager::organization_scan::findings(
+                        inspection,
+                    ));
             }
+        }
+        if matches!(args.command, Commands::Inspect) && matches!(args.format, OutputFormat::Text) {
+            let rendered = scan.report.render();
+            write_stdout(rendered.split_once('\n').map_or("", |(_, rows)| rows))?;
         }
     }
     if let Some(days) = args.token_expiry_days {
@@ -417,9 +431,7 @@ pub async fn run(args: &Args) -> Result<()> {
         open_with,
         sign_out,
         browser,
-        browser_channel,
         browser_executable,
-        browser_profile,
         browser_import,
         browser_import_scope,
         browser_attach,
@@ -444,7 +456,7 @@ pub async fn run(args: &Args) -> Result<()> {
             return Ok(());
         }
         let mut browser_options = parse_browser_options(&BrowserArgs {
-            channel: browser_channel.clone(),
+            channel: args.browser_channel.clone(),
             executable: browser_executable.clone(),
             import: browser_import
                 .clone()
@@ -453,10 +465,10 @@ pub async fn run(args: &Args) -> Result<()> {
             attach: browser_attach.clone(),
             preferences: browser_pref.clone(),
             restrictions: browser_restriction.clone(),
-            profile_given: browser_profile.is_some(),
+            profile_given: args.browser_profile.is_some(),
         })?;
         browser_options.keep_open = args.keep_browser_open;
-        let profile = match browser_profile {
+        let profile = match &args.browser_profile {
             Some(profile) => std::path::absolute(profile)?,
             None => package_registry_manager::profile::default_browser_profile_for_channel(
                 &browser_options.channel,
