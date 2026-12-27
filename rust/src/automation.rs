@@ -290,10 +290,7 @@ impl Automation {
         if self
             .evaluate("location.origin")
             .await
-            .ok()
-            .and_then(|v| v.as_str().map(str::to_owned))
-            .as_deref()
-            == Some(url.trim_end_matches('/'))
+            .is_ok_and(|v| v == url.trim_end_matches('/'))
         {
             return Ok(());
         }

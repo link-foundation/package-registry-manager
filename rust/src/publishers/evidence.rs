@@ -38,7 +38,7 @@ pub(super) fn permission_aliases(contents: &str) -> String {
 }
 
 /// Expand only checkout-local composite actions, with bounded recursion and size.
-pub(crate) fn expand(root: &Path, workflow: &mut Workflow) {
+pub fn expand(root: &Path, workflow: &mut Workflow) {
     fn nested(
         root: &Path,
         text: &str,
@@ -107,7 +107,7 @@ pub(crate) fn expand(root: &Path, workflow: &mut Workflow) {
     }
 }
 
-pub(crate) fn operation(item: &mut Package, workflows: &[Workflow]) {
+pub fn operation(item: &mut Package, workflows: &[Workflow]) {
     if !matches!(item.registry, Registry::Npm | Registry::MavenCentral) {
         return;
     }

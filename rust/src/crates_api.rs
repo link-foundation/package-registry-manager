@@ -232,7 +232,13 @@ pub async fn sign_in(
     interval: Duration,
     timeout: Duration,
 ) -> Result<CratesSession> {
-    host.goto(CRATES_IO_URL).await?;
+    if !host
+        .evaluate("location.origin")
+        .await
+        .is_ok_and(|v| v == "https://crates.io")
+    {
+        host.goto(CRATES_IO_URL).await?;
+    }
     let mut session = read_session(host).await?;
     if !session.signed_in {
         eprintln!(
@@ -553,34 +559,10 @@ pub async fn verify_selected(
     };
     let result = async {
         page.ensure_registry(CRATES_IO_URL).await?;
-        let mut cache = BTreeMap::new();
-        for package in packages {
-            let entries = match cache.entry(package.name.clone()) {
-                std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
-                std::collections::btree_map::Entry::Vacant(entry) => {
-                    match settings(&package.name, async |script: String| {
-                        page.evaluate(&script).await
-                    })
-                    .await
-                    {
-                        Ok(entries) => entry.insert(entries),
-                        Err(error) => {
-                            package.publisher_settings_reason = Some(error.to_string());
-                            continue;
-                        }
-                    }
-                }
-            };
-            package.configured_publishers = Some(entries.clone());
-            package.publisher_settings_reason = None;
-            let urls = package.manifest_urls.clone();
-            crate::repository_identity::compare_repositories(
-                package,
-                &inspection.repository,
-                &urls,
-            );
-            crate::repository_identity::verify_publisher_settings(package, &inspection.repository);
-        }
+        verify_batch(packages, &inspection.repository, async |script: String| {
+            page.evaluate(&script).await
+        })
+        .await;
         anyhow::Ok(())
     }
     .await;
@@ -588,9 +570,66 @@ pub async fn verify_selected(
     result
 }
 
+#[allow(clippy::future_not_send)]
+async fn verify_batch<'a>(
+    packages: impl Iterator<Item = &'a mut crate::model::Package>,
+    repository: &crate::model::RepositoryInfo,
+    mut evaluate: impl AsyncFnMut(String) -> Result<Value>,
+) {
+    let mut cache = BTreeMap::new();
+    for package in packages {
+        let entries = match cache.entry(package.name.clone()) {
+            std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
+            std::collections::btree_map::Entry::Vacant(entry) => {
+                match settings(&package.name, &mut evaluate).await {
+                    Ok(entries) => entry.insert(entries),
+                    Err(error) => {
+                        package.publisher_settings_reason = Some(error.to_string());
+                        continue;
+                    }
+                }
+            }
+        };
+        package.configured_publishers = Some(entries.clone());
+        package.publisher_settings_reason = None;
+        let urls = package.manifest_urls.clone();
+        crate::repository_identity::compare_repositories(package, repository, &urls);
+        crate::repository_identity::verify_publisher_settings(package, repository);
+    }
+}
+
 #[cfg(test)]
 mod settings_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn one_read_per_distinct_crate_in_each_batch() {
+        let repo = crate::model::RepositoryInfo {
+            root: String::new(),
+            github_owner: Some("org".into()),
+            github_repository: Some("project".into()),
+            release_workflow: None,
+            pages_workflow: None,
+        };
+        let mut packages = ["a", "a", "b"].map(|name| {
+            crate::model::Package::new(
+                crate::model::Registry::CratesIo,
+                name.into(),
+                None,
+                "Cargo.toml".into(),
+            )
+        });
+        let mut calls = 0;
+        for _ in 0..3 {
+            verify_batch(packages.iter_mut(), &repo, async |script: String| {
+                assert!(script.contains("github_configs?crate="));
+                calls += 1;
+                Ok(json!({"status":200,"body":{"github_configs":[]}}))
+            })
+            .await;
+        }
+        assert_eq!(calls, 6);
+    }
 
     #[tokio::test]
     async fn retry_failed_page_without_reporting_an_empty_list() {

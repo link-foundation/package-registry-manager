@@ -11,7 +11,12 @@ use std::sync::LazyLock;
 /// Detect publication in one job, including referenced scripts.
 #[must_use]
 pub fn job_publishes(root: &Path, parsed: &ParsedWorkflow, job: &Job, registry: Registry) -> bool {
-    let executable = executable_lines(&job.lines);
+    let mut executable = executable_lines(&job.lines);
+    if registry == Registry::NuGet {
+        executable.retain(|line| {
+            !line.contains("nuget.pkg.github.com") && !line.contains("--source github")
+        });
+    }
     // SwiftPM consumers resolve Git tags: a tag or release that names the
     // Swift package is the publication.
     if registry == Registry::Swiftpm {

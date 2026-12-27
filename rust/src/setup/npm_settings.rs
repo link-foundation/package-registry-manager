@@ -118,7 +118,9 @@ pub async fn npm_publisher_session(
         if package.registry != Registry::Npm
             || selected.is_some_and(|name| name != package.name)
             || package.exists_on_registry != Some(true)
-            || package.configured_publishers.is_some()
+            || (package.configured_publishers.is_some()
+                && package.publisher_settings_reason.as_deref()
+                    != Some("recently confirmed npm publisher"))
         {
             continue;
         }
@@ -167,7 +169,9 @@ pub async fn npm_publisher_session(
             let urls = package.manifest_urls.clone();
             compare_repositories(package, &inspection.repository, &urls);
             verify_publisher_settings(package, &inspection.repository);
-        } else if package.configured_publishers.is_none() {
+        } else {
+            package.configured_publishers = None;
+            package.publisher_settings_verified = None;
             package.publisher_settings_reason = Some(
                 "npm settings unavailable; check npm login and approve the browser request".into(),
             );
