@@ -3,6 +3,12 @@ use crate::model::Package;
 use anyhow::{bail, Result};
 
 pub fn steps(package: &Package) -> Result<Vec<String>> {
+    if std::path::Path::new(&package.manifest)
+        .extension()
+        .is_some_and(|ext| ext == "nuspec")
+    {
+        bail!("use the native package build workflow for standalone NuGet specifications");
+    }
     if !regex::Regex::new(r"^[a-zA-Z0-9_.-]+$")?.is_match(&package.name)
         || ["mypackage", "packagename", "example"].contains(&package.name.to_lowercase().as_str())
     {

@@ -143,7 +143,7 @@ test("PyPI provenance names its publisher; unavailable configuration never means
             },
       ),
   });
-  assert.equal(result.packages[0].publisher_settings_verified, false);
+  assert.equal(result.packages[0].publisher_settings_verified, undefined);
   assert.equal(buildPlans(result)[0].mode, "repair");
 });
 
@@ -207,7 +207,10 @@ test("only exact repository, workflow and environment matches count as the repla
 });
 
 function sessionWith(publishers) {
-  let stored = structuredClone(publishers);
+  let stored = structuredClone(publishers).map((entry) => ({
+    permissions: ["createPackage"],
+    ...entry,
+  }));
   const commands = [];
   const plan = buildPlans(fixture)[0];
   return {
@@ -481,7 +484,12 @@ test("workflow overrides verify configured npm publishers across a batch (#127)"
   const direct = await probeRegistryState(inspection, {
     ...options,
     runIdentity: async (program) =>
-      program === "gh" ? current : JSON.stringify(evidence.publishers[1]),
+      program === "gh"
+        ? current
+        : JSON.stringify({
+            ...evidence.publishers[1],
+            permissions: ["createPackage"],
+          }),
     fetch: async () =>
       response({ version: pkg.version, _npmUser: { trustedPublisher: {} } }),
   });
@@ -602,7 +610,7 @@ const handle=setInterval(()=>{
  if(!retries--)process.exit(1);
  if(fs.existsSync("approved")){
  clearInterval(handle);
- console.log("type: github\\nrepository: ${current}\\nfile: release.yml");
+ console.log("type: github\\nrepository: ${current}\\nfile: release.yml\\npermissions: publish");
  }
 },20);
 `,
@@ -676,3 +684,17 @@ const handle=setInterval(()=>{
     );
   },
 );
+
+test("repair cannot remove a publisher using a stage-only replacement", async () => {
+  const session = sessionWith(
+    evidence.publishers.map((entry) => ({
+      ...entry,
+      permissions: ["createStagedPackage"],
+    })),
+  );
+  await assert.rejects(
+    runRepositoryRepair(session, { id: "verify-repository-publisher" }),
+    /old publishers were kept/,
+  );
+  assert.ok(!session.conditions.has("repository-publisher-verified"));
+});

@@ -166,7 +166,11 @@ async function verifyPublisher(session) {
   const publishers = await configuredPublishers(session);
   if (
     !publishers.some((publisher) =>
-      publisherMatches(publisher, session.plan.trusted_publisher),
+      publisherMatches(
+        publisher,
+        session.plan.trusted_publisher,
+        session.plan.package,
+      ),
     )
   ) {
     throw new Error(
@@ -257,7 +261,11 @@ async function removeOldPublishers(session) {
 export async function runRepositoryRepair(session, step) {
   if (step.id === "check-repository-publisher") {
     const matches = (await configuredPublishers(session)).some((publisher) =>
-      publisherMatches(publisher, session.plan.trusted_publisher),
+      publisherMatches(
+        publisher,
+        session.plan.trusted_publisher,
+        session.plan.package,
+      ),
     );
     if (matches) {
       session.conditions.delete("trust-missing");

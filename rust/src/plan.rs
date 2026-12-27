@@ -114,6 +114,13 @@ fn build_plan(inspection: &Inspection, package: &Package, options: &PlanOptions)
         .unwrap_or_default()
         .to_ascii_lowercase();
     let reason = if package
+        .audit
+        .get("registry_identity")
+        .and_then(serde_json::Value::as_str)
+        == Some("possible foreign package collision")
+    {
+        Some("confirm registry package ownership")
+    } else if package
         .repository_mismatches
         .iter()
         .any(|item| item.source == "manifest")
@@ -589,7 +596,11 @@ fn version_plan_mode(package: &Package) -> Option<PlanMode> {
 
 fn setup_mode(package: &Package) -> Option<PlanMode> {
     if !package.repository_mismatches.is_empty()
-        || matches!(package.publisher_settings_verified, Some(false))
+        || (package.publisher_settings_verified == Some(false)
+            && !package
+                .configured_publishers
+                .as_ref()
+                .is_some_and(Vec::is_empty))
     {
         return Some(PlanMode::Repair);
     }
@@ -598,7 +609,9 @@ fn setup_mode(package: &Package) -> Option<PlanMode> {
         (Some(true), _) if package.publisher_settings_verified == Some(true) => {
             Some(PlanMode::Complete)
         }
-        (Some(true), Some(true)) => Some(PlanMode::Complete),
+        (Some(true), Some(true)) if package.configured_publishers.is_none() => {
+            Some(PlanMode::Complete)
+        }
         (Some(true), _) => Some(PlanMode::Attach),
         (None, _) => None,
     }

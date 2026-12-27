@@ -1,9 +1,10 @@
-import { swiftReleaseEvidence } from "./swift-distribution.mjs";
+import { permissionAliases, RELEASE_EVIDENCE } from "./workflow-evidence.mjs";
 import { authenticationFacts, publishingPolicy } from "./publishing-state.mjs";
 import { readFile, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import { stripComments, commandPosition } from "./source-code.mjs";
 import { publishesWithWrapper } from "./publishing-scripts.mjs";
+export { RELEASE_EVIDENCE };
 
 /** Registries whose trusted publisher is bound to a workflow file. */
 export const TRUSTED_REGISTRIES = Object.freeze([
@@ -17,15 +18,12 @@ export const TRUSTED_REGISTRIES = Object.freeze([
 
 export const JOB_PATTERNS = new Map([
   ["rubygems", /\bgem\s+push\b|rubygems\/release-gem/],
-  [
-    "nuget",
-    /\bdotnet\s+nuget\s+push\b|PRM_NUGET_OIDC|\bnuget\s+push\b|NuGet\/login@/i,
-  ],
+  ["nuget", /\bdotnet\s+nuget\s+push\b|PRM_NUGET_OIDC|\bnuget\s+push\b/i],
   ["jsr", /\bdeno\s+publish\b|\bjsr\s+publish\b/],
   ["docker-hub", /docker\/login-action|\bdocker\s+(?:login|push)\b/],
   [
     "maven-central",
-    /(?:\.\/|\b)mvnw?\s+(?:-\S+\s+)*deploy\b|(?:\.\/|\b)gradlew?\s+(?:-\S+\s+)*publish(?:ToMavenCentral|AndReleaseToMavenCentral|AllPublicationsTo\w+|ToSonatype)?\b/,
+    /(?:\.\/|\b)mvnw?\s+(?:-\S+\s+)*deploy\b|(?:\.\/|\b)(?:gradlew?|(?:bash\s+)?[\w./-]*gradle[\w-]*\.sh)\s+(?:-\S+\s+)*publish(?:ToMavenCentral|AndReleaseToMavenCentral|AllPublicationsTo\w+|ToSonatype)?\b/,
   ],
   ["vscode-marketplace", /\bvsce\s+publish\b/],
   ["open-vsx", /\bovsx\s+publish\b/],
@@ -45,23 +43,6 @@ export const JOB_PATTERNS = new Map([
     "pypi",
     /pypa\/gh-action-pypi-publish|\b(?:python(?:3(?:\.\d+)?)?\s+-m\s+)?twine\s+upload\b|\b(?:uv|poetry|hatch|flit|pdm)\s+publish\b/,
   ],
-]);
-
-/**
- * Registries without an upload command: a release is a tag, a GitHub release
- * asset or a registry update hook. The evidence is matched anywhere in the
- * job's executable lines, as the URL is usually an argument.
- */
-export const RELEASE_EVIDENCE = new Map([
-  ["packagist", /packagist\.org\/api\/(?:update|create)-package/],
-  [
-    "go-modules",
-    /\bgh\s+release\s+create\b|\bgit\s+push\b[^\n]*\btags?\b|proxy\.golang\.org/,
-  ],
-  ["cmake", /\bgh\s+release\s+(?:create|upload)\b/],
-  // SwiftPM consumers resolve Git tags: a tag or release that names the
-  // Swift package is the publication.
-  ["swiftpm", { test: swiftReleaseEvidence }],
 ]);
 
 // Scripts usually pass the subcommand as a separate argument, as in
@@ -138,12 +119,9 @@ const LOCAL_WORKFLOW =
   /^\s*uses\s*:\s*["']?\.\/\.github\/workflows\/([\w.-]+\.ya?ml)/;
 const MAX_SCRIPT_BYTES = 1024 * 1024;
 
-/**
- * Splits a GitHub Actions workflow into its jobs by indentation, since no YAML
- * parser is bundled. Full-line comments are dropped.
- */
+/** Split workflow jobs by indentation, retaining source positions. */
 export function parseWorkflow(contents) {
-  const lines = stripComments(contents).split(/\r?\n/);
+  const lines = stripComments(permissionAliases(contents)).split(/\r?\n/);
   const start = lines.findIndex((line) => /^jobs\s*:\s*$/.test(line));
   if (start === -1) {
     return { header: lines, jobs: [] };
@@ -176,16 +154,38 @@ export function parseWorkflow(contents) {
  */
 export async function detectPublisher(root, workflows, registry) {
   const result = await detectPublisherDetails(root, workflows, registry);
+  if (result.candidates.length > 1) {
+    result.details = {};
+    for (const name of result.candidates) {
+      const selected = workflows.filter(
+        (w) => w.name === name || onlyCalled(parseWorkflow(w.contents).header),
+      );
+      const entry = await detectPublisher(root, selected, registry);
+      result.details[name] = {
+        workflow_jobs: entry.jobs,
+        workflow_job_names: entry.jobNames,
+        workflow_callees: entry.callees,
+        environment: entry.environment,
+        publishing_policy: entry.policy,
+        authentication_gate: entry.gate,
+        publish_operation: entry.operation,
+      };
+    }
+  }
   if (
     ["crates-io", "npm", "pypi", "nuget"].includes(registry) &&
     (result.workflow || result.candidates.length)
   ) {
-    const { policy, gates } = await publishingPolicies(
+    const { policy, gates, operations } = await publishingPolicies(
       root,
       workflows,
       registry,
+      result.workflow,
     );
     result.policy = policy;
+    if (operations.size) {
+      result.operation = operations.size === 1 ? "stage" : "direct-and-stage";
+    }
     if (gates.length) {
       result.gate = gates[0].gate;
       if (gates.some((facts) => facts.passwordAlwaysToken)) {
@@ -206,17 +206,33 @@ export async function detectPublisher(root, workflows, registry) {
       );
     }
   }
+  if (registry === "maven-central" && result.workflow) {
+    const selected = parseWorkflow(
+      workflows.find((w) => w.name === result.workflow).contents,
+    ).jobs.filter((j) => result.jobs.includes(j.name));
+    if (
+      selected.some((j) =>
+        /\bpublishToMavenCentral\b/.test(executableLines(j.lines).join(" ")),
+      )
+    ) {
+      result.operation = "stage";
+    }
+  }
   return result;
 }
 
-async function publishingPolicies(root, workflows, registry) {
+async function publishingPolicies(root, workflows, registry, selected) {
   const parsed = new Map(
     workflows.map((workflow) => [
       workflow.name,
-      parseWorkflow(workflow.contents),
+      {
+        ...parseWorkflow(workflow.contents),
+        swiftScripts: workflow.swiftScripts,
+      },
     ]),
   );
   const policies = [];
+  const operations = new Set();
   const gates = [];
   const visit = async (name, callerGrant, seen = new Set()) => {
     if (seen.has(name) || !parsed.has(name)) {
@@ -266,6 +282,14 @@ async function publishingPolicies(root, workflows, registry) {
             }
           }
         }
+        if (registry === "npm") {
+          if (await jobPublishes(root, workflow, job, registry, NPM_STAGE)) {
+            operations.add("stage");
+          }
+          if (await jobPublishes(root, workflow, job, registry, NPM_DIRECT)) {
+            operations.add("direct");
+          }
+        }
         const facts = authenticationFacts(text, registry);
         if (facts.gate) {
           gates.push(facts);
@@ -275,7 +299,10 @@ async function publishingPolicies(root, workflows, registry) {
     }
   };
   for (const workflow of workflows) {
-    if (!onlyCalled(parsed.get(workflow.name).header)) {
+    if (
+      (!selected || workflow.name === selected) &&
+      !onlyCalled(parsed.get(workflow.name).header)
+    ) {
       await visit(workflow.name);
     }
   }
@@ -286,14 +313,20 @@ async function publishingPolicies(root, workflows, registry) {
       : unique.length
         ? "mixed-authentication"
         : "authentication-unverified";
-  return { policy, gates };
+  if (!operations.has("stage")) {
+    operations.clear();
+  }
+  return { policy, gates, operations };
 }
 
 async function detectPublisherDetails(root, workflows, registry) {
   const parsedWorkflows = new Map(
     workflows.map((workflow) => [
       workflow.name,
-      parseWorkflow(workflow.contents),
+      {
+        ...parseWorkflow(workflow.contents),
+        swiftScripts: workflow.swiftScripts,
+      },
     ]),
   );
   const found = [];
@@ -312,6 +345,7 @@ async function detectPublisherDetails(root, workflows, registry) {
       )?.[1];
       const callee = called ? parsedWorkflows.get(called) : null;
       const chain = [];
+      const labels = [];
       const environments = callee
         ? await calledEnvironments(
             root,
@@ -320,6 +354,8 @@ async function detectPublisherDetails(root, workflows, registry) {
             registry,
             new Set([workflow.name]),
             chain,
+            labels,
+            jobLabel(job),
           )
         : (await jobPublishes(root, parsed, job, registry))
           ? [
@@ -340,6 +376,7 @@ async function detectPublisherDetails(root, workflows, registry) {
           workflow: workflow.name,
           job: job.name,
           callees: chain,
+          labels: callee ? labels : [jobLabel(job)],
           idToken:
             grantsIdToken(childBlock(job.lines, indent, "permissions")) ??
             workflowGrant ??
@@ -399,9 +436,15 @@ function described(workflow, found) {
     );
   }
   const callees = [...new Set(jobs.flatMap((item) => item.callees ?? []))];
+  const jobNames = [
+    ...new Set(
+      jobs.flatMap((item) => item.labels.filter((label) => label !== item.job)),
+    ),
+  ];
   return {
     workflow,
     ...(callees.length ? { callees } : {}),
+    ...(jobNames.length ? { jobNames } : {}),
     jobs: [...new Set(jobs.map((item) => item.job))],
     environment: environments.length === 1 ? environments[0] : null,
     candidates: [],
@@ -415,10 +458,7 @@ function jobList(found) {
     .join(", ");
 }
 
-/**
- * Lists the long-lived registry token secrets that workflows read, which
- * trusted publishing makes unnecessary.
- */
+/** List token secrets that trusted publishing makes unnecessary. */
 export function tokenSecrets(workflows, registry) {
   const names = TOKEN_SECRETS.get(registry) ?? [];
   const found = [];
@@ -449,13 +489,21 @@ export function registryTokenSecrets(registry) {
   return TOKEN_SECRETS.get(registry) ?? [];
 }
 
+function jobLabel(job) {
+  return unquote(
+    childBlock(job.lines, childIndent(job.lines), "name")?.inline || job.name,
+  );
+}
+
 async function calledEnvironments(
   root,
   workflows,
   name,
   registry,
   visited,
-  chain = [],
+  chain,
+  labels,
+  prefix,
 ) {
   if (visited.has(name)) {
     return [];
@@ -467,6 +515,7 @@ async function calledEnvironments(
   const seen = new Set([...visited, name]);
   const environments = [];
   for (const job of parsed.jobs) {
+    const label = `${prefix} / ${jobLabel(job)}`;
     const called = job.lines.find((line) => LOCAL_WORKFLOW.test(line));
     if (called) {
       environments.push(
@@ -477,10 +526,12 @@ async function calledEnvironments(
           registry,
           seen,
           chain,
+          labels,
+          label,
         )),
       );
     } else if (await jobPublishes(root, parsed, job, registry)) {
-      // Exact reusable-workflow identity: each callee job that publishes.
+      labels.push(label);
       chain.push(`${[...seen].slice(1).join(" -> ")} -> ${job.name}`);
       environments.push(
         environmentName(
@@ -493,29 +544,63 @@ async function calledEnvironments(
 }
 
 /** Detect publication in one job, including scripts referenced by its commands. */
-export async function jobPublishes(root, parsed, job, registry) {
-  const pattern = JOB_PATTERNS.get(registry);
+export async function jobPublishes(
+  root,
+  parsed,
+  job,
+  registry,
+  pattern = JOB_PATTERNS.get(registry),
+) {
   const executable = executableLines(job.lines);
   const evidence = RELEASE_EVIDENCE.get(registry);
+  if (
+    registry === "swiftpm" &&
+    parsed.swiftScripts?.some((script) =>
+      executable.some((line) => line.includes(`${script} publish`)),
+    )
+  ) {
+    return true;
+  }
   if (evidence) {
     return evidence.test(executable.join("\n"));
   }
-  const commands = job.lines.some((line) => /changesets\/action@/.test(line))
-    ? job.lines
-        .map((line) => CHANGESETS_PUBLISH.exec(line)?.[1])
-        .filter(Boolean)
-        .map(unquote)
-    : [];
-  const directories = workingDirectories([...parsed.header, ...job.lines]);
-  return commandsPublish(
-    root,
-    directories,
-    [...executable, ...commands],
-    registry,
-    pattern,
-  );
+  const start = job.lines.findIndex((line) => /^\s*steps:/.test(line));
+  const defaults = [...parsed.header, ...job.lines.slice(0, start + 1)];
+  const steps = job.lines
+    .slice(start + 1)
+    .join("\n")
+    .split(/(?=^[ \t]*-\s+[\w-]+\s*:)/m);
+  for (const step of steps) {
+    const lines = step.split("\n");
+    const commands = executableLines(lines);
+    if (/changesets\/action@/.test(step)) {
+      commands.push(
+        ...lines
+          .map((line) => CHANGESETS_PUBLISH.exec(line)?.[1])
+          .filter(Boolean)
+          .map(unquote),
+      );
+    }
+    if (!commands.length) {
+      continue;
+    }
+    if (
+      registry === "nuget" &&
+      /nuget[.]pkg[.]github[.]com|--source\s+["']?github\b/i.test(step)
+    ) {
+      continue;
+    }
+    const directories = workingDirectories([...defaults, ...lines]);
+    if (await commandsPublish(root, directories, commands, registry, pattern)) {
+      return true;
+    }
+  }
+  return false;
 }
 
+const NPM_STAGE = /\bnpm\s+stage\s+publish\b/;
+const NPM_DIRECT =
+  /\b(?:npm|pnpm|changeset)\s+(?:-r\s+|--recursive\s+)?publish\b|JS-DevTools\/npm-publish/;
 const WORKSPACE_PUBLISH =
   /\bchangeset\s+publish\b|\bnpm\s+publish\s+[^;&|]*--workspaces\b|\bpnpm\s+(?:-r|--recursive)\s+publish\b/;
 
@@ -539,7 +624,14 @@ async function commandsPublish(
     for (const line of commands) {
       for (const script of scriptReferences([line])) {
         if (!followed.has(script)) {
-          followed.set(script, await readInside(root, directories, script));
+          const fromRoot =
+            /\$(?:\{\w+\}|\w+|\{\{\s*github\.workspace\s*\}\})\/$/.test(
+              line.slice(0, line.indexOf(script)),
+            );
+          followed.set(
+            script,
+            await readInside(root, fromRoot ? [""] : directories, script),
+          );
         }
         const contents = followed.get(script);
         if (
@@ -551,7 +643,16 @@ async function commandsPublish(
         }
         const lines = codeLines(contents, script);
         if (
-          pattern === WORKSPACE_PUBLISH
+          registry === "npm" &&
+          pattern !== WORKSPACE_PUBLISH &&
+          pattern !== NPM_STAGE &&
+          /\bnpm\s*\(\s*["']publish["']/.test(lines.join("\n")) &&
+          /execFile(?:Sync)?\(\s*["']npm["']/.test(contents)
+        ) {
+          return true;
+        }
+        if (
+          pattern !== JOB_PATTERNS.get(registry)
             ? publishingLine(lines, pattern)
             : scriptPublishes(lines, registry, script)
         ) {
@@ -612,7 +713,10 @@ function onlyCalled(header) {
         .replace(/\s*:.*$/, ""),
     );
   return (
-    triggers.length > 0 && triggers.every((item) => item === "workflow_call")
+    triggers.includes("workflow_call") &&
+    triggers.every(
+      (item) => item === "workflow_call" || item === "pull_request",
+    )
   );
 }
 
@@ -620,7 +724,7 @@ function publishingLine(lines, pattern) {
   if (!pattern) {
     return false;
   }
-  const matcher = new RegExp(pattern.source, "g");
+  const matcher = new RegExp(pattern.source, pattern.ignoreCase ? "gi" : "g");
   return lines.some(
     (line) =>
       !line.includes("--dry-run") &&
@@ -654,7 +758,7 @@ export function executableLines(lines) {
     if (!match) {
       continue;
     }
-    if (/^[|>][-+\d]*$/.test(match[1])) {
+    if (/^[|>][-+\d]*$/.test(match[1].trimEnd())) {
       blockIndent = indent + (line.trimStart().startsWith("-") ? 2 : 0);
     } else {
       result.push(unquote(match[1]));
@@ -759,11 +863,11 @@ function checksScript(line, script, contents) {
     return false;
   }
   const suffix = line.slice(line.indexOf(script) + script.length);
-  return /^["']?\s+["']?(?:check|verify)(?:["'\s;&|]|$)/.test(suffix);
+  return /^["']?\s+["']?(?:check|verify|preflight)(?:["'\s;&|]|$)/.test(suffix);
 }
 
 function workingDirectories(lines) {
-  const directories = [""];
+  const directories = [];
   for (const line of lines) {
     const value = /^\s*(?:-\s+)?working-directory\s*:\s*(.+?)\s*$/.exec(
       line,
@@ -777,7 +881,7 @@ function workingDirectories(lines) {
       directories.push(directory);
     }
   }
-  return directories;
+  return [directories.at(-1) ?? ""];
 }
 
 export async function readInside(root, directories, file) {

@@ -11,7 +11,12 @@ use std::sync::LazyLock;
 /// Detect publication in one job, including referenced scripts.
 #[must_use]
 pub fn job_publishes(root: &Path, parsed: &ParsedWorkflow, job: &Job, registry: Registry) -> bool {
-    let executable = executable_lines(&job.lines);
+    let mut executable = executable_lines(&job.lines);
+    if registry == Registry::NuGet {
+        executable.retain(|line| {
+            !line.contains("nuget.pkg.github.com") && !line.contains("--source github")
+        });
+    }
     // SwiftPM consumers resolve Git tags: a tag or release that names the
     // Swift package is the publication.
     if registry == Registry::Swiftpm {
@@ -23,6 +28,17 @@ pub fn job_publishes(root: &Path, parsed: &ParsedWorkflow, job: &Job, registry: 
     let Some(pattern) = job_pattern(registry) else {
         return false;
     };
+    matches_commands(root, parsed, job, executable, Some(registry), pattern)
+}
+
+pub(super) fn matches_commands(
+    root: &Path,
+    parsed: &ParsedWorkflow,
+    job: &Job,
+    executable: Vec<String>,
+    registry: Option<Registry>,
+    pattern: &Regex,
+) -> bool {
     let commands: Vec<String> = if job
         .lines
         .iter()
@@ -41,7 +57,7 @@ pub fn job_publishes(root: &Path, parsed: &ParsedWorkflow, job: &Job, registry: 
         root,
         &directories,
         &[executable, commands].concat(),
-        Some(registry),
+        registry,
         pattern,
     )
 }
@@ -70,10 +86,16 @@ fn commands_publish(
     let mut follows_publisher = |commands: &[String], script_lines: &mut Vec<String>| {
         for line in commands {
             for script in script_references(std::slice::from_ref(line)) {
-                let Some(contents) = followed
-                    .entry(script.clone())
-                    .or_insert_with(|| read_inside(root, directories, &script))
-                else {
+                let Some(contents) = followed.entry(script.clone()).or_insert_with(|| {
+                    if line
+                        .split_once(&script)
+                        .is_some_and(|(prefix, _)| prefix.ends_with('/') && prefix.contains('$'))
+                    {
+                        read_inside(root, &[String::new()], &script)
+                    } else {
+                        read_inside(root, directories, &script)
+                    }
+                }) else {
                     continue;
                 };
                 if line.contains("--dry-run")

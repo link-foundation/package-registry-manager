@@ -310,3 +310,50 @@ test("unknown registry state stays unknown and unsafe file paths are rejected (#
   });
   assert.match(unsafe.repositories[0].error, /unsafe.*path/);
 });
+
+test(
+  "account status selects before probing and finishes cached identity reads",
+  { timeout: 5000 },
+  async () => {
+    const calls = [];
+    const scan = await scanRepositories({
+      org: "team",
+      statusOnly: true,
+      package: "selected",
+      probeReads: new Map(),
+      github: {
+        repos: {
+          list: async () => [
+            { full_name: "team/project", default_branch: "main" },
+          ],
+          files: async () =>
+            ["selected", "other"].map((name) => ({
+              path: `${name}/package.json`,
+              content: JSON.stringify({ name }),
+            })),
+        },
+      },
+      fetch: async (url) => {
+        calls.push(String(url));
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ name: "selected", version: "1.0.0" }),
+        };
+      },
+      runIdentity: async (program, args) => {
+        calls.push([program, ...args].join(" "));
+        return "[]";
+      },
+    });
+    const packages = scan.repositories[0].inspection.packages;
+    assert.deepEqual(
+      packages.map((p) => p.name),
+      ["selected"],
+    );
+    assert.deepEqual(packages[0].configured_publishers, []);
+    assert.equal(calls.length, 2);
+    assert.match(calls[0], /selected\/latest/);
+    assert.match(calls[1], /npm trust list selected/);
+  },
+);

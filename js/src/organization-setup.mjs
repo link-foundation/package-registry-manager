@@ -11,15 +11,9 @@ import { listCratesTokens, tokenExpiryFindings } from "./crates-tokens.mjs";
 import { SetupSession } from "./setup.mjs";
 import { runCratesApiStep } from "./crates-api.mjs";
 import { readWorkflows } from "./workflows.mjs";
-import {
-  buildStatusReport,
-  captureGh,
-  collectReleaseStatus,
-  renderStatusText,
-  selectStatusWorkflow,
-  summarizeReports,
-} from "./status.mjs";
-
+import { renderStatusText, summarizeReports } from "./status.mjs";
+import { workflowReport } from "./status-workflows.mjs";
+import { summarizeReadiness } from "./readiness.mjs";
 async function prepareRepository(item) {
   const root = item.inspection.repository.root;
   await rm(`${root}/.git`, { recursive: true, force: true });
@@ -82,6 +76,7 @@ export async function accountCommand(command, options, outputPlans) {
     }
   }
   const scanOptions = {
+    statusOnly: command === "status",
     ...options,
     scanProgress: options.scanProgress ?? console.error,
     onRepository: async (item, findings, index, total) => {
@@ -127,27 +122,9 @@ export async function accountCommand(command, options, outputPlans) {
         if (!item.inspection) {
           continue;
         }
-        const packages = item.inspection.packages.filter(
-          (packageInfo) =>
-            (!options.registries?.length ||
-              options.registries.includes(packageInfo.registry)) &&
-            (!options.package || packageInfo.name === options.package),
-        );
-        const workflow = selectStatusWorkflow(item.inspection, packages);
-        const release = options.noRelease
-          ? { state: "skipped", workflow, run: null, jobs: [] }
-          : await collectReleaseStatus({
-              slug: item.repository,
-              workflow,
-              branch: item.default_branch,
-              capture: options.capture ?? captureGh,
-            });
-        const report = await buildStatusReport(item.inspection, {
-          registries: options.registries,
-          package: options.package,
-          release,
-          expectedVersions: true,
-          probeOptions: { verbose: options.verbose },
+        const report = await workflowReport(item.inspection, {
+          ...options,
+          branch: item.default_branch,
         });
         report.repository.root = `https://github.com/${item.repository}`;
         reports.push(report);
@@ -158,6 +135,13 @@ export async function accountCommand(command, options, outputPlans) {
         }
       }
       const summary = summarizeReports(reports);
+      const readiness = summarizeReadiness(reports.flatMap((r) => r.packages));
+      if (scan.repositories.some((item) => item.error)) {
+        readiness.ok = false;
+      }
+      if (options.requireReady && !readiness.ok) {
+        process.exitCode = 1;
+      }
       if (options.format === "json") {
         process.stdout.write(
           `${JSON.stringify(
@@ -165,6 +149,7 @@ export async function accountCommand(command, options, outputPlans) {
               schema_version: 1,
               account: scan.account,
               repositories: reports,
+              readiness,
               summary,
               ...(scan.repositories.some((item) => item.error)
                 ? {

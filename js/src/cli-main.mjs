@@ -22,15 +22,9 @@ import {
 import { importSources, preloadCredentialDatabase } from "./sign-in-import.mjs";
 import { accountCommand } from "./organization-setup.mjs";
 import { defaultScope } from "./default-scope.mjs";
-import {
-  buildStatusReport,
-  captureGh,
-  collectReleaseStatus,
-  renderStatusText,
-  selectStatusWorkflow,
-  waitForReleaseStatus,
-} from "./status.mjs";
-
+import { renderStatusText } from "./status.mjs";
+import { workflowReport } from "./status-workflows.mjs";
+import { selectedInspection } from "./readiness.mjs";
 const HELP = `Usage: package-registry-manager-js [global options] <command>
 
 Commands:
@@ -44,7 +38,7 @@ Global options:
   -h, --help                      Print this help
   -V, --version                   Print the version
   --repository <path>             Inspect a checkout, repeat for setup --all
-  --verify-publishers             Verify npm and crates.io settings using the browser
+  --verify-publishers             Verify npm, crates.io, PyPI and NuGet settings using the browser
   --keep-browser-open             Leave dedicated Chromium running for reuse
   --org <org> | --user <login>      Scan repositories through gh-manager
   --scan-checkpoint <directory>     Persist and resume completed account inspections
@@ -54,7 +48,7 @@ Global options:
   --delete-token-secrets          Opt in to verified unused token and expiry cleanup
   --token-expiry-days <N>          Read browser token inventory in account scans
   --format <text|json>            Output format (default: text)
-  --offline                       Do not look up packages on registries
+  --offline                       Use local evidence only for status
   --verbose                       Print command details and output, and
                                   list the manifests inspection skipped
 
@@ -76,6 +70,7 @@ Status options:
   --wait                          Poll until the release run finishes
   --interval-ms <N>               Poll interval for --wait (default: 5000)
   --timeout-ms <N>                Wait limit for --wait (default: 1800000)
+  --require-ready                 Exit nonzero unless publishers are verified
   --require-published             Exit nonzero unless every version is on its
                                   registry
   --no-release                    Skip GitHub release-run lookups
@@ -161,6 +156,7 @@ export async function main(args = process.argv.slice(2)) {
       wait: { type: "boolean", default: false },
       "interval-ms": { type: "string" },
       "timeout-ms": { type: "string" },
+      "require-ready": { type: "boolean", default: false },
       "require-published": { type: "boolean", default: false },
       "no-release": { type: "boolean", default: false },
       environment: { type: "string" },
@@ -245,6 +241,22 @@ export async function main(args = process.argv.slice(2)) {
 }
 
 async function runCommand(values, command, browserOptions, probeOptions) {
+  if (
+    command === "status" &&
+    values.offline &&
+    (values.org || values.user || values.wait || values.run || values.ref)
+  ) {
+    throw new Error(
+      "offline status requires a local checkout without --wait or --run",
+    );
+  }
+  if (command === "status") {
+    probeOptions.statusOnly = true;
+    probeOptions.containerTag = nonEmpty(
+      values["container-tag"],
+      "--container-tag",
+    );
+  }
   if (!values.org && !values.user) {
     Object.assign(values, await defaultScope(values));
   }
@@ -298,6 +310,7 @@ async function runCommand(values, command, browserOptions, probeOptions) {
       "interval-ms",
       "timeout-ms",
       "require-published",
+      "require-ready",
       "no-release",
     ]) {
       if (values[option] !== undefined && values[option] !== false) {
@@ -372,6 +385,9 @@ async function runCommand(values, command, browserOptions, probeOptions) {
       command,
       {
         ...probeOptions,
+        noRelease: values["no-release"],
+        requireReady: values["require-ready"],
+        requirePublished: values["require-published"],
         org: values.org,
         user: values.user,
         format: values.format,
@@ -415,25 +431,45 @@ async function runCommand(values, command, browserOptions, probeOptions) {
         includeSkipped: values.verbose,
       })
     : await inspectRepository(repository, { includeSkipped: values.verbose });
-  const inspection = values.offline
-    ? discovered
-    : await probeRegistryState(discovered, probeOptions);
+  const registries = (values.registry ?? []).map(parseRegistry);
+  const probeSelection =
+    command === "status"
+      ? selectedInspection(discovered, { registries, package: values.package })
+      : discovered;
+  if (
+    command === "status" &&
+    values.package &&
+    !probeSelection.packages.length
+  ) {
+    throw new Error(`package '${values.package}' was not found`);
+  }
+  const inspection =
+    values.offline || !probeSelection.packages.length
+      ? probeSelection
+      : await probeRegistryState(probeSelection, probeOptions);
   if (command === "inspect") {
     outputInspection(inspection, values.format);
     return;
   }
 
-  const registries = (values.registry ?? []).map(parseRegistry);
   if (command === "status") {
-    const report = await statusReport({
-      inspection,
-      repository,
-      values,
-      registries,
+    const report = await workflowReport(inspection, {
+      ...probeOptions,
+      workflow: await workflowOverride(repository, values.workflow),
       runId,
+      wait: values.wait,
+      noRelease: values["no-release"],
+      offline: values.offline,
       intervalMs,
       timeoutMs,
+      onPoll: values.verbose
+        ? (s) =>
+            console.error(`status: run ${s.run?.id ?? "pending"} ${s.state}`)
+        : undefined,
     });
+    if (values["require-ready"] && !report.readiness.ok) {
+      process.exitCode = 1;
+    }
     if (values.format === "json") {
       process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
     } else {
@@ -446,7 +482,7 @@ async function runCommand(values, command, browserOptions, probeOptions) {
     }
     if (
       values.wait &&
-      (report.release.state === "failed" || report.release.wait_timeout)
+      report.releases.some((r) => r.state === "failed" || r.wait_timeout)
     ) {
       process.exitCode = 1;
     }
@@ -570,70 +606,6 @@ async function runCommand(values, command, browserOptions, probeOptions) {
     },
     values.all || values.migrate,
   );
-}
-
-async function statusReport({
-  inspection,
-  repository,
-  values,
-  registries,
-  runId,
-  intervalMs,
-  timeoutMs,
-}) {
-  const selected = selectedPackages(inspection, registries, values.package);
-  if (values.package && selected.length === 0) {
-    throw new Error(`package '${values.package}' was not found`);
-  }
-  const workflow = await statusWorkflow(
-    repository,
-    inspection,
-    selected,
-    values.workflow,
-  );
-  let release;
-  if (values["no-release"]) {
-    release = { state: "skipped", workflow, run: null, jobs: [] };
-  } else {
-    const releaseOptions = {
-      slug: inspection.repository.github_owner
-        ? `${inspection.repository.github_owner}/${inspection.repository.github_repository}`
-        : null,
-      workflow,
-      runId,
-      capture: captureGh,
-    };
-    release = values.wait
-      ? await waitForReleaseStatus({
-          ...releaseOptions,
-          intervalMs,
-          timeoutMs,
-          onPoll: values.verbose
-            ? (status) =>
-                process.stderr.write(
-                  `status: run ${status.run?.id ?? "pending"} ${status.state}\n`,
-                )
-            : undefined,
-        })
-      : await collectReleaseStatus(releaseOptions);
-  }
-  return buildStatusReport(inspection, {
-    registries,
-    package: values.package,
-    release,
-    expectedVersions: true,
-    probeOptions: { verbose: values.verbose },
-  });
-}
-
-async function statusWorkflow(repository, inspection, packages, explicit) {
-  if (explicit !== undefined) {
-    return workflowOverride(repository, explicit);
-  }
-  if (inspection.repository.release_workflow) {
-    return inspection.repository.release_workflow;
-  }
-  return selectStatusWorkflow(inspection, packages);
 }
 
 function parseRunId(value) {

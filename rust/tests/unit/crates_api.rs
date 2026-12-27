@@ -65,6 +65,7 @@ struct FakeHost {
     publish_code: i32,
     stuck: bool,
     revoked: bool,
+    navigations: usize,
     clicked: bool,
     waited: bool,
     scripts: Vec<String>,
@@ -81,6 +82,7 @@ impl FakeHost {
             publish_code: 0,
             stuck: false,
             revoked: false,
+            navigations: 0,
             clicked: false,
             waited: false,
             scripts: Vec::new(),
@@ -97,6 +99,9 @@ impl CratesHost for FakeHost {
     }
 
     async fn evaluate(&mut self, script: &str) -> Result<Value> {
+        if script == "location.origin" {
+            return Ok(json!("https://crates.io"));
+        }
         self.scripts.push(script.to_owned());
         if script.contains("github_configs?crate=demo") {
             let stored = self.calls.iter().any(|call| call.starts_with("POST "))
@@ -136,6 +141,7 @@ impl CratesHost for FakeHost {
     }
 
     async fn goto(&mut self, _url: &str) -> Result<()> {
+        self.navigations += 1;
         Ok(())
     }
 
@@ -639,4 +645,17 @@ async fn authenticated_readback_prevents_duplicate_posts() {
             .count(),
         1
     );
+}
+
+#[tokio::test]
+async fn loaded_session_never_navigates_during_setup() {
+    let mut host = FakeHost::new();
+    host.me = vec![me(true), me(true)];
+    for _ in 0..2 {
+        sign_in(&mut host, Duration::from_millis(1), Duration::from_secs(5))
+            .await
+            .unwrap();
+    }
+    assert_eq!(host.navigations, 0);
+    assert!(!host.clicked);
 }

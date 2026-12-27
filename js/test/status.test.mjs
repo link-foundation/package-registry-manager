@@ -85,7 +85,7 @@ test("status chooses a workflow from the repository or its packages", () => {
       repository: { release_workflow: "release.yml" },
       packages: [{ publishable: true, workflow: "other.yml" }],
     }),
-    "release.yml",
+    "other.yml",
   );
   assert.equal(
     selectStatusWorkflow({
@@ -350,6 +350,7 @@ test("status text shows live jobs and pending packages", () => {
       {
         registry: "crates-io",
         name: "router",
+        workflow: "release.yml",
         version: "1.25.0",
         expected_version: "1.25.1",
         expected_version_exists: false,

@@ -2,6 +2,11 @@ import { readFileSync } from "node:fs";
 
 /** Build once; NuGet/login creates a temporary key used only inside this job. */
 export function nugetWorkflowSteps(item, options = {}) {
+  if (item.manifest.endsWith(".nuspec")) {
+    throw new Error(
+      "use the native package build workflow for standalone NuGet specifications",
+    );
+  }
   if (
     !/^[a-z0-9_.-]+$/i.test(item.name) ||
     /^(MyPackage|PackageName|example)$/i.test(item.name)

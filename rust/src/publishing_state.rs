@@ -147,7 +147,10 @@ fn resolved_policy(
     if registry == Registry::NuGet {
         let oidc = grant && text.contains("NuGet/login@");
         let fallback = rx(r"PRM_NUGET_FALLBACK:\s*\$\{\{\s*secrets\.[\w]+").is_match(text);
-        return if oidc && fallback && rx(r"continue-on-error:\s*true").is_match(text) {
+        return if oidc
+            && ((fallback && rx(r"continue-on-error:\s*true").is_match(text))
+                || rx(r"outputs\.\w+\s*\|\|\s*(?:inputs|secrets)\.").is_match(text))
+        {
             "oidc-with-token-fallback"
         } else if oidc {
             "oidc-only"
@@ -221,7 +224,7 @@ pub fn authentication_facts(text: &str, registry: Registry) -> AuthenticationFac
         _ => false,
     });
     if let Some(gate) =
-        auth.and_then(|step| rx(r#"\bif:.*\bvars\.(\w+)\s*==\s*['"]true['"]"#).captures(step))
+        auth.and_then(|step| rx(r#"(?s)\bif:.*\bvars\.(\w+)\s*==\s*['"]true['"]"#).captures(step))
     {
         facts.gate = Some(AuthenticationGate {
             variable: gate[1].to_string(),
@@ -229,7 +232,8 @@ pub fn authentication_facts(text: &str, registry: Registry) -> AuthenticationFac
             ineffective: false,
         });
     }
-    facts.shell_fallback = rx(r"\$\{\w*OIDC\w*:-\$\w+\}").is_match(text);
+    facts.shell_fallback =
+        rx(r"outputs\.token\s*\|\|\s*secrets\.|\$\{\w*OIDC\w*:-\$\w+\}").is_match(text);
     if registry == Registry::PyPi {
         let password = rx(r"(?m)^\s*password\s*:\s*(.+)$")
             .captures(text)

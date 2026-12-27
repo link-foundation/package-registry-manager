@@ -7,7 +7,7 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use browser_commander::browser::cdp_endpoint::fetch_cdp_version;
 use chromiumoxide::cdp::browser_protocol::network::DeleteCookiesParams;
-use chromiumoxide::cdp::browser_protocol::target::TargetId;
+use chromiumoxide::cdp::browser_protocol::target::{CreateTargetParams, TargetId};
 use chromiumoxide::error::CdpError;
 use chromiumoxide::{Browser, Page};
 use futures_util::StreamExt;
@@ -27,6 +27,7 @@ const ATTACH_TIMEOUT: Duration = Duration::from_secs(10);
 pub struct AttachedBrowser {
     pub(super) page: Page,
     browser: Browser,
+    pub(super) approval_focused: bool,
     _handler: ConnectionHandler,
 }
 
@@ -58,12 +59,13 @@ impl AttachedBrowser {
                 }
             }
         } else {
-            browser.new_page(start).await?
+            browser.new_page(background_target(start)).await?
         };
         Ok(Self {
             page,
             browser,
             _handler: handler,
+            approval_focused: false,
         })
     }
 
@@ -207,13 +209,50 @@ struct Tab {
     kind: String,
 }
 
-fn npm_page(url: &str) -> bool {
-    Url::parse(url).is_ok_and(|url| {
-        url.scheme() == "https"
-            && url
-                .host_str()
-                .is_some_and(|host| host == "npmjs.com" || host.ends_with(".npmjs.com"))
-    })
+fn background_target(url: &str) -> CreateTargetParams {
+    let mut target = CreateTargetParams::new(url);
+    if same_origin(url, "https://crates.io/") || same_origin(url, "https://www.npmjs.com/") {
+        target.background = Some(true);
+    }
+    target
+}
+
+pub(super) const DEFAULT_START: &str = "chrome://version/";
+
+fn matches_start(url: &str, start: &str) -> bool {
+    if start == DEFAULT_START {
+        // A connection without a registry should resume the running page.
+        url != "about:blank"
+    } else {
+        same_origin(url, start)
+    }
+}
+
+fn same_origin(url: &str, start: &str) -> bool {
+    Url::parse(url)
+        .ok()
+        .zip(Url::parse(start).ok())
+        .is_some_and(|(page, target)| page.scheme() == "https" && page.origin() == target.origin())
+}
+
+impl AttachedBrowser {
+    /// Return true if opening a new tab already navigated to the requested URL.
+    pub(super) async fn select_origin(&mut self, start: &str) -> Result<bool> {
+        for page in self.browser.pages().await? {
+            if page
+                .url()
+                .await
+                .ok()
+                .flatten()
+                .is_some_and(|url| same_origin(&url, start))
+            {
+                self.page = page;
+                return Ok(false);
+            }
+        }
+        self.page = self.browser.new_page(background_target(start)).await?;
+        Ok(true)
+    }
 }
 
 pub(super) async fn attach(
@@ -227,10 +266,7 @@ pub(super) async fn attach(
     };
     let client = cdp_client()?;
     let tabs = page_tabs(&client, port).await?;
-    let target = tabs
-        .iter()
-        .find(|tab| npm_page(&tab.url))
-        .or_else(|| tabs.iter().find(|tab| tab.url != "about:blank"));
+    let target = tabs.iter().find(|tab| matches_start(&tab.url, start));
     let connection = tokio::time::timeout(
         ATTACH_TIMEOUT,
         AttachedBrowser::connect(socket, target, start),
@@ -238,8 +274,6 @@ pub(super) async fn attach(
     .await
     .context("timed out attaching to the running browser")?
     .context("could not attach to the running browser")?;
-    close_duplicates(&client, port, tabs, connection.page.target_id().as_ref()).await;
-    let _ = connection.page.bring_to_front().await;
     if verbose {
         eprintln!("Attached to the running browser for the dedicated profile");
     }
@@ -261,7 +295,6 @@ pub(super) async fn clean_launched(
         {
             page.goto(start).await?;
         }
-        close_duplicates(&client, port, tabs, &selected).await;
     }
     Ok(())
 }
@@ -282,18 +315,6 @@ async fn page_tabs(client: &Client, port: u16) -> Result<Vec<Tab>> {
         .error_for_status()?;
     let tabs: Vec<Tab> = serde_json::from_slice(&response.bytes().await?)?;
     Ok(tabs.into_iter().filter(|tab| tab.kind == "page").collect())
-}
-
-async fn close_duplicates(client: &Client, port: u16, tabs: Vec<Tab>, selected: &str) {
-    for tab in tabs {
-        if tab.id != selected && tab.id.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
-            // The tab may have closed while the browser was attaching.
-            let _ = client
-                .get(format!("http://127.0.0.1:{port}/json/close/{}", tab.id))
-                .send()
-                .await;
-        }
-    }
 }
 
 /// A normal launched browser has a kill-on-drop owner. For an explicitly
@@ -370,4 +391,45 @@ pub(super) async fn start_slot(
         });
     }
     ready
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{background_target, matches_start, DEFAULT_START};
+
+    #[test]
+    fn generic_reconnect_keeps_the_running_page() {
+        let page = "data:text/html,<main>approval smoke</main>";
+        assert!(matches_start(page, DEFAULT_START));
+        assert!(!matches_start("about:blank", DEFAULT_START));
+        assert!(!matches_start(page, "https://crates.io/"));
+    }
+
+    #[test]
+    fn repeated_passive_checks_reuse_only_the_requested_origin() {
+        let tabs = [
+            "https://www.npmjs.com/settings",
+            "https://crates.io/me",
+            "https://crates.io.evil.example/",
+        ];
+        let mut created = 0;
+        for start in [
+            "https://crates.io/",
+            "https://www.npmjs.com/",
+            "https://crates.io/",
+        ] {
+            let matching = tabs.iter().filter(|url| matches_start(url, start)).count();
+            created += usize::from(matching == 0);
+            assert_eq!(matching, 1);
+        }
+        assert_eq!(created, 0);
+        assert_eq!(
+            background_target("https://crates.io/").background,
+            Some(true)
+        );
+        assert!(!matches_start(
+            "https://crates.io:123/",
+            "https://crates.io/"
+        ));
+    }
 }

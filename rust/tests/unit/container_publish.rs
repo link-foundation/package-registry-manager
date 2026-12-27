@@ -115,7 +115,8 @@ jobs:
         .find(|package| package.registry == Registry::DockerHub)
         .unwrap();
     assert_eq!(hub.name, "acme/router");
-    assert_eq!(hub.trusted_publishing, Some(true));
+    assert_eq!(hub.trusted_publishing, None);
+    assert_eq!(hub.audit["workflow_oidc"], true);
     assert_eq!(
         hub.publishing_policy.as_deref(),
         Some("oidc-with-token-fallback")

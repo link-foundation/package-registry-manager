@@ -1,3 +1,4 @@
+import { exclusion, readiness, summarizeReadiness } from "./readiness.mjs";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 
@@ -264,7 +265,10 @@ export async function collectReleaseStatus(options) {
       error: "no release workflow was detected; pass --workflow <file>",
     };
   }
-  const branch = options.branch ?? (await readDefaultBranch({ slug, capture }));
+  const branch =
+    options.branch === undefined
+      ? await readDefaultBranch({ slug, capture })
+      : options.branch;
   let selected = runId;
   if (selected === undefined) {
     const history = await listRuns({ slug, workflow, capture });
@@ -323,6 +327,11 @@ export async function waitForReleaseStatus(options) {
   }
 }
 
+// Docker Hub also returns 404 for images hidden from the current reader.
+function confirmedAbsent({ registry, registry_state_reason: reason }, exists) {
+  return exists === false && registry !== "docker-hub" && !reason;
+}
+
 /**
  * Probe the version named by the release tag. A tag dispatch runs from the
  * release commit, so the checkout's manifest may still be one version behind.
@@ -337,11 +346,15 @@ export async function addExpectedVersions(
     packages.map(async (packageInfo) => {
       const expected = expectedVersion ?? packageInfo.version ?? null;
       const result = { ...packageInfo, expected_version: expected };
-      if (!packageInfo.publishable || !expected) {
+      if (exclusion(packageInfo) || !expected || options.offline) {
         return result;
       }
       if (packageInfo.version === expected) {
-        result.expected_version_exists = packageInfo.manifest_version_exists;
+        result.expected_version_exists =
+          packageInfo.manifest_version_exists ??
+          (confirmedAbsent(packageInfo, packageInfo.exists_on_registry)
+            ? false
+            : undefined);
         return result;
       }
       const errors = [];
@@ -364,7 +377,12 @@ export async function addExpectedVersions(
         }
         if (state.manifest_version_exists !== undefined) {
           result.expected_version_exists = state.manifest_version_exists;
-        } else if (state.exists === false) {
+        } else if (
+          confirmedAbsent(
+            { ...state, registry: packageInfo.registry },
+            state.exists,
+          )
+        ) {
           result.expected_version_exists = false;
         }
         if (state.version_state !== undefined) {
@@ -386,6 +404,50 @@ export async function addExpectedVersions(
   );
 }
 
+// Job ids can be replaced by display names or prefixed by a reusable caller.
+function matchingRelease(item, release) {
+  if (release?.workflow && release.workflow !== item.workflow) {
+    return null;
+  }
+  if (!release || !release.jobs?.length) {
+    return release;
+  }
+  const names = [
+    ...(item.workflow_jobs ?? []),
+    ...(item.workflow_job_names ?? []),
+  ].map((name) => name.toLowerCase());
+  const matching = release.jobs.filter((job) => {
+    const actual = job.name?.toLowerCase().split(" / ");
+    return (
+      actual &&
+      names.some((name) => {
+        const path = name.split(" / ");
+        return (
+          path.length === actual.length &&
+          path.every(
+            (part, index) =>
+              actual[index] === part || actual[index].startsWith(`${part} (`),
+          )
+        );
+      })
+    );
+  });
+  const failed = matching.some((j) => FAILED_CONCLUSIONS.has(j.conclusion));
+  const succeeded = matching.some((j) => j.conclusion === "success");
+  return {
+    ...release,
+    state: failed
+      ? "failed"
+      : succeeded
+        ? "succeeded"
+        : matching.some((j) => j.status !== "completed")
+          ? "running"
+          : "unknown",
+    wait_timeout:
+      release.wait_timeout && matching.some((j) => j.status !== "completed"),
+  };
+}
+
 const ACTIONS = {
   published: "none",
   pending: "wait for the release workflow to finish",
@@ -400,18 +462,29 @@ const ACTIONS = {
 /** Combine registry evidence with the release that should have produced it. */
 export function packageStatuses(packages, release) {
   return packages.map((packageInfo) => {
+    const related = matchingRelease(packageInfo, release);
+    const reason = exclusion(packageInfo);
     const expected =
       packageInfo.expected_version ?? packageInfo.version ?? null;
     let state;
     if (!packageInfo.publishable) {
       state = "not-publishable";
+    } else if (reason) {
+      state = "excluded";
+    } else if (!expected || packageInfo.expected_version_exists === undefined) {
+      state = "unknown";
     } else if (packageInfo.expected_version_exists === true) {
       state = "published";
-    } else if (release?.state === "running" || release?.wait_timeout) {
+    } else if (related?.state === "running" || related?.wait_timeout) {
       state = "pending";
-    } else if (release?.state === "failed") {
+    } else if (
+      packageInfo.publish_operation === "stage" &&
+      related?.state === "succeeded"
+    ) {
+      state = "staged";
+    } else if (related?.state === "failed" && related.jobs?.length) {
       state = "failed";
-    } else if (release?.state === "succeeded") {
+    } else if (related?.state === "succeeded") {
       state = "missing";
     } else if (packageInfo.expected_version_exists === false) {
       state = "not-published";
@@ -422,7 +495,34 @@ export function packageStatuses(packages, release) {
       ...packageInfo,
       expected_version: expected,
       state,
-      action: ACTIONS[state],
+      action:
+        state === "excluded"
+          ? reason
+          : state === "staged"
+            ? "check staging and approve public release"
+            : ACTIONS[state],
+      readiness: readiness(packageInfo),
+      workflow_intent: {
+        workflow: packageInfo.workflow ?? null,
+        policy: packageInfo.publishing_policy ?? null,
+        operation: packageInfo.publish_operation ?? "direct",
+      },
+      registry_settings: {
+        verified: packageInfo.publisher_settings_verified ?? null,
+        source:
+          packageInfo.publisher_settings_reason ===
+          "recently confirmed npm publisher"
+            ? "receipt"
+            : packageInfo.configured_publishers
+              ? "live"
+              : "unknown",
+      },
+      release_evidence: {
+        workflow: related?.workflow ?? null,
+        job_state: related?.state ?? "unknown",
+        trusted: packageInfo.trusted_publishing ?? null,
+        version_exists: packageInfo.expected_version_exists ?? null,
+      },
     };
   });
 }
@@ -432,9 +532,6 @@ export function selectStatusWorkflow(
   inspection,
   packages = inspection.packages,
 ) {
-  if (inspection.repository.release_workflow) {
-    return inspection.repository.release_workflow;
-  }
   const workflows = new Set(
     packages
       .filter((packageInfo) => packageInfo.publishable && packageInfo.workflow)
@@ -470,6 +567,11 @@ export function summarizeReports(reports) {
     ]) {
       summary[key] += report.summary[key] ?? 0;
     }
+    for (const state of ["excluded", "staged"]) {
+      if (report.summary[state]) {
+        summary[state] = (summary[state] ?? 0) + report.summary[state];
+      }
+    }
     summary.total += report.summary.total;
     summary.publishable += report.summary.publishable;
     summary.ok &&= report.summary.ok;
@@ -482,7 +584,7 @@ export function summarizeStatus(packages) {
   for (const packageInfo of packages) {
     counts[packageInfo.state] = (counts[packageInfo.state] ?? 0) + 1;
   }
-  const publishable = packages.filter((item) => item.publishable);
+  const publishable = packages.filter((item) => !exclusion(item));
   return {
     ...counts,
     total: packages.length,
@@ -517,34 +619,35 @@ function packageLine(packageInfo, verbose) {
   if (packageInfo.publishing_policy) {
     lines.push(`  authentication: ${packageInfo.publishing_policy}`);
   }
+  if (packageInfo.trusted_publishing === true) {
+    lines.push("  latest release: trusted publishing observed");
+  }
   if (
-    ["npm", "crates-io"].includes(packageInfo.registry) &&
-    packageInfo.exists_on_registry &&
-    (packageInfo.registry === "crates-io" ||
-      packageInfo.configured_publishers ||
-      packageInfo.publisher_settings_reason)
+    packageInfo.publisher_settings_verified &&
+    packageInfo.configured_publishers
   ) {
-    const reason = packageInfo.publisher_settings_reason;
-    const hint =
-      reason && !reason.startsWith("publisher settings require")
-        ? reason
-        : "use --verify-publishers with a signed-in profile";
-    const state = packageInfo.publisher_settings_verified
-      ? packageInfo.trusted_publishing
-        ? "configured and exercised"
-        : "configured, not yet exercised by a release"
-      : packageInfo.configured_publishers
-        ? "requested publisher not configured"
-        : packageInfo.trusted_publishing
-          ? `latest release verified, settings unknown (${hint})`
-          : `settings unknown (${hint})`;
-    lines.push(`  trusted publishing: ${state}`);
-  } else if (packageInfo.trusted_publishing !== undefined) {
     lines.push(
-      `  trusted publishing: ${
-        packageInfo.trusted_publishing ? "verified" : "not verified"
-      }`,
+      packageInfo.registry_settings?.source === "receipt"
+        ? "  publisher recorded in a recent receipt"
+        : packageInfo.trusted_publishing === false
+          ? "  publisher configured, not yet exercised"
+          : "  publisher settings match",
     );
+  }
+  if (packageInfo.configured_publishers?.length === 0) {
+    lines.push("  requested publisher not configured");
+  }
+  if (packageInfo.readiness) {
+    const { state, workflow, action } = packageInfo.readiness;
+    lines.push(
+      `  publisher readiness: ${state} (${workflow ?? "unknown workflow"})`,
+    );
+    if (action !== "none") {
+      lines.push(`  publisher next: ${action}`);
+    }
+  }
+  if (packageInfo.publisher_settings_reason) {
+    lines.push(`  settings: ${packageInfo.publisher_settings_reason}`);
   }
   if (packageInfo.registry_state_reason) {
     lines.push(`  registry state: ${packageInfo.registry_state_reason}`);
@@ -577,69 +680,72 @@ export function renderStatusText(report, options = {}) {
   if (repository.root && repository.name) {
     lines.push(`  ${repository.root}`);
   }
-  const release = report.release;
-  if (release.workflow) {
-    lines.push(
-      `Release: ${release.workflow}${
-        release.default_branch
-          ? ` (default branch ${release.default_branch})`
-          : ""
-      }`,
-    );
-  }
-  if (release.error) {
-    lines.push(`  error: ${release.error}`);
-  }
-  if (release.run) {
-    const run = release.run;
-    const where = run.head_branch ? ` on ${run.head_branch}` : "";
-    lines.push(
-      `  run ${run.id}: ${run.status}${
-        run.conclusion ? ` (${run.conclusion})` : ""
-      }${where}`,
-    );
-    if (run.url) {
-      lines.push(`  ${run.url}`);
-    }
-    if (release.active_jobs.length) {
+  for (const release of report.releases?.length
+    ? report.releases
+    : [report.release]) {
+    if (release.workflow) {
       lines.push(
-        `  active jobs: ${release.active_jobs
-          .map((job) => `${job.name} (${job.status})`)
-          .join(", ")}`,
+        `Release: ${release.workflow}${
+          release.default_branch
+            ? ` (default branch ${release.default_branch})`
+            : ""
+        }`,
       );
     }
-    if (release.failed_jobs.length) {
+    if (release.error) {
+      lines.push(`  error: ${release.error}`);
+    }
+    if (release.run) {
+      const run = release.run;
+      const where = run.head_branch ? ` on ${run.head_branch}` : "";
       lines.push(
-        `  failed jobs: ${release.failed_jobs
-          .map((job) => {
-            const steps = job.failed_steps.length
-              ? `: ${job.failed_steps.join(", ")}`
-              : "";
-            return `${job.name}${steps}`;
-          })
-          .join(", ")}`,
+        `  run ${run.id}: ${run.status}${
+          run.conclusion ? ` (${run.conclusion})` : ""
+        }${where}`,
       );
-    }
-    if (release.publish_failure) {
-      lines.push("  publish failure: yes");
-    }
-    lines.push(
-      `  jobs: ${release.completed_job_count}/${release.job_count} completed`,
-    );
-    if (options.verbose) {
-      for (const job of release.jobs) {
+      if (run.url) {
+        lines.push(`  ${run.url}`);
+      }
+      if (release.active_jobs.length) {
         lines.push(
-          `    - ${job.name}: ${job.status}${
-            job.conclusion ? ` (${job.conclusion})` : ""
-          }`,
+          `  active jobs: ${release.active_jobs
+            .map((job) => `${job.name} (${job.status})`)
+            .join(", ")}`,
         );
       }
+      if (release.failed_jobs.length) {
+        lines.push(
+          `  failed jobs: ${release.failed_jobs
+            .map((job) => {
+              const steps = job.failed_steps.length
+                ? `: ${job.failed_steps.join(", ")}`
+                : "";
+              return `${job.name}${steps}`;
+            })
+            .join(", ")}`,
+        );
+      }
+      if (release.publish_failure) {
+        lines.push("  publish failure: yes");
+      }
+      lines.push(
+        `  jobs: ${release.completed_job_count}/${release.job_count} completed`,
+      );
+      if (options.verbose) {
+        for (const job of release.jobs) {
+          lines.push(
+            `    - ${job.name}: ${job.status}${
+              job.conclusion ? ` (${job.conclusion})` : ""
+            }`,
+          );
+        }
+      }
+    } else if (release.state === "missing") {
+      lines.push("  no release run found yet");
     }
-  } else if (release.state === "missing") {
-    lines.push("  no release run found yet");
-  }
-  if (release.wait_timeout) {
-    lines.push("  wait timed out before the release finished");
+    if (release.wait_timeout) {
+      lines.push("  wait timed out before the release finished");
+    }
   }
   lines.push("Packages:");
   if (!report.packages.length) {
@@ -656,6 +762,8 @@ export function renderStatusText(report, options = {}) {
     "failed",
     "not-published",
     "unknown",
+    "excluded",
+    "staged",
   ]
     .filter((state) => summary[state])
     .map((state) => `${summary[state]} ${state}`);
@@ -676,14 +784,25 @@ export async function buildStatusReport(inspection, options = {}) {
       (!options.package || packageInfo.name === options.package),
   );
   const release = options.release ?? { state: "unavailable" };
-  const packages = options.expectedVersions
-    ? await addExpectedVersions(
-        filtered,
-        release.version,
-        options.probeOptions ?? {},
-      )
-    : filtered;
-  const statuses = packageStatuses(packages, release);
+  const statuses = await Promise.all(
+    filtered.map(async (item) => {
+      const current =
+        options.releases?.find(
+          (r) => r.workflow === (options.workflow ?? item.workflow),
+        ) ?? (options.releases ? null : release);
+      const packages = options.expectedVersions
+        ? await addExpectedVersions(
+            [item],
+            item.version_source === "--container-tag" ||
+              (current?.workflow && current.workflow !== item.workflow)
+              ? undefined
+              : current?.version,
+            options.probeOptions ?? {},
+          )
+        : [item];
+      return packageStatuses(packages, current)[0];
+    }),
+  );
   return {
     schema_version: 1,
     repository: {
@@ -691,6 +810,8 @@ export async function buildStatusReport(inspection, options = {}) {
       name: repositorySlug(inspection.repository),
     },
     release,
+    ...(options.releases ? { releases: options.releases } : {}),
+    readiness: summarizeReadiness(statuses),
     packages: statuses,
     summary: summarizeStatus(statuses),
   };

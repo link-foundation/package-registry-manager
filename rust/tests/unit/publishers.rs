@@ -660,3 +660,87 @@ fn default_plans_follow_publishers_in_a_mixed_monorepo() {
         .workflow
         .is_none());
 }
+
+#[test]
+fn staged_grants_follow_package_scripts_in_reusable_workflows() {
+    let root = repository(&[
+        ("package.json",r#"{"name":"staged","scripts":{"ship":"npm stage publish"}}"#),
+        (".github/workflows/release.yml","jobs:\n  call:\n    permissions: {id-token: write}\n    uses: ./.github/workflows/publish.yml\n"),
+        (".github/workflows/publish.yml","on: workflow_call\njobs:\n  upload:\n    steps:\n      - run: npm run ship\n      - run: npm publish --dry-run\n"),
+    ]);
+    let inspection = inspect_repository(root.path()).unwrap();
+    let package = &inspection.packages[0];
+    assert_eq!(package.workflow.as_deref(), Some("release.yml"));
+    assert_eq!(package.audit["publish_operation"], "stage");
+}
+
+#[test]
+fn swift_export_matches_the_root_and_explicit_destination_only() {
+    let root=repository(&[
+        ("Package.swift",r#"let package = Package(name: "UI", products: [.library(name: "UI", targets: ["Core"])])"#),
+        ("native/Parser/Package.swift",r#"let package = Package(name: "Parser", products: [.library(name: "Parser", targets: ["Core"])])"#),
+        ("other/Package.swift",r#"let package = Package(name: "Other", products: [.library(name: "Other", targets: ["Core"])])"#),
+        ("scripts/publish-swift.py","PARSER_PATH = 'native/Parser'\nPARSER_REPOSITORY = 'org/parser'\nrun('git','tag',version)\nrun('git','push',repo)"),
+        (".github/workflows/swift.yml","jobs:\n  release:\n    steps:\n      - run: python3 -B scripts/publish-swift.py publish\n  check:\n    steps:\n      - run: python3 -B scripts/publish-swift.py verify-published\n"),
+    ]);
+    let inspection = inspect_repository(root.path()).unwrap();
+    let matched = inspection
+        .packages
+        .iter()
+        .filter(|p| p.workflow.as_deref() == Some("swift.yml"))
+        .collect::<Vec<_>>();
+    assert_eq!(matched.len(), 2);
+    let parser = matched.iter().find(|p| p.name == "Parser").unwrap();
+    assert_eq!(parser.audit["distribution_repository"], "org/parser");
+    assert_eq!(parser.workflow_jobs, ["release"]);
+}
+
+#[test]
+fn separate_native_and_managed_nuget_artifacts() {
+    let root = repository(&[
+        ("csharp/Interfaces/Interfaces.csproj", "<PackageId>Platform.Interfaces</PackageId>"),
+        ("cpp/Interfaces/Native.nuspec", "<package><metadata><id>Platform.Interfaces.TemplateLibrary</id><version>0.4.1</version></metadata></package>"),
+        (".github/scripts/push.sh", "dotnet nuget push \"$1\""),
+        (".github/workflows/csharp.yml", "defaults:\n  run:\n    working-directory: csharp\njobs:\n  ship:\n    steps:\n      - run: dotnet pack Interfaces/Interfaces.csproj\n      - run: ../.github/scripts/push.sh dist/*.nupkg\n"),
+        (".github/workflows/deploy-cpp.yml", "jobs:\n  ship:\n    steps:\n      - run: .github/scripts/push.sh \"$RUNNER_TEMP/cpp-nuget\"/*.nupkg\n"),
+    ]);
+    let report = inspect_repository(root.path()).unwrap();
+    assert_eq!(report.packages.len(), 2);
+    for (name, file) in [
+        ("Platform.Interfaces", "csharp.yml"),
+        ("Platform.Interfaces.TemplateLibrary", "deploy-cpp.yml"),
+    ] {
+        let item = report.packages.iter().find(|p| p.name == name).unwrap();
+        assert_eq!(item.workflow.as_deref(), Some(file));
+    }
+}
+
+#[test]
+fn bindings_publish_through_caller_even_with_pull_request_checks() {
+    let root = repository(&[
+        ("bindings/js/package.json", r#"{"name":"links-fs"}"#),
+        (".github/workflows/release.yml", "jobs:\n  bindings:\n    uses: ./.github/workflows/bindings.yml\n"),
+        (".github/workflows/bindings.yml", "on:\n  pull_request:\n  workflow_call:\njobs:\n  ship:\n    if: inputs.version != ''\n    steps:\n      - run: | # audit exception\n          npm publish dist/links-fs-$VERSION.tgz\n"),
+    ]);
+    let report = inspect_repository(root.path()).unwrap();
+    assert_eq!(report.packages[0].workflow.as_deref(), Some("release.yml"));
+}
+
+#[test]
+fn nuget_artifact_version_must_not_match_a_dotted_sibling() {
+    let root = repository(&[
+        ("csharp/Platform.Memory/Platform.Memory.csproj", "<PackageId>Platform.Memory</PackageId>"),
+        ("cpp/Platform.Memory/Platform.Memory.TemplateLibrary.nuspec", "<package><metadata><id>Platform.Memory.TemplateLibrary</id><version>0.9.0</version></metadata></package>"),
+        (".github/actions/publish-nuget/action.yml", "runs:\n  using: composite\n  steps:\n    - run: dotnet nuget push \"${{ inputs.package }}\"\n"),
+        (".github/workflows/csharp.yml", "jobs:\n  ship:\n    steps:\n      - uses: $/.github/actions/publish-nuget\n        with:\n          package: dist/Platform.Memory.${{ needs.pack.outputs.version }}.nupkg\n"),
+        (".github/workflows/deploy-cpp.yml", "jobs:\n  build:\n    steps:\n      - run: unzip -t dist/Platform.Memory.TemplateLibrary.$VERSION.nupkg\n  ship:\n    steps:\n      - uses: $/.github/actions/publish-nuget\n        with:\n          package: dist/*.nupkg\n"),
+    ]);
+    let report = inspect_repository(root.path()).unwrap();
+    for (name, file) in [
+        ("Platform.Memory", "csharp.yml"),
+        ("Platform.Memory.TemplateLibrary", "deploy-cpp.yml"),
+    ] {
+        let item = report.packages.iter().find(|p| p.name == name).unwrap();
+        assert_eq!(item.workflow.as_deref(), Some(file));
+    }
+}

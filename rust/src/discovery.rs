@@ -68,7 +68,10 @@ pub fn inspect_repository_recovering(
             || !path.with_file_name("pyproject.toml").is_file()
     });
 
-    let workflows = read_workflows(&root)?;
+    let mut workflows = read_workflows(&root)?;
+    for workflow in &mut workflows {
+        crate::publishers::evidence::expand(&root, workflow);
+    }
     let ignore = read_ignore_list(&root)?;
     let config = crate::audit_config::read(&root)?;
     let mut skipped = Vec::new();
@@ -189,7 +192,7 @@ pub fn inspect_repository_recovering(
                 let scoped = crate::package_coverage::package_workflows(&workflows, &scoped);
                 let publisher = detect_publisher(&root, &scoped, item.registry);
                 let publishers = BTreeMap::from([(item.registry, publisher)]);
-                with_publisher(item, &workflows, &publishers)
+                with_publisher(&root, item, &workflows, &publishers)
             } else if match_directories || item.registry == Registry::Npm {
                 let scoped = crate::package_coverage::scoped_workflows(
                     &workflows,
@@ -199,9 +202,9 @@ pub fn inspect_repository_recovering(
                 );
                 let publisher = detect_publisher(&root, &scoped, item.registry);
                 let publishers = BTreeMap::from([(item.registry, publisher)]);
-                with_publisher(item, &workflows, &publishers)
+                with_publisher(&root, item, &workflows, &publishers)
             } else {
-                with_publisher(item, &workflows, &publishers)
+                with_publisher(&root, item, &workflows, &publishers)
             }
         })
         .collect::<Vec<_>>();
@@ -242,6 +245,7 @@ pub fn inspect_repository_recovering(
             format!(".github/workflows/{workflow}"),
         );
         packages.push(with_publisher(
+            &root,
             package,
             &workflows,
             &BTreeMap::from([(Registry::ChromeWebStore, chrome)]),
@@ -377,6 +381,7 @@ fn canonical_composer(parsed: &mut [Package]) {
 }
 
 fn with_publisher(
+    root: &Path,
     mut item: Package,
     workflows: &[Workflow],
     publishers: &BTreeMap<Registry, Publisher>,
@@ -389,6 +394,7 @@ fn with_publisher(
     // Reusable workflows publish under the caller's identity; the callee
     // jobs are kept so setup and recovery act on the actual publishing job.
     item.workflow_callees.clone_from(&publisher.callees);
+    crate::publishers::evidence::operation(root, &mut item, workflows);
     item.authentication_gate.clone_from(&publisher.gate);
     item.environment.clone_from(&publisher.environment);
     if publisher.candidates.len() > 1 {
@@ -480,7 +486,7 @@ fn is_manifest(path: &Path) -> bool {
             | "vcpkg.json"
     ) || matches!(
         path.extension().and_then(|extension| extension.to_str()),
-        Some("csproj" | "fsproj" | "vbproj" | "gemspec")
+        Some("csproj" | "fsproj" | "vbproj" | "nuspec" | "gemspec")
     )
 }
 
@@ -565,6 +571,17 @@ fn parse_manifest(path: &Path, root: &Path, config: &JsonValue) -> Result<Option
             )))
         }
         "composer.json" => parse_composer(contents, relative),
+        _ if path.extension().is_some_and(|ext| ext == "nuspec") => {
+            let id = xml_tag(contents, "id").filter(|id| {
+                id.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
+            });
+            let version = xml_tag(contents, "version")
+                .filter(|v| v.starts_with(|c: char| c.is_ascii_digit()));
+            Ok(id
+                .zip(version)
+                .map(|(name, value)| Package::new(Registry::NuGet, name, Some(value), relative)))
+        }
         _ if matches!(
             path.extension().and_then(|extension| extension.to_str()),
             Some("csproj" | "fsproj" | "vbproj")
@@ -687,6 +704,18 @@ fn parse_dotnet(contents: &str, path: &Path, manifest: String) -> Package {
         dotnet_version(contents),
         manifest,
     );
+    if xml_tag(contents, "IsTestProject").is_some_and(|v| v.eq_ignore_ascii_case("true"))
+        || (xml_tag(contents, "OutputType")
+            .is_some_and(|v| v.eq_ignore_ascii_case("exe") || v.eq_ignore_ascii_case("winexe"))
+            && xml_tag(contents, "PackageId").is_none()
+            && !xml_tag(contents, "IsPackable").is_some_and(|v| v.eq_ignore_ascii_case("true")))
+    {
+        item.publishable = false;
+        item.audit.insert(
+            "discovery_skip".into(),
+            "executable or test project without explicit package intent".into(),
+        );
+    }
     if xml_tag(contents, "IsPackable").is_some_and(|value| value.eq_ignore_ascii_case("false")) {
         item.publishable = false;
         item.audit.insert(

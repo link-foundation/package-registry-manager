@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { cp } from "node:fs/promises";
 import path from "node:path";
 
@@ -194,7 +195,15 @@ export async function maximizeWindow(page) {
  * `evaluate`, `close`, and, for a launched profile, `clearCookies(domains)`.
  */
 export async function connectAutomation(
-  { browser, profile, verbose = false, domains = [], headless = false },
+  {
+    browser,
+    profile,
+    verbose = false,
+    domains = [],
+    headless = false,
+    passive = false,
+    existingOnly = false,
+  },
   dependencies = {},
 ) {
   if (browser.keepOpen) {
@@ -205,6 +214,13 @@ export async function connectAutomation(
       throw new Error("--keep-browser-open needs a dedicated Chromium profile");
     }
     headless = false;
+  }
+  if (
+    existingOnly &&
+    (browser.attach ||
+      findBrowserSource(browser.channel)?.controlProtocol === "bidi")
+  ) {
+    return;
   }
   if (browser.attach?.mode === "extension") {
     return connectExtension();
@@ -231,6 +247,9 @@ export async function connectAutomation(
       options.remoteDebuggingPort,
     );
   }
+  if (existingOnly && !endpoint) {
+    return undefined;
+  }
   const connection = endpoint
     ? await (dependencies.connectBrowser ?? connectBrowser)({
         engine: "playwright",
@@ -256,7 +275,7 @@ export async function connectAutomation(
   const close = () =>
     (closing ??= (async () => {
       if (endpoint || browser.keepOpen) {
-        if (page && !page.isClosed?.()) {
+        if (!passive && page && !page.isClosed?.()) {
           await closeExtraPages(page);
         }
         return connection.detach({ page: page ?? undefined });
@@ -266,12 +285,62 @@ export async function connectAutomation(
         await forgetEndpoint(profile, connection.remoteDebuggingPort);
       }
     })());
+  async function newRegistryPage() {
+    if (!passive || (!endpoint && headless) || !context.newCDPSession) {
+      return context.newPage();
+    }
+    const source = context.pages().find((tab) => !tab.isClosed?.());
+    if (!source) {
+      return context.newPage();
+    }
+    // Playwright opens a foreground tab by default. Match our own target
+    // even when another page opens concurrently in this shared profile.
+    const client = await context.newCDPSession(source);
+    try {
+      const { targetInfo } = await client.send("Target.getTargetInfo");
+      const url = `about:blank#prm-${randomUUID()}`;
+      await client.send("Target.createTarget", {
+        url,
+        background: true,
+        browserContextId: targetInfo.browserContextId,
+      });
+      const matches = (tab) => tab.url() === url;
+      return (
+        context.pages().find(matches) ??
+        context.waitForEvent("page", { predicate: matches, timeout: 10000 })
+      );
+    } finally {
+      await client.detach();
+    }
+  }
+  async function selectOrigin(url) {
+    const origin = new URL(url).origin;
+    const existing = context
+      .pages()
+      .find((tab) => !tab.isClosed?.() && tab.url()?.startsWith(`${origin}/`));
+    if (existing) {
+      page = existing;
+    } else if (
+      (endpoint && page === connection.page) ||
+      page?.isClosed?.() ||
+      page?.url()?.startsWith("https://")
+    ) {
+      page = await newRegistryPage();
+    }
+  }
+  let focused = false;
   try {
-    await selectRealPage();
+    if (passive && domains.length) {
+      await selectOrigin(`https://${domains[0]}/`);
+    } else {
+      await selectRealPage();
+    }
     if (endpoint) {
-      page = await reuseNpmPage(page);
-      // A dedicated profile may keep tabs from an interrupted run; leave one.
-      await closeExtraPages(page);
+      if (!passive) {
+        page = await reuseNpmPage(page);
+        // A dedicated profile may keep tabs from an interrupted run; leave one.
+        await closeExtraPages(page);
+      }
     } else {
       if (!browser.attach) {
         await rememberEndpoint(profile, connection.remoteDebuggingPort).catch(
@@ -284,25 +353,36 @@ export async function connectAutomation(
           },
         );
       }
-      await closeExtraPages(page);
+      if (!passive) {
+        await closeExtraPages(page);
+      }
     }
   } catch (error) {
-    await closeExtraPages(page).catch(() => {});
+    if (!passive) {
+      await closeExtraPages(page).catch(() => {});
+    }
     await close();
     throw error;
   }
-  if (!headless) {
+  if (!passive && !headless) {
     await maximizeWindow(page).catch(() => {});
   }
   return {
-    headless,
+    headless: headless && !endpoint,
+    selectOrigin,
+    async focus() {
+      if (!focused) {
+        await page.bringToFront?.();
+        focused = true;
+      }
+    },
     reused: Boolean(endpoint),
     async goto(url) {
       if (url === "about:blank") {
         throw new Error("A real target URL is required");
       }
       if (!page || page.isClosed?.()) {
-        page = await context.newPage();
+        page = await newRegistryPage();
       }
       try {
         return await page.goto(url);
@@ -339,6 +419,11 @@ export async function connectAutomation(
     async closePage() {
       const previous = page;
       if (!previous) {
+        return;
+      }
+      if (passive) {
+        await previous.close();
+        page = null;
         return;
       }
       // A retry can race a blank popup. Keep one real tab alive before

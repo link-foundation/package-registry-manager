@@ -245,6 +245,20 @@ release that used it. With no authenticated settings, current configuration
 remains unknown. Setup checks for an exact match before sending a request
 to attach trust and confirms the result by reading settings again.
 
+For JavaScript `status`, use `--require-ready` to check automatic publishing
+independently of `--require-published`, which checks the expected release.
+Use both to require both conditions. An unavailable setting, historical
+provenance or a recent receipt alone cannot establish readiness. Use
+`--verify-publishers` to read signed-in PyPI and NuGet settings as well.
+For containers, `--container-tag TAG` selects the tag to check.
+
+Select targets with `--registry` and `--package` before network checks.
+Use `status --offline` on a local checkout to skip registry, browser and
+GitHub requests. Account discovery, run selection, waiting and authenticated
+verification require online access. JSON reports group runs in `releases`
+and retain the first in `release` for compatibility. Review excluded copies
+and possible name collisions separately from the release targets.
+
 For npm, sign in with `npm login`. If npm requires approval to list publishers,
 `--verify-publishers` opens the approval link through the setup browser.
 A successful `npm trust github` also records the public repository, workflow

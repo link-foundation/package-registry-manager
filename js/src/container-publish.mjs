@@ -84,7 +84,8 @@ export function containerStep(pkg, options = {}) {
         ? "oidc"
         : options.dockerAvailable
           ? "local"
-          : pkg.trusted_publishing && /^oidc/.test(pkg.publishing_policy ?? "")
+          : (pkg.workflow_oidc ?? pkg.trusted_publishing) &&
+              /^oidc/.test(pkg.publishing_policy ?? "")
             ? "oidc"
             : "web"
       : requested;

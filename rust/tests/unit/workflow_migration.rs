@@ -279,5 +279,5 @@ fn migration_preserves_already_converted_jobs_and_flags_variable_gated_auth() {
         }],
         Registry::CratesIo,
     );
-    assert_eq!(policy, "token-only");
+    assert_eq!(policy, "variable-gated-oidc-with-token-fallback");
 }

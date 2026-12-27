@@ -60,6 +60,8 @@ function buildPlan(inspection, packageInfo, options) {
     )
   ) {
     reason = "manifest repository mismatch";
+  } else if (packageInfo.registry_identity) {
+    reason = packageInfo.registry_identity;
   } else if (
     packageInfo.template_manifest ||
     /^(my-package|my_package|.*-ai-driven-development-pipeline-template)$/i.test(
@@ -525,7 +527,8 @@ function versionPlanMode(packageInfo) {
 function setupMode(packageInfo) {
   if (
     packageInfo.repository_mismatches?.length ||
-    packageInfo.publisher_settings_verified === false
+    (packageInfo.publisher_settings_verified === false &&
+      packageInfo.configured_publishers?.length !== 0)
   ) {
     return "repair";
   }
@@ -535,7 +538,8 @@ function setupMode(packageInfo) {
   if (packageInfo.exists_on_registry !== true) {
     return null;
   }
-  return packageInfo.trusted_publishing === true ||
+  return (packageInfo.trusted_publishing === true &&
+    !packageInfo.configured_publishers) ||
     packageInfo.publisher_settings_verified === true
     ? "complete"
     : "attach";

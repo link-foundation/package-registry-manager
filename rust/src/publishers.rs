@@ -1,6 +1,7 @@
 //! Job-aware detection of the workflow that publishes to a registry, so the
 //! trusted publisher names the workflow file CI actually publishes from.
 
+pub(crate) mod evidence;
 mod script_wrappers;
 
 use std::collections::BTreeMap;
@@ -87,13 +88,12 @@ static TRAILING_COMMENT: LazyLock<Regex> = LazyLock::new(|| regex(r"\s+#.*$"));
 
 static RUBYGEMS_JOB: LazyLock<Regex> =
     LazyLock::new(|| regex(r"\bgem\s+push\b|rubygems/release-gem"));
-static NUGET_JOB: LazyLock<Regex> = LazyLock::new(|| {
-    regex(r"\bdotnet\s+nuget\s+push\b|PRM_NUGET_OIDC|\bnuget\s+push\b|(?i:NuGet/login@)")
-});
+static NUGET_JOB: LazyLock<Regex> =
+    LazyLock::new(|| regex(r"\bdotnet\s+nuget\s+push\b|PRM_NUGET_OIDC|\bnuget\s+push\b"));
 static JSR_JOB: LazyLock<Regex> = LazyLock::new(|| regex(r"\b(?:deno|jsr)\s+publish\b"));
 static MAVEN_JOB: LazyLock<Regex> = LazyLock::new(|| {
     regex(
-        r"(?:\./|\b)mvnw?\s+(?:-\S+\s+)*deploy\b|(?:\./|\b)gradlew?\s+(?:-\S+\s+)*publish(?:ToMavenCentral|AndReleaseToMavenCentral|AllPublicationsTo\w+|ToSonatype)?\b",
+        r"(?:\./|\b)mvnw?\s+(?:-\S+\s+)*deploy\b|(?:\./|\b)(?:gradlew?|(?:bash\s+)?[\w./-]*gradle[\w-]*\.sh)\s+(?:-\S+\s+)*publish(?:ToMavenCentral|AndReleaseToMavenCentral|AllPublicationsTo\w+|ToSonatype)?\b",
     )
 });
 static VSCE_JOB: LazyLock<Regex> = LazyLock::new(|| regex(r"\bvsce\s+publish\b"));
@@ -267,7 +267,8 @@ pub struct TokenSecret {
 #[must_use]
 pub fn parse_workflow(contents: &str) -> ParsedWorkflow {
     let stripped = strip_comments(contents, "workflow.yml");
-    let lines = stripped
+    let resolved = evidence::permission_aliases(&stripped);
+    let lines = resolved
         .lines()
         .filter(|line| !line.trim_start().starts_with('#'))
         .map(str::to_owned)
@@ -622,7 +623,10 @@ pub(crate) fn only_called(header: &[String]) -> bool {
             trigger.split(':').next().unwrap_or_default().trim_end()
         })
         .collect::<Vec<_>>();
-    !triggers.is_empty() && triggers.iter().all(|trigger| *trigger == "workflow_call")
+    triggers.contains(&"workflow_call")
+        && triggers
+            .iter()
+            .all(|trigger| matches!(*trigger, "workflow_call" | "pull_request"))
 }
 
 static USES_PREFIX: LazyLock<Regex> =
@@ -672,7 +676,7 @@ pub fn executable_lines(lines: &[String]) -> Vec<String> {
         let Some(captures) = RUN_LINE.captures(line) else {
             continue;
         };
-        if BLOCK_SCALAR.is_match(&captures[1]) {
+        if BLOCK_SCALAR.is_match(captures[1].trim_end()) {
             block_indent = Some(
                 indent
                     + if line.trim_start().starts_with('-') {
@@ -757,7 +761,7 @@ pub fn script_references(lines: &[String]) -> Vec<String> {
 }
 
 fn working_directories<'a>(lines: impl Iterator<Item = &'a String>) -> Vec<String> {
-    let mut directories = vec![String::new()];
+    let mut directories = Vec::new();
     for line in lines {
         let Some(captures) = WORKING_DIRECTORY.captures(line) else {
             continue;
@@ -769,6 +773,9 @@ fn working_directories<'a>(lines: impl Iterator<Item = &'a String>) -> Vec<Strin
         {
             directories.push(directory.to_owned());
         }
+    }
+    if directories.is_empty() {
+        directories.push(String::new());
     }
     directories
 }

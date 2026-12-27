@@ -89,6 +89,15 @@ export function errorDetail(body) {
   return String(body?.errors?.[0]?.detail ?? "no error detail");
 }
 
+export async function ensureCratesPage(page) {
+  if (!page.url?.()?.startsWith(CRATES_IO_URL)) {
+    await page.selectOrigin?.(CRATES_IO_URL);
+    if (!page.url?.()?.startsWith(CRATES_IO_URL)) {
+      await page.goto(CRATES_IO_URL);
+    }
+  }
+}
+
 /** Reads the crates.io session of the page from `GET /api/v1/me`. */
 export async function readSession(page) {
   const { status, body } = await page.evaluate(
@@ -110,10 +119,11 @@ export async function readSession(page) {
  */
 export async function signIn(page, options = {}) {
   const log = options.log ?? console.log;
-  await page.goto(CRATES_IO_URL);
+  await ensureCratesPage(page);
   let session = await readSession(page);
   const signedInBefore = session.signedIn;
   if (!session.signedIn) {
+    await page.focus?.();
     log(
       "  Not signed in to crates.io; finish the GitHub sign-in in the automated browser.",
     );
@@ -433,7 +443,7 @@ export async function runCratesApiStep(session, step) {
   let page = await session.automatedPage(undefined, false, true);
   switch (step.id) {
     case "crates-sign-in": {
-      await page.goto(CRATES_IO_URL);
+      await ensureCratesPage(page);
       const saved = options.reads?.get(page) ?? (await readSession(page));
       if (saved.signedIn && saved.emailVerified) {
         options.reads?.set(page, saved);

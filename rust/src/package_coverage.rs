@@ -96,7 +96,11 @@ fn names_package(package: &Package, text: &str, cwd: &str) -> bool {
         package.manifest.get(cwd.len() + 1..).unwrap_or_default()
     };
     let before = |c: char| c.is_ascii_alphanumeric() || c == '_' || matches!(c, '.' | '/' | '-');
-    let after = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-';
+    let after = |c: char| {
+        c.is_ascii_alphanumeric()
+            || matches!(c, '_' | '-')
+            || (package.registry == Registry::NuGet && c == '.')
+    };
     [package.name.as_str(), relative]
         .into_iter()
         .filter(|token| !token.is_empty())
@@ -176,6 +180,41 @@ pub fn package_workflows(workflows: &[Workflow], package: &Package) -> Vec<Workf
     scoped_workflows(workflows, package, true, &NpmCoverage::default())
 }
 
+// Pack and push may live in separate jobs. A dotted sibling's name is
+// not a version suffix, even if the artifact ends with a version variable.
+fn has_nuget_artifact(workflow: &Workflow, package: &Package) -> bool {
+    if package.registry != Registry::NuGet || package.name.is_empty() {
+        return false;
+    }
+    let suffix = crate::publishers::regex(
+        r"^[.](?:(?:\d+(?:[.]\d+){0,3}(?:[-+][\w.+-]+)?|[$][\w]+|[$][{][^}\r\n]+[}]{1,2}|[*])[.])?nupkg\b",
+    );
+    let contents = workflow.contents.to_ascii_lowercase();
+    let id = package.name.to_ascii_lowercase();
+    contents.match_indices(&id).any(|(start, _)| {
+        !contents[..start]
+            .chars()
+            .next_back()
+            .is_some_and(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
+            && suffix.is_match(&contents[start + id.len()..])
+    })
+}
+
+fn packs_project(blocks: &[Vec<String>], fallback: &str, package: &Package) -> bool {
+    if package.registry != Registry::NuGet {
+        return false;
+    }
+    let pack = crate::publishers::regex(r#"\bdotnet\s+pack\s+["']?([\w./-]+\.(?:cs|fs|vb)proj)\b"#);
+    blocks.iter().any(|block| {
+        let cwd = working(block);
+        let base = Path::new(cwd.as_deref().unwrap_or(fallback).trim_start_matches("./"));
+        executable_lines(block).iter().any(|line| {
+            pack.captures(line)
+                .is_some_and(|project| base.join(&project[1]) == Path::new(&package.manifest))
+        })
+    })
+}
+
 pub(crate) fn scoped_workflows(
     workflows: &[Workflow],
     package: &Package,
@@ -188,6 +227,7 @@ pub(crate) fn scoped_workflows(
     workflows
         .iter()
         .map(|workflow| {
+            let artifact_matches = has_nuget_artifact(workflow, package);
             let parsed = parse_workflow(&workflow.contents);
             let jobs = parsed
                 .jobs
@@ -224,6 +264,7 @@ pub(crate) fn scoped_workflows(
                     let fallback = working(prefix)
                         .or_else(|| working(&parsed.header))
                         .unwrap_or_else(|| ".".into());
+                    let project_matches = packs_project(&blocks, &fallback, package);
                     let matching: Vec<bool> = blocks
                         .iter()
                         .map(|block| {
@@ -254,6 +295,29 @@ pub(crate) fn scoped_workflows(
                                 {
                                     return npm.members.contains(directory);
                                 }
+                            }
+                            if project_matches
+                                || artifact_matches
+                                || (package.registry == Registry::NuGet
+                                    && directory != "."
+                                    && Path::new(&package.manifest)
+                                        .extension()
+                                        .is_some_and(|ext| ext == "nuspec")
+                                    && text.contains(&format!(
+                                        "/{}-nuget",
+                                        directory.split('/').next().unwrap_or_default()
+                                    ))
+                                    && text.contains(".nupkg"))
+                            {
+                                return true;
+                            }
+                            if package.registry == Registry::CratesIo
+                                && text.contains(&format!(
+                                    "--rust-root {}",
+                                    directory.split('/').next().unwrap_or_default()
+                                ))
+                            {
+                                return true;
                             }
                             if !match_directories {
                                 return true;

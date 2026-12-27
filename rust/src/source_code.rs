@@ -57,7 +57,7 @@ pub fn command_position(prefix: &str) -> bool {
     static PATTERNS: std::sync::LazyLock<Vec<Regex>> = std::sync::LazyLock::new(|| {
         [
         r"^(?:(?:if|elif|then|else|do|while|until|!|npx|bunx|exec|sudo|env|time|command|pnpm\s+exec|yarn|\w+=\S*)\s+)*$",
-        r"(?:\$|shell)\s*`\s*$",
+        r"(?:\$|shell)(?:\([^;]*\))?\s*`\s*$",
         r"^(?:export\s+)?\w+=`\s*$",
         r"\$\(\s*$",
         r#"(?:exec(?:Sync)?|spawn(?:Sync)?|run(?:_command)?|system|check_call|check_output|Popen)\s*\(\s*["'`]\s*$"#,

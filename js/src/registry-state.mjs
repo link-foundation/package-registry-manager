@@ -1,3 +1,5 @@
+import { checkGate, exclusion } from "./readiness.mjs";
+import { readWorkflows } from "./workflows.mjs";
 import { npmSettings } from "./npm-settings.mjs";
 import {
   distributionState,
@@ -14,6 +16,7 @@ import {
   publisherIdentities,
   verifyPublisherSettings,
   resolveRepository,
+  repositorySlug,
 } from "./repository-identity.mjs";
 
 export { getJson, USER_AGENT } from "./request-policy.mjs";
@@ -120,8 +123,9 @@ export function npmName(name) {
 export async function probeRegistryState(inspection, options = {}) {
   options = { probeReads: new Map(), ...options };
   const probed = structuredClone(inspection);
-  let npmAccount;
+  let npmAccount, checkout;
   await resolveRepository(probed, options);
+  options.slug = repositorySlug(probed.repository);
   await inspectManifestRepositories(probed);
   await Promise.all(
     probed.packages.map(async (packageInfo) => {
@@ -129,6 +133,14 @@ export async function probeRegistryState(inspection, options = {}) {
         return;
       }
       try {
+        if (
+          options.statusOnly &&
+          options.containerTag &&
+          ["docker-hub", "ghcr"].includes(packageInfo.registry)
+        ) {
+          packageInfo.version = options.containerTag;
+          packageInfo.version_source = "--container-tag";
+        }
         const state = await probePackage(packageInfo, {
           ...options,
           onError: (error) =>
@@ -163,6 +175,9 @@ export async function probeRegistryState(inspection, options = {}) {
             packageInfo[key] = state[key];
           }
         }
+        // A previous authenticated read cannot stand in for this probe.
+        delete packageInfo.configured_publishers;
+        delete packageInfo.publisher_settings_verified;
         const evidence = { ...packageInfo, ...state };
         if (state.configured_publishers !== undefined) {
           packageInfo.configured_publishers = state.configured_publishers;
@@ -170,7 +185,16 @@ export async function probeRegistryState(inspection, options = {}) {
         if (state.provenance_repositories?.length) {
           packageInfo.provenance_repositories = state.provenance_repositories;
         }
-        if (packageInfo.registry === "npm" && state.exists) {
+        compareRepositories(packageInfo, probed.repository, evidence);
+        const reviewOnly =
+          options.statusOnly &&
+          exclusion(packageInfo) &&
+          !(
+            packageInfo.workflow &&
+            packageInfo.identity_conflicts?.length &&
+            !packageInfo.repository_mismatches?.length
+          );
+        if (packageInfo.registry === "npm" && state.exists && !reviewOnly) {
           if (state.registry_owners?.length) {
             npmAccount ??= identityCommand(
               "npm",
@@ -182,11 +206,17 @@ export async function probeRegistryState(inspection, options = {}) {
               packageInfo.registry_account = account.trim();
             }
           }
-          const output = await identityCommand(
-            "npm",
-            ["trust", "list", packageInfo.name, "--browser=false"],
-            { ...options, repository: inspection.repository.root },
-          );
+          const args = ["trust", "list", packageInfo.name, "--browser=false"];
+          const context = {
+            ...options,
+            repository: inspection.repository.root,
+          };
+          let output = options.hasNpmSession?.()
+            ? undefined
+            : await identityCommand("npm", [...args, "--json"], context);
+          if (typeof output === "string" && !output.trim()) {
+            output = await identityCommand("npm", args, context);
+          }
           const parsed = await npmSettings(
             packageInfo,
             probed.repository,
@@ -201,7 +231,59 @@ export async function probeRegistryState(inspection, options = {}) {
               "npm settings unavailable; check npm login and approve the browser request";
           }
         }
+        if (options.statusOnly) {
+          applyPublisherTarget(packageInfo, options);
+        }
+        if (
+          !reviewOnly &&
+          options.readWebPublishers &&
+          (packageInfo.registry === "nuget" ||
+            (packageInfo.registry === "pypi" && state.exists))
+        ) {
+          Object.assign(
+            packageInfo,
+            await options.readWebPublishers(packageInfo, probed.repository),
+          );
+        }
+        if (
+          !packageInfo.workflow &&
+          packageInfo.configured_publishers?.length &&
+          inspection.repository.root
+        ) {
+          checkout ??= readWorkflows(inspection.repository.root);
+          const files = await checkout;
+          const names = new Set(
+            packageInfo.configured_publishers
+              .filter(
+                (p) =>
+                  p.repository.toLowerCase() ===
+                    repositorySlug(probed.repository)?.toLowerCase() &&
+                  files.some((f) => f.name === p.workflow) &&
+                  (!packageInfo.workflow_candidates ||
+                    packageInfo.workflow_candidates.includes(p.workflow)),
+              )
+              .map((p) => p.workflow),
+          );
+          if (names.size === 1) {
+            applyPublisherTarget(packageInfo, { workflow: [...names][0] });
+            packageInfo.workflow_source = "registry setting matched checkout";
+            packageInfo.warnings = packageInfo.warnings?.filter(
+              (w) =>
+                !w.startsWith("no workflow publishes") &&
+                !w.startsWith("several workflows publish"),
+            );
+          } else if (!names.size) {
+            packageInfo.publisher_settings_reason =
+              "configured workflow does not match the checkout";
+          }
+        }
+        if (packageInfo.registry === "pypi") {
+          evidence.configured_publishers = packageInfo.configured_publishers;
+        }
         compareRepositories(packageInfo, probed.repository, evidence);
+        if (options.statusOnly && !reviewOnly) {
+          await checkGate(packageInfo, probed.repository, options);
+        }
         if (
           state.exists &&
           ["npm", "crates-io", "pypi"].includes(packageInfo.registry)
@@ -233,6 +315,85 @@ export async function probePackage(packageInfo, options = {}) {
   const env = options.env ?? process.env;
   const url = registryStateUrl(packageInfo, env);
   if (!url) {
+    if (packageInfo.registry === "ghcr" && options.statusOnly) {
+      const [owner, ...parts] = packageInfo.name
+        .replace(/^ghcr\.io\//, "")
+        .split("/");
+      if (/^[\w.-]+$/.test(owner) && parts.length) {
+        for (const scope of ["orgs", "users"]) {
+          const api = `${scope}/${owner}/packages/container/${encodeURIComponent(parts.join("/"))}/versions`;
+          const tags = await identityCommand(
+            "gh",
+            [
+              "api",
+              api,
+              "--paginate",
+              "--jq",
+              ".[] | .metadata.container.tags[]",
+            ],
+            options,
+          );
+          if (
+            typeof tags === "string" &&
+            tags.trim() &&
+            tags
+              .trim()
+              .split("\n")
+              .every((tag) => /^[\w][\w.-]{0,127}$/.test(tag))
+          ) {
+            return {
+              exists: true,
+              registry_evidence_url: `https://api.github.com/${api}`,
+              ...(packageInfo.version
+                ? {
+                    manifest_version_exists: tags
+                      .trim()
+                      .split("\n")
+                      .includes(packageInfo.version),
+                  }
+                : {
+                    registry_state_reason:
+                      "specify an image tag to check GHCR visibility",
+                  }),
+            };
+          }
+        }
+      }
+      return {
+        registry_state_reason:
+          "GHCR versions unavailable; check the image owner and read:packages access",
+      };
+    }
+    if (
+      packageInfo.registry === "swiftpm" &&
+      packageInfo.version &&
+      options.statusOnly
+    ) {
+      const slug = packageInfo.distribution_repository ?? options.slug;
+      if (
+        slug &&
+        (packageInfo.manifest === "Package.swift" ||
+          packageInfo.distribution_repository)
+      ) {
+        const tag = packageInfo.version.replace(/^v/, "");
+        const api = `repos/${slug}/git/ref/tags/${encodeURIComponent(tag)}`;
+        const ref = await identityCommand(
+          "gh",
+          ["api", api, "--jq", ".ref"],
+          options,
+        );
+        if (ref?.trim() === `refs/tags/${tag}`) {
+          return {
+            exists: true,
+            manifest_version_exists: true,
+            version_evidence_url: `https://api.github.com/${api}`,
+          };
+        }
+        return {
+          registry_state_reason: `SwiftPM tag unavailable; check ${slug} tag ${tag}`,
+        };
+      }
+    }
     return {
       registry_state_reason:
         "public registry lookup is unsupported; publication is unverified",
@@ -367,9 +528,10 @@ export async function probePackage(packageInfo, options = {}) {
         (document.versions ?? []).find(
           (item) => item.num === document.crate?.max_version,
         ) ?? document.versions?.[0];
-      const authenticated = await options.readCratesPublishers?.(
-        packageInfo.name,
-      );
+      const authenticated =
+        options.statusOnly && exclusion(packageInfo)
+          ? undefined
+          : await options.readCratesPublishers?.(packageInfo.name);
       const settings = options.cratesPublisherSettings
         ? await getJson(
             `${registryEndpoint("crates-io", env)}/trusted_publishing/github_configs?crate=${encodeURIComponent(packageInfo.name)}`,

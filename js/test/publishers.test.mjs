@@ -281,7 +281,7 @@ test("detects Docker Hub OIDC connections and an image variable", async () => {
   );
   assert.equal(docker.name, "acme/app");
   assert.equal(docker.workflow, "release.yml");
-  assert.equal(docker.trusted_publishing, true);
+  assert.equal(docker.workflow_oidc, true);
   assert.equal(docker.publishing_policy, "oidc-with-token-fallback");
   assert.deepEqual(docker.token_secrets, ["DOCKERHUB_TOKEN"]);
 });

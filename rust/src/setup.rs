@@ -48,7 +48,7 @@ mod release_session;
 mod repository_session;
 mod token_inventory;
 pub use batch::{execute_plan, execute_plans, execute_plans_with, execute_plans_with_output};
-pub use npm_settings::verify_npm_publishers;
+pub use npm_settings::{npm_publisher_session, verify_npm_publishers};
 pub use nuget_ci::{required_jobs, unmet_jobs};
 pub use output::render;
 pub(crate) use output::{is_yes, prompt};
@@ -432,9 +432,11 @@ impl<'a> Session<'a> {
                 &self.plan.package.configured_publishers,
                 &self.plan.oidc_publisher,
             ) {
-                let found = publishers
-                    .iter()
-                    .any(|entry| crate::repository_identity::publisher_matches(entry, expected));
+                let found = publishers.iter().any(|entry| {
+                    crate::repository_identity::publisher_matches(entry, expected)
+                        && crate::repository_identity::grants_match(entry, &self.plan.package)
+                            == Some(true)
+                });
                 self.toggle("trust-missing", !found);
                 return Ok(());
             }
@@ -461,19 +463,21 @@ impl<'a> Session<'a> {
             "check-sign-in" => self.toggle("signed-out", result.code != 0),
             "check-trust" | "verify-trusted-publisher" => {
                 let trusted = result.code == 0
-                    && if self.plan.mode == Some(crate::model::PlanMode::Repair) {
-                        self.plan.oidc_publisher.as_ref().is_some_and(|expected| {
+                    && self.plan.oidc_publisher.as_ref().map_or_else(
+                        || lists_trusted_publisher(output),
+                        |expected| {
                             crate::repository_identity::npm_publishers(output)
                                 .iter()
                                 .any(|publisher| {
                                     crate::repository_identity::publisher_matches(
                                         publisher, expected,
-                                    )
+                                    ) && crate::repository_identity::grants_match(
+                                        publisher,
+                                        &self.plan.package,
+                                    ) == Some(true)
                                 })
-                        })
-                    } else {
-                        lists_trusted_publisher(output)
-                    };
+                        },
+                    );
                 self.toggle("trust-missing", !trusted);
                 if step.id == "verify-trusted-publisher" && !trusted {
                     bail!("npm does not list a trusted publisher for the package");
@@ -748,7 +752,7 @@ impl<'a> Session<'a> {
             "attach-trusted-publisher" if trust_created(&result.stdout) => {
                 self.values.insert("recovery_changed".into(), "true".into());
                 println!("  npm stored the trusted publisher.");
-                npm_settings::remember(self.plan);
+                npm_settings::remember(self.plan, &result.stdout)?;
                 self.conditions.remove("trust-missing");
             }
             "sign-in" => {

@@ -305,17 +305,21 @@ async fn verify_publishers(
     registries: &[Registry],
     package: Option<&str>,
 ) -> Result<()> {
-    if registries.is_empty() || registries.contains(&Registry::Npm) {
-        package_registry_manager::setup::verify_npm_publishers(
+    let shared = if registries.is_empty() || registries.contains(&Registry::Npm) {
+        package_registry_manager::setup::npm_publisher_session(
             inspection, browser, profile, verbose, package,
         )
-        .await;
-    }
+        .await
+    } else {
+        None
+    };
     if registries.is_empty() || registries.contains(&Registry::CratesIo) {
-        package_registry_manager::crates_api::verify_inspection(
-            inspection, browser, profile, verbose,
+        package_registry_manager::crates_api::verify_selected(
+            inspection, browser, profile, verbose, package, shared,
         )
         .await?;
+    } else if let Some(page) = shared {
+        page.close().await;
     }
     Ok(())
 }

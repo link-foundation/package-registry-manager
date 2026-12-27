@@ -83,10 +83,11 @@ impl Session<'_> {
             .oidc_publisher
             .as_ref()
             .ok_or_else(|| anyhow!("unknown replacement publisher"))?;
-        if !publishers
-            .iter()
-            .any(|publisher| publisher_matches(publisher, expected))
-        {
+        if !publishers.iter().any(|publisher| {
+            publisher_matches(publisher, expected)
+                && crate::repository_identity::grants_match(publisher, &self.plan.package)
+                    == Some(true)
+        }) {
             bail!("registry settings do not list the new repository's workflow and environment; old publishers were kept");
         }
         self.conditions.insert("repository-publisher-verified");
@@ -212,10 +213,11 @@ impl Session<'_> {
                     .oidc_publisher
                     .as_ref()
                     .ok_or_else(|| anyhow!("unknown replacement publisher"))?;
-                if publishers
-                    .iter()
-                    .any(|publisher| publisher_matches(publisher, expected))
-                {
+                if publishers.iter().any(|publisher| {
+                    publisher_matches(publisher, expected)
+                        && crate::repository_identity::grants_match(publisher, &self.plan.package)
+                            == Some(true)
+                }) {
                     self.conditions.remove("trust-missing");
                 } else {
                     self.conditions.insert("trust-missing");

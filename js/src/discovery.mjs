@@ -1,3 +1,4 @@
+import { reviewPath } from "./readiness.mjs";
 import { credentialRequirements } from "./credential-requirements.mjs";
 import { auditConfig, applyAuditConfig } from "./audit-config.mjs";
 import { cppDistribution } from "./cpp-distribution.mjs";
@@ -31,6 +32,7 @@ import {
   testDirectoryReason,
 } from "./skips.mjs";
 import { pagesWorkflow } from "./pages.mjs";
+import { workflowEvidence, swiftWorkflows } from "./workflow-evidence.mjs";
 import { readWorkflows } from "./workflows.mjs";
 
 const IGNORED_DIRECTORIES = new Set([
@@ -76,7 +78,7 @@ export async function inspectRepository(repository, options = {}) {
       path.basename(manifest) !== "setup.py" ||
       !manifests.includes(path.join(path.dirname(manifest), "pyproject.toml")),
   );
-  const workflows = await readWorkflows(root);
+  const workflows = await workflowEvidence(root, await readWorkflows(root));
   const ignore = await readIgnoreList(root);
   const config = await auditConfig(root);
   const skipped = [];
@@ -252,7 +254,8 @@ export async function inspectRepository(repository, options = {}) {
           const matchDirectories =
             (counts.get(item.registry) > 1 &&
               TRUSTED_REGISTRIES.includes(item.registry)) ||
-            SCOPED_REGISTRIES.includes(item.registry);
+            SCOPED_REGISTRIES.includes(item.registry) ||
+            reviewPath.test(item.manifest);
           const scoped =
             matchDirectories || item.registry === "npm"
               ? new Map([
@@ -260,7 +263,14 @@ export async function inspectRepository(repository, options = {}) {
                     item.registry,
                     await detectPublisher(
                       root,
-                      packageWorkflows(workflows, item, matchDirectories, npm),
+                      packageWorkflows(
+                        item.registry === "swiftpm"
+                          ? await swiftWorkflows(root, workflows, item)
+                          : workflows,
+                        item,
+                        matchDirectories,
+                        npm,
+                      ),
                       item.registry,
                     ),
                   ],
@@ -405,6 +415,12 @@ function withPublisher(item, workflows, publishers) {
     return item;
   }
   const result = { ...item };
+  if (publisher.operation) {
+    result.publish_operation = publisher.operation;
+  }
+  if (publisher.jobNames?.length) {
+    result.workflow_job_names = publisher.jobNames;
+  }
   if (publisher.policy) {
     result.publishing_policy = publisher.policy;
   }
@@ -420,13 +436,14 @@ function withPublisher(item, workflows, publishers) {
     result.workflow_callees = publisher.callees;
   }
   if (publisher.gate) {
-    result.authentication_gate = publisher.gate;
+    result.authentication_gate = { ...publisher.gate };
   }
   if (publisher.environment) {
     result.environment = publisher.environment;
   }
   if (publisher.candidates.length > 1) {
     result.workflow_candidates = publisher.candidates;
+    result.workflow_details = publisher.details;
   }
   const credentials = credentialRequirements(item.registry, workflows);
   if (credentials) {
@@ -469,7 +486,7 @@ async function collectManifests(directory, manifests, dockerfiles) {
     } else if (
       entry.isFile() &&
       (MANIFEST_NAMES.has(entry.name) ||
-        /\.(?:csproj|fsproj|vbproj|gemspec)$/.test(entry.name))
+        /\.(?:csproj|fsproj|vbproj|nuspec|gemspec)$/.test(entry.name))
     ) {
       manifests.push(item);
     }
@@ -547,6 +564,13 @@ async function parseManifest(manifestPath, manifest, root, config = {}) {
           capture(contents, /\.version\s*=\s*['"]([^'"]+)/),
           manifest,
         );
+      }
+      if (filename.endsWith(".nuspec")) {
+        const id = xmlTag(contents, "id");
+        const version = xmlTag(contents, "version");
+        return id && /^[\w.-]+$/.test(id) && /^\d/.test(version)
+          ? packageInfo("nuget", id, version, manifest)
+          : null;
       }
       if (/\.(?:csproj|fsproj|vbproj)$/.test(filename)) {
         return parseDotnet(contents, manifestPath, manifest);
@@ -654,6 +678,19 @@ function parsePyproject(contents, manifest) {
 }
 
 function parseDotnet(contents, manifestPath, manifest) {
+  if (
+    (/^(?:win)?exe$/i.test(xmlTag(contents, "OutputType")) &&
+      /<ProjectReference\b/i.test(contents) &&
+      !xmlTag(contents, "PackageId") &&
+      !/^true$/i.test(xmlTag(contents, "IsPackable"))) ||
+    /^true$/i.test(xmlTag(contents, "IsTestProject"))
+  ) {
+    return {
+      manifest,
+      publishable: false,
+      discovery_skip: "MSBuild test or executable consumer",
+    };
+  }
   if (xmlTag(contents, "IsPackable")?.toLowerCase() === "false") {
     return {
       manifest,

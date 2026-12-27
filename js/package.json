@@ -42,7 +42,7 @@
   "dependencies": {
     "@link-foundation/gh-manager": "1.5.1",
     "browser-commander": "^0.37.2",
-    "command-stream": "^4.0.2",
+    "command-stream": "^4.0.3",
     "playwright": "^1.66.1",
     "selenium-webdriver": "^4.55.0",
     "yaml": "^2.9.1"

@@ -46,6 +46,7 @@ import { PUBLISH_REJECTED, selectReleaseRun } from "./release-runs.mjs";
 import { runRepositoryRepair } from "./repository-repair.mjs";
 import { buildPythonDistribution } from "./python.mjs";
 import {
+  npmGrant,
   publisherIdentities,
   publisherMatches,
 } from "./repository-identity.mjs";
@@ -349,7 +350,11 @@ export class SetupSession extends SetupBrowserSession {
     }
     if (step.id === "check-trust" && this.plan.package.configured_publishers) {
       const match = this.plan.package.configured_publishers.some((publisher) =>
-        publisherMatches(publisher, this.plan.trusted_publisher),
+        publisherMatches(
+          publisher,
+          this.plan.trusted_publisher,
+          this.plan.package,
+        ),
       );
       toggle(this.conditions, "trust-missing", !match);
       return;
@@ -369,9 +374,13 @@ export class SetupSession extends SetupBrowserSession {
       case "verify-trusted-publisher": {
         const trusted =
           result.code === 0 &&
-          (this.plan.mode === "repair"
+          (this.plan.trusted_publisher
             ? publisherIdentities(output).some((publisher) =>
-                publisherMatches(publisher, this.plan.trusted_publisher),
+                publisherMatches(
+                  publisher,
+                  this.plan.trusted_publisher,
+                  this.plan.package,
+                ),
               )
             : listsTrustedPublisher(output));
         toggle(this.conditions, "trust-missing", !trusted);
@@ -663,9 +672,20 @@ export class SetupSession extends SetupBrowserSession {
           {
             repository: `${expected.organization}/${expected.repository}`,
             workflow: expected.workflow,
+            permissions: publisherIdentities(output)[0]?.permissions ?? [
+              ...(item.publish_operation === "stage" ? [] : ["createPackage"]),
+              ...(["stage", "direct-and-stage"].includes(item.publish_operation)
+                ? ["createStagedPackage"]
+                : []),
+            ],
             environment: expected.environment ?? null,
           },
         ];
+        if (!npmGrant(item.configured_publishers[0], item)) {
+          throw new Error(
+            "npm stored a publisher without the required publish permissions",
+          );
+        }
         item.publisher_settings_verified = true;
         await rememberPublisher(item, this.options);
       }

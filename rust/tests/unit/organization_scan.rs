@@ -28,6 +28,7 @@ fn api_snapshots_detect_each_package_finding_and_ignore_fixtures() {
     inspection.packages[0].configured_publishers =
         Some(vec![package_registry_manager::model::PublisherIdentity {
             id: None,
+            permissions: None,
             repository: "old/project".into(),
             workflow: Some("release.yml".into()),
             environment: None,
