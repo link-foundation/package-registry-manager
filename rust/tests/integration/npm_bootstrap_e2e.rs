@@ -832,7 +832,15 @@ fn browser_npm_login_and_approval_reuse_the_dedicated_profile() {
     let Some((repository, state)) = prepare(&temporary) else {
         return;
     };
-    let registry = published_registry();
+    let markers = state.clone();
+    let registry = MockRegistry::start(move |path| {
+        if matches!(path, "/browser-login" | "/browser-approval") {
+            fs::write(markers.join(&path[1..]), "").unwrap();
+            return Some("{}".into());
+        }
+        path.starts_with("/npm/pipeline-app/")
+            .then(|| r#"{"name":"pipeline-app","version":"0.1.0"}"#.to_owned())
+    });
     let profile = temporary.path().join("dedicated-profile");
     let login = format!("{}/browser-login", registry.base);
     let approval = format!("{}/browser-approval", registry.base);
@@ -847,6 +855,7 @@ fn browser_npm_login_and_approval_reuse_the_dedicated_profile() {
             profile.to_str().unwrap(),
         ],
         &[
+            ("FAKE_WAIT_FOR_BROWSER", "1"),
             ("FAKE_NPM_LOGIN_URL", &login),
             ("FAKE_NPM_APPROVAL_URL", &approval),
         ],

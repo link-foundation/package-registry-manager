@@ -27,6 +27,17 @@ const state = process.env.FAKE_STATE;
 const log = (entry) =>
   fs.appendFileSync(state + "/log.jsonl", JSON.stringify(entry) + "\n");
 const flag = (name) => fs.existsSync(state + "/" + name);
+// The real command stays alive until the browser acknowledges the link.
+function waitForBrowser(marker) {
+  if (!process.env.FAKE_WAIT_FOR_BROWSER) return;
+  const timer = setInterval(() => {
+    if (flag(marker)) {
+      clearInterval(timer);
+      clearTimeout(deadline);
+    }
+  }, 50);
+  const deadline = setTimeout(() => process.exit(1), 30000);
+}
 const set = (name, on) =>
   on
     ? fs.writeFileSync(state + "/" + name, "")
@@ -98,6 +109,7 @@ if (tool === "npm") {
       setTimeout(() => process.exit(1), 60000);
       return;
     }
+    waitForBrowser("browser-login");
     set("session", true);
   }
   if (args[0] === "logout") set("session", false);
@@ -222,6 +234,7 @@ if (tool === "npx" && args.includes("trust")) {
   }
   console.log("Authenticate your account at:");
   console.log(process.env.FAKE_NPM_APPROVAL_URL || "https://www.npmjs.com/auth/cli/fake-trust");
+  waitForBrowser("browser-approval");
   if (command.includes("trust github")) {
     if (process.env.FAKE_TRUST_GITHUB === "fail") process.exit(1);
     set("trusted", true);

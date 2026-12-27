@@ -10,7 +10,7 @@ import {
   oidcReleaseNote,
   withFreshLinks,
 } from "../src/approvals.mjs";
-import { authUrlScanner } from "../src/auth-urls.mjs";
+import { authUrlScanner, terminalWriter } from "../src/auth-urls.mjs";
 import {
   browserName,
   defaultBrowserId,
@@ -212,4 +212,21 @@ test("repeated lock interruptions preserve the ordinary retry budget", async () 
     },
   );
   assert.equal(starts, 5);
+});
+
+test("approval stream redacts URLs across chunk boundaries and at EOF", () => {
+  let text = "";
+  const write = terminalWriter((chunk) => {
+    text += chunk;
+  }, true);
+  for (const chunk of [
+    "Login at: ht",
+    "tps://example.org/synthetic",
+    "?next=test\nCompleted h",
+    "ttps://example.org/marker",
+    "",
+  ]) {
+    write(chunk);
+  }
+  assert.equal(text, "Login at: [link hidden]\nCompleted [link hidden]");
 });
