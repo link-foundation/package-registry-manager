@@ -140,7 +140,7 @@ test(
 
     const resumed = await runWithFakeTools(
       await npmPlan({ exists_on_registry: true, trusted_publishing: false }),
-      () => ({ version: "0.1.0" }),
+      () => ({ name: "pipeline-app", version: "0.1.0" }),
     );
     const again = resumed.log.map((entry) => entry.argv.join(" "));
     assert.equal(
@@ -224,6 +224,7 @@ test(
     });
     const { log } = await withEnv({ FAKE_TRANSFER: "1" }, () =>
       runWithFakeTools(plan, () => ({
+        name: "pipeline-app",
         version: "0.1.0",
         _npmUser: { trustedPublisher: {} },
       })),
@@ -277,6 +278,7 @@ test(
     await assert.rejects(
       withEnv({ FAKE_TRANSFER: "1", FAKE_TRUST_GITHUB: "fail" }, () =>
         runWithFakeTools(plan, () => ({
+          name: "pipeline-app",
           version: "0.1.0",
           _npmUser: { trustedPublisher: {} },
         })),
@@ -670,8 +672,9 @@ test(
     let calls = 0;
     const registry = () =>
       (calls += 1) === 1
-        ? { version: "0.1.0" }
+        ? { name: "pipeline-app", version: "0.1.0" }
         : {
+            name: "pipeline-app",
             version: "0.1.1",
             _npmUser: { trustedPublisher: { id: "github" } },
             dist: { attestations: {} },

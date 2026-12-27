@@ -111,7 +111,7 @@ test("failed settings are retried on the same profile and successful reads are s
       ok: true,
       status: 200,
       json: async () => ({
-        crate: { max_version: "1.0.0" },
+        crate: { name: "tool", max_version: "1.0.0" },
         versions: [{ num: "1.0.0" }],
       }),
     }),

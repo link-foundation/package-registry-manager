@@ -39,7 +39,9 @@ test("failed or invalid exact metadata remains unknown, never absent", async () 
   ]) {
     const state = await probePackage(pkg("npm", "package"), {
       fetch: fetchWith((url) =>
-        url.endsWith("/latest") ? { body: { version: "1.0.0" } } : result,
+        url.endsWith("/latest")
+          ? { body: { name: "package", version: "1.0.0" } }
+          : result,
       ),
     });
     assert.equal(state.exists, true);
@@ -63,7 +65,7 @@ test("absent older source is stale and exact public URL is retained", async () =
   const state = await probePackage(pkg("npm", "package", "1.0.0"), {
     fetch: fetchWith((url) =>
       url.endsWith("/latest")
-        ? { body: { version: "2.0.0" } }
+        ? { body: { name: "package", version: "2.0.0" } }
         : { status: 404, body: {} },
     ),
   });
@@ -245,7 +247,11 @@ test("Go proxy exact version uses @v/<version>.info for the manifest version", a
 });
 
 const releaseRegistries = [
-  ["npm", "library", { version: "2.0.0", _npmUser: { trustedPublisher: {} } }],
+  [
+    "npm",
+    "library",
+    { name: "library", version: "2.0.0", _npmUser: { trustedPublisher: {} } },
+  ],
   [
     "maven-central",
     "org.example:library",

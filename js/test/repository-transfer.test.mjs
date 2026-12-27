@@ -106,6 +106,7 @@ test("online inspection follows the canonical redirect and reads npm provenance/
       response(
         url.endsWith("/latest")
           ? {
+              name: inspection.packages[0].name,
               version: "1.0.0",
               _npmUser: { trustedPublisher: {} },
               dist: {
@@ -168,7 +169,7 @@ test("crates.io uses latest-version provenance and reads configured publishers i
               ],
             }
           : {
-              crate: { max_version: "2" },
+              crate: { name: "tool", max_version: "2" },
               versions: [
                 { num: "2", trustpub_data: null },
                 { num: "1", trustpub_data: { repository: old } },
@@ -461,6 +462,7 @@ test("workflow overrides verify configured npm publishers across a batch (#127)"
         : `type: github\nid: new-id\nfile: release.yml\nrepository: ${current}\npermissions: publish, stage publish`,
     fetch: async (url) =>
       response({
+        name: url.includes("token-first") ? "token-first" : pkg.name,
         version: pkg.version,
         _npmUser: url.includes("token-first") ? {} : { trustedPublisher: {} },
       }),
@@ -494,7 +496,11 @@ test("workflow overrides verify configured npm publishers across a batch (#127)"
             permissions: ["createPackage"],
           }),
     fetch: async () =>
-      response({ version: pkg.version, _npmUser: { trustedPublisher: {} } }),
+      response({
+        name: pkg.name,
+        version: pkg.version,
+        _npmUser: { trustedPublisher: {} },
+      }),
   });
   assert.equal(direct.packages[0].publisher_settings_verified, true);
   assert.equal(buildPlans(direct)[0].mode, "complete");
@@ -512,7 +518,11 @@ test("unknown npm settings preserve verified trust and foreign ownership blocks 
   const result = await probeRegistryState(input, {
     runIdentity: async () => undefined,
     fetch: async () =>
-      response({ version: item.version, _npmUser: { trustedPublisher: {} } }),
+      response({
+        name: item.name,
+        version: item.version,
+        _npmUser: { trustedPublisher: {} },
+      }),
   });
   assert.equal(result.packages[0].publisher_settings_verified, undefined);
   assert.equal(buildPlans(result)[0].mode, "complete");
@@ -541,8 +551,8 @@ test("configured crates publisher is independent of the latest token release", a
       readCratesPublishers: async () => settings,
       fetch: async () =>
         response({
-          version: { num: "1.0.0" },
-          crate: { max_version: "1.0.0" },
+          version: { crate: input.packages[0].name, num: "1.0.0" },
+          crate: { name: input.packages[0].name, max_version: "1.0.0" },
           versions: [{ num: "1.0.0" }],
         }),
     });
@@ -570,7 +580,11 @@ test("repeat probes share registry, GitHub and npm trust reads while malformed o
   const checked = await probeRegistryState(input, {
     fetch: async (url) => {
       calls.push(url);
-      return response({ version: "1.0.0", _npmUser: { trustedPublisher: {} } });
+      return response({
+        name: input.packages[0].name,
+        version: "1.0.0",
+        _npmUser: { trustedPublisher: {} },
+      });
     },
     runIdentity: async (program) => {
       calls.push(program);
@@ -633,7 +647,7 @@ const handle=setInterval(()=>{
     item.trusted_publishing = false;
     const options = {
       receiptDirectory: root,
-      fetch: async () => response({ version: item.version }),
+      fetch: async () => response({ name: item.name, version: item.version }),
     };
     const session = publisherSession(
       { "verify-publishers": true, registry: ["npm"] },

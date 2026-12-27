@@ -729,9 +729,10 @@ function validDocument({ registry, name }, doc) {
   switch (registry) {
     case "npm":
     case "rubygems":
-      return matches(doc.name) && text(doc.version);
+      return doc.name === name && text(doc.version);
     case "crates-io":
       return (
+        (doc.crate?.name === name || doc.crate?.id === name) &&
         matches(doc.crate?.name) &&
         matches(doc.crate?.id) &&
         Array.isArray(doc.versions) &&
@@ -751,13 +752,13 @@ function validDocument({ registry, name }, doc) {
         normalized(doc.info?.name) === normalized(name) &&
         text(doc.info?.version) &&
         record(doc.releases) &&
-        (!doc.urls || Array.isArray(doc.urls))
+        (doc.urls === undefined || Array.isArray(doc.urls))
       );
     }
     case "jsr":
       return (
         record(doc.versions) &&
-        (!doc.name || doc.name === name || `@${doc.scope}/${doc.name}` === name)
+        (doc.name === name || `@${doc.scope}/${doc.name}` === name)
       );
     default:
       return true;

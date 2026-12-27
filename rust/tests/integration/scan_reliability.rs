@@ -8,7 +8,7 @@ use package_registry_manager::{
 #[tokio::test]
 async fn public_crate_scan_does_not_query_private_publisher_settings() {
     let server = MockRegistry::start(|_| {
-        Some(r#"{"crate":{"max_version":"1.0.0"},"versions":[{"num":"1.0.0","trustpub_data":{"repository_owner":"team","repository_name":"project"}}]}"#.into())
+        Some(r#"{"crate":{"name":"tool","max_version":"1.0.0"},"versions":[{"num":"1.0.0","trustpub_data":{"repository_owner":"team","repository_name":"project"}}]}"#.into())
     });
     let client = RegistryClient::new(
         Endpoints::default().with("PACKAGE_REGISTRY_MANAGER_CRATES_IO_API", &server.base),
@@ -111,7 +111,7 @@ async fn retries_incomplete_registry_body_and_preserves_exact_404() {
     use std::time::Duration;
     let (base, server) = scripted_registry(vec![
             ("/meta-language/latest", "HTTP/1.1 200 OK\r\nContent-Length: 99\r\nConnection: close\r\n\r\n{"),
-            ("/meta-language/latest", "HTTP/1.1 200 OK\r\nContent-Length: 19\r\nConnection: close\r\n\r\n{\"version\":\"1.0.0\"}"),
+            ("/meta-language/latest", "HTTP/1.1 200 OK\r\nContent-Length: 42\r\nConnection: close\r\n\r\n{\"name\":\"meta-language\",\"version\":\"1.0.0\"}"),
             ("/meta-language/2.0.0", "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"),
     ]).await;
     let client = RegistryClient::new(
@@ -322,4 +322,42 @@ async fn exact_version_must_belong_to_the_requested_package() {
     assert_eq!(state.exists, Some(true));
     assert!(!state.audit.contains_key("manifest_version_exists"));
     assert_eq!(server.requests().len(), 2);
+}
+
+#[tokio::test]
+async fn anonymous_metadata_does_not_establish_identity_or_authorization() {
+    for (registry, variable, body) in [
+        (
+            Registry::Npm,
+            "PACKAGE_REGISTRY_MANAGER_NPM_REGISTRY",
+            r#"{"version":"1.0.0"}"#,
+        ),
+        (
+            Registry::RubyGems,
+            "PACKAGE_REGISTRY_MANAGER_RUBYGEMS_API",
+            r#"{"version":"1.0.0"}"#,
+        ),
+        (
+            Registry::CratesIo,
+            "PACKAGE_REGISTRY_MANAGER_CRATES_IO_API",
+            r#"{"versions":[]}"#,
+        ),
+        (
+            Registry::Jsr,
+            "PACKAGE_REGISTRY_MANAGER_JSR_API",
+            r#"{"versions":{}}"#,
+        ),
+    ] {
+        let server = MockRegistry::start(move |_| Some(body.into()));
+        let client = RegistryClient::new(Endpoints::default().with(variable, &server.base), false);
+        let item = Package::new(
+            registry,
+            "demo".into(),
+            Some("1.0.0".into()),
+            "manifest".into(),
+        );
+        let state = client.probe_package(&item).await;
+        assert_eq!((state.exists, state.trusted), (None, None), "{registry:?}");
+        assert_eq!(server.requests().len(), 1);
+    }
 }

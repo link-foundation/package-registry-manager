@@ -203,7 +203,7 @@ pub fn prepare(temporary: &TempDir) -> Option<(PathBuf, PathBuf)> {
 pub fn published_registry() -> MockRegistry {
     MockRegistry::start(|path| {
         path.starts_with("/npm/pipeline-app/")
-            .then(|| r#"{"version":"0.1.0"}"#.to_owned())
+            .then(|| r#"{"name":"pipeline-app","version":"0.1.0"}"#.to_owned())
     })
 }
 
@@ -715,9 +715,9 @@ fn reruns_the_release_npm_refused_before_trust_and_watches_the_rerun() {
             .unwrap_or_default()
             .contains(r#""run","rerun""#);
         Some(if rerun {
-            r#"{"version":"0.1.1","_npmUser":{"trustedPublisher":{"id":"github"}},"dist":{"attestations":{}}}"#.to_owned()
+            r#"{"name":"pipeline-app","version":"0.1.1","_npmUser":{"trustedPublisher":{"id":"github"}},"dist":{"attestations":{}}}"#.to_owned()
         } else {
-            r#"{"version":"0.1.0"}"#.to_owned()
+            r#"{"name":"pipeline-app","version":"0.1.0"}"#.to_owned()
         })
     });
     let output = setup_command(

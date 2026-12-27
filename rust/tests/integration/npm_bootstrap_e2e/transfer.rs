@@ -8,7 +8,7 @@ fn repository_transfer_verifies_new_publisher_before_revoking_old_trust() {
     };
     let registry = MockRegistry::start(|path| {
         path.starts_with("/npm/")
-            .then(|| r#"{"version":"0.1.0","repository":{"url":"https://github.com/old/pipeline-app"},"_npmUser":{"trustedPublisher":{}}}"#.into())
+            .then(|| r#"{"name":"pipeline-app","version":"0.1.0","repository":{"url":"https://github.com/old/pipeline-app"},"_npmUser":{"trustedPublisher":{}}}"#.into())
     });
     let output = setup_command(
         &repository,
@@ -72,7 +72,7 @@ fn repository_transfer_failed_attach_preserves_old_publisher() {
     };
     let registry = MockRegistry::start(|path| {
         path.starts_with("/npm/")
-            .then(|| r#"{"version":"0.1.0","repository":{"url":"https://github.com/old/pipeline-app"},"_npmUser":{"trustedPublisher":{}}}"#.into())
+            .then(|| r#"{"name":"pipeline-app","version":"0.1.0","repository":{"url":"https://github.com/old/pipeline-app"},"_npmUser":{"trustedPublisher":{}}}"#.into())
     });
     let output = setup_command(
         &repository,

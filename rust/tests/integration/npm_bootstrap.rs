@@ -5,12 +5,14 @@ use crate::mock_registry::MockRegistry;
 
 #[tokio::test]
 async fn probes_npm_existence_and_trusted_publishing() {
-    let registry = MockRegistry::start(|path| match path {
+    let registry = MockRegistry::start(|path| {
+        match path {
         "/@acme%2Fwidgets/latest" => {
-            Some(r#"{"version":"1.0.0","_npmUser":{"trustedPublisher":{"id":"github"}}}"#.into())
+            Some(r#"{"name":"@acme/widgets","version":"1.0.0","_npmUser":{"trustedPublisher":{"id":"github"}}}"#.into())
         }
-        "/manual/latest" => Some(r#"{"version":"2.0.0"}"#.into()),
+        "/manual/latest" => Some(r#"{"name":"manual","version":"2.0.0"}"#.into()),
         _ => None,
+    }
     });
     let endpoints =
         Endpoints::default().with("PACKAGE_REGISTRY_MANAGER_NPM_REGISTRY", &registry.base);

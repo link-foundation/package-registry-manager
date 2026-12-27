@@ -78,8 +78,9 @@ for (const repair of [false, true]) {
           plan,
           () =>
             ++lookups === 1
-              ? { version: "0.1.0" }
+              ? { name: pkg.name, version: "0.1.0" }
               : {
+                  name: pkg.name,
                   version: "0.1.1",
                   _npmUser: { trustedPublisher: {} },
                   dist: { attestations: {} },

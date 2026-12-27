@@ -8,7 +8,7 @@ use tempfile::TempDir;
 fn published() -> MockRegistry {
     MockRegistry::start(|path| {
         path.starts_with("/npm/")
-            .then(|| r#"{"version":"0.1.0","repository":{"url":"https://github.com/old/pipeline-app"},"_npmUser":{"trustedPublisher":{}}}"#.into())
+            .then(|| r#"{"name":"pipeline-app","version":"0.1.0","repository":{"url":"https://github.com/old/pipeline-app"},"_npmUser":{"trustedPublisher":{}}}"#.into())
     })
 }
 
@@ -118,8 +118,8 @@ fn release_retry_skips_newer_pr_and_lint_runs() {
         let registry = MockRegistry::start(move |path| {
             path.starts_with("/npm/").then(|| {
                 if fs::read_to_string(&logfile).unwrap_or_default().contains(r#""run","rerun""#) {
-                    r#"{"version":"0.1.1","_npmUser":{"trustedPublisher":{}},"dist":{"attestations":{}}}"#.into()
-                } else if repair { r#"{"version":"0.1.0","repository":{"url":"https://github.com/old/pipeline-app"}}"#.into() } else { r#"{"version":"0.1.0"}"#.into() }
+                    r#"{"name":"pipeline-app","version":"0.1.1","_npmUser":{"trustedPublisher":{}},"dist":{"attestations":{}}}"#.into()
+                } else if repair { r#"{"name":"pipeline-app","version":"0.1.0","repository":{"url":"https://github.com/old/pipeline-app"}}"#.into() } else { r#"{"name":"pipeline-app","version":"0.1.0"}"#.into() }
             })
         });
         let mut env = vec![("FAKE_RELEASE_RUN", "mixed")];

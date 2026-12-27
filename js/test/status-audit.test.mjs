@@ -152,7 +152,11 @@ test("expired npm trust uses one isolated web login and one read per package", a
       statusOnly: true,
       receiptDirectory: root,
       noRelease: true,
-      fetch: async () => globalThis.Response.json({ version: npm.version }),
+      fetch: async (url) =>
+        globalThis.Response.json({
+          name: new URL(url).pathname.split("/")[1],
+          version: npm.version,
+        }),
       runIdentity: async (program) => {
         if (program === "npm") {
           throw Object.assign(new Error("expired"), { code: "E401" });
@@ -186,6 +190,7 @@ test("blank npm JSON needs explicit absence, and published does not imply ready"
       receiptDirectory: await temporary(t),
       fetch: async () =>
         globalThis.Response.json({
+          name: npm.name,
           version: npm.version,
           _npmUser: { trustedPublisher: true },
         }),
@@ -220,8 +225,8 @@ test("select registry and package before requests and reuse manifest results", a
     fetch: async (url) => {
       calls.push(url);
       return globalThis.Response.json({
-        version: { num: crate.version },
-        crate: { max_version: crate.version },
+        version: { crate: crate.name, num: crate.version },
+        crate: { name: crate.name, max_version: crate.version },
         versions: [{ num: crate.version }],
       });
     },
@@ -429,7 +434,8 @@ test("live filename selects the matching checkout job, environment and operation
     } = await probeRegistryState(inspection, {
       statusOnly: true,
       receiptDirectory: root,
-      fetch: async () => globalThis.Response.json({ version: npm.version }),
+      fetch: async () =>
+        globalThis.Response.json({ name: npm.name, version: npm.version }),
       runIdentity: async (program) =>
         program === "npm"
           ? JSON.stringify([

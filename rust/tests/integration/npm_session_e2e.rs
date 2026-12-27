@@ -30,8 +30,9 @@ fn setup_all_reuses_the_npm_session_and_signs_out_after_the_last_package_with_si
     );
     fs::write(workflow, contents).unwrap();
     let registry = MockRegistry::start(|path| {
-        path.starts_with("/npm/")
-            .then(|| r#"{"version":"0.1.0"}"#.to_owned())
+        path.starts_with("/npm/").then(|| {
+            serde_json::json!({"name":path.split('/').nth(2),"version":"0.1.0"}).to_string()
+        })
     });
     let run = run_setup_with(
         &repository,

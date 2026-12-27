@@ -37,8 +37,7 @@ export async function versionEvidence(item, document, url, options, getJson) {
         const exact = await getJson(state.version_evidence_url, options);
         if (
           exact === null ||
-          (exact?.version === expected &&
-            (exact.name === undefined || exact.name === item.name))
+          (exact?.version === expected && exact.name === item.name)
         ) {
           state.manifest_version_exists = exact !== null;
         } else {
@@ -59,8 +58,7 @@ export async function versionEvidence(item, document, url, options, getJson) {
         if (
           exact === null ||
           (exact?.version?.num === expected &&
-            (exact.version.crate === undefined ||
-              exact.version.crate === item.name))
+            exact.version.crate === item.name)
         ) {
           state.manifest_version_exists = exact !== null;
         } else {

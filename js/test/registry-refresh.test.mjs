@@ -104,11 +104,11 @@ test("npm 404 to processing to exact release requires matching public integrity"
   const responses = [
     null,
     null,
-    { version: "0.0.0-stage" },
+    { name: "demo", version: "0.0.0-stage" },
     null,
     null,
     null,
-    { version: "0.0.0-stage" },
+    { name: "demo", version: "0.0.0-stage" },
     {
       name: "demo",
       version: "1.2.3",
@@ -274,6 +274,26 @@ test("a different package's exact version cannot prove publication", async () =>
       },
     );
     assert.equal(state.manifest_version_exists, undefined, registry);
+    assert.match(state.registry_state_reason, /invalid/);
+  }
+});
+
+test("version metadata without provider identity cannot trigger settings reads", async () => {
+  for (const [registry, body] of [
+    ["npm", { version: "1.0.0" }],
+    ["rubygems", { version: "1.0.0" }],
+    ["crates-io", { versions: [] }],
+    ["jsr", { versions: {} }],
+  ]) {
+    const state = await probePackage(
+      { registry, name: "demo", version: "1.0.0" },
+      {
+        requestLimiter: async () => {},
+        fetch: async () => response(body),
+        readCratesPublishers: () => assert.fail("missing identity"),
+      },
+    );
+    assert.equal(state.exists, undefined, registry);
     assert.match(state.registry_state_reason, /invalid/);
   }
 });

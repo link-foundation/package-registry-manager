@@ -908,9 +908,10 @@ fn valid_metadata(package: &Package, doc: &Value) -> bool {
     let matches = |value: &Value| value.is_null() || value == name;
     let text = |value: &Value| value.as_str().is_some_and(|s| !s.trim().is_empty());
     match package.registry {
-        Registry::Npm | Registry::RubyGems => matches(&doc["name"]) && text(&doc["version"]),
+        Registry::Npm | Registry::RubyGems => doc["name"] == name && text(&doc["version"]),
         Registry::CratesIo => {
-            matches(&doc["crate"]["name"])
+            (doc["crate"]["name"] == name || doc["crate"]["id"] == name)
+                && matches(&doc["crate"]["name"])
                 && matches(&doc["crate"]["id"])
                 && doc["versions"].as_array().is_some_and(|rows| {
                     rows.iter().all(|v| text(&v["num"]) && matches(&v["crate"]))
@@ -929,6 +930,7 @@ fn valid_metadata(package: &Package, doc: &Value) -> bool {
                 .is_some_and(|n| normalize(n) == normalize(name))
                 && text(&doc["info"]["version"])
                 && doc["releases"].is_object()
+                && doc.get("urls").is_none_or(Value::is_array)
         }
         Registry::DockerHub => doc["name"].as_str().is_some_and(|n| {
             n == name
@@ -938,7 +940,7 @@ fn valid_metadata(package: &Package, doc: &Value) -> bool {
         }),
         Registry::Jsr => {
             doc["versions"].is_object()
-                && (matches(&doc["name"])
+                && (doc["name"] == name
                     || doc["scope"]
                         .as_str()
                         .zip(doc["name"].as_str())

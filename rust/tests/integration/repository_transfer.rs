@@ -8,7 +8,7 @@ async fn crates_probes_latest_provenance_and_configured_publishers_independently
         if path.starts_with("/trusted_publishing/github_configs?") {
             Some(r#"{"github_configs":[{"id":1,"repository_owner":"konard","repository_name":"disk-space-saviour","workflow_filename":"release.yml"}],"meta":{"next_page":null}}"#.into())
         } else {
-            Some(r#"{"crate":{"max_version":"2"},"versions":[{"num":"2","trustpub_data":null},{"num":"1","trustpub_data":{"repository":"konard/disk-space-saviour"}}]}"#.into())
+            Some(r#"{"crate":{"name":"tool","max_version":"2"},"versions":[{"num":"2","trustpub_data":null},{"num":"1","trustpub_data":{"repository":"konard/disk-space-saviour"}}]}"#.into())
         }
     });
     let client = RegistryClient::new(

@@ -461,7 +461,7 @@ async fn repository_batch_reads_matched_files_and_reports_all_four_findings() {
             } else {
                 Value::Null
             };
-            return Some(json!({"crate":{"max_version":"1.0.0"},"versions":[{"num":"1.0.0","trustpub_data":publisher}]}).to_string());
+            return Some(json!({"crate":{"name":name,"max_version":"1.0.0"},"versions":[{"num":"1.0.0","trustpub_data":publisher}]}).to_string());
         }
         Some(
             if path.ends_with("crate=transferred") {

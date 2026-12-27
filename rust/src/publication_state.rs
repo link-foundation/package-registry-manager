@@ -197,12 +197,12 @@ pub(crate) async fn evidence_from(
                     && value["version"] == *version
                     && value
                         .get("name")
-                        .is_none_or(|name| name == item.name.as_str()))
+                        .is_some_and(|name| name == item.name.as_str()))
                     || (item.registry == Registry::CratesIo
                         && value["version"]["num"] == *version
                         && value["version"]
                             .get("crate")
-                            .is_none_or(|name| name == item.name.as_str())) =>
+                            .is_some_and(|name| name == item.name.as_str())) =>
             {
                 Some(true)
             }
