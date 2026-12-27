@@ -217,7 +217,7 @@ fn bootstrap_registry(state: &Path) -> MockRegistry {
         // Registry presence changes only after the fake npm upload succeeds,
         // regardless of how many read-only preflight probes run first.
         (path.starts_with("/npm/pipeline-app/") && published.exists())
-            .then(|| r#"{"version":"0.1.0"}"#.to_owned())
+            .then(|| r#"{"name":"pipeline-app","version":"0.1.0","dist":{"integrity":"sha512-z4PhNX7vuL3xVChQ1m2AB9Yg5AULVxXcg/SpIdNs6c5H0NE8XYXysP+DGNKHfuwvY7kxvUdBeoGlODJ6+SfaPg=="}}"#.to_owned())
     })
 }
 

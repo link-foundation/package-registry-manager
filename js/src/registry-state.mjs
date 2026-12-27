@@ -6,7 +6,7 @@ import {
   normalizedNugetVersion,
   versionEvidence,
 } from "./publication-state.mjs";
-import { getJson } from "./request-policy.mjs";
+import { delay, getJson } from "./request-policy.mjs";
 import {
   applyPublisherTarget,
   compareRepositories,
@@ -549,12 +549,41 @@ export async function probePackage(packageInfo, options = {}) {
     };
   }
   if (packageInfo.registry === "npm" && document.version === "0.0.0-stage") {
-    return {
-      version_state: "processing",
-      registry_state_reason:
-        "npm is processing the first release; wait for the public version before publishing again",
-      registry_evidence_url: url,
-    };
+    if (packageInfo.version && packageInfo.version !== "0.0.0-stage") {
+      const exact = `${url.slice(0, -"latest".length)}${encodeURIComponent(packageInfo.version)}`;
+      for (const ms of [0, 500, 1500]) {
+        if (ms) {
+          await (options.sleep ?? delay)(ms);
+        }
+        const found = await getJson(exact, {
+          ...options,
+          probeReads: undefined,
+        });
+        if (
+          found?.name === packageInfo.name &&
+          found.version === packageInfo.version &&
+          /^sha512-[A-Za-z0-9+/]{86}==$/.test(found.dist?.integrity ?? "")
+        ) {
+          exactUrl = exact;
+          document = found;
+          break;
+        }
+        if (found === undefined) {
+          break;
+        }
+        (options.log ?? console.error)(
+          `npm is processing ${packageInfo.name}@${packageInfo.version}. Waiting for public integrity metadata.`,
+        );
+      }
+    }
+    if (!exactUrl) {
+      return {
+        version_state: "processing",
+        registry_state_reason:
+          "npm is processing the first release; wait for the public version before publishing again",
+        registry_evidence_url: url,
+      };
+    }
   }
   const audit = await versionEvidence(
     packageInfo,

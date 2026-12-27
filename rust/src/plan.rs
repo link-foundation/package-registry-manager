@@ -569,6 +569,9 @@ fn version_plan_mode(package: &Package) -> Option<PlanMode> {
         .audit
         .get("version_state")
         .and_then(serde_json::Value::as_str);
+    if state == Some("processing") {
+        return Some(PlanMode::UnknownVersion);
+    }
     if state == Some("manifest-version-unknown")
         && package
             .audit

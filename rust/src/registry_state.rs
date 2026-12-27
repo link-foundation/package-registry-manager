@@ -477,7 +477,7 @@ impl RegistryClient {
                 }
             }
         }
-        let document = match lookup {
+        let mut document = match lookup {
             Lookup::Unknown => {
                 return PackageState {
                     registry_http_status,
@@ -520,6 +520,27 @@ impl RegistryClient {
                 audit: invalid_version_metadata(package, &url, "invalid registry metadata"),
                 ..PackageState::default()
             };
+        }
+        if package.registry == Registry::Npm && document["version"] == "0.0.0-stage" {
+            if let Some(version) = package.version.as_deref().filter(|v| *v != "0.0.0-stage") {
+                let target = format!(
+                    "{}{}",
+                    url.trim_end_matches("latest"),
+                    encode_uri_component(version)
+                );
+                for ms in [0, 500, 1500] {
+                    tokio::time::sleep(Duration::from_millis(ms)).await;
+                    match self.get_json(&target).await{
+                        Lookup::Found(found) if found["name"]==package.name && found["version"]==version && valid_integrity(&found)=>{
+                            document=found;
+                            exact_url=Some(target);
+                            break;
+                        }
+                        Lookup::Unknown=>break,
+                        _=>eprintln!("npm is processing {}@{version}. Waiting for public integrity metadata.",package.name),
+                    }
+                }
+            }
         }
         if package.registry == Registry::Npm && document["version"] == "0.0.0-stage" {
             let mut audit = invalid_version_metadata(
@@ -879,4 +900,16 @@ fn valid_metadata(package: &Package, doc: &Value) -> bool {
         }
         _ => true,
     }
+}
+
+fn valid_integrity(doc: &Value) -> bool {
+    use base64::Engine as _;
+    doc["dist"]["integrity"]
+        .as_str()
+        .and_then(|hash| hash.strip_prefix("sha512-"))
+        .is_some_and(|s| {
+            base64::engine::general_purpose::STANDARD
+                .decode(s)
+                .is_ok_and(|bytes| bytes.len() == 64)
+        })
 }

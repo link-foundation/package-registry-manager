@@ -95,3 +95,37 @@ test("PyPI searches later unique distributions and preserves unknown evidence", 
     true,
   );
 });
+test("npm 404 to processing to exact release requires matching public integrity", async () => {
+  const pkg = { registry: "npm", name: "demo", version: "1.2.3" };
+  const responses = [
+    null,
+    null,
+    { version: "0.0.0-stage" },
+    null,
+    null,
+    null,
+    { version: "0.0.0-stage" },
+    {
+      name: "demo",
+      version: "1.2.3",
+      dist: { integrity: `sha512-${"A".repeat(86)}==` },
+    },
+  ];
+  const options = {
+    fetch: async () => {
+      const doc = responses.shift();
+      return response(doc, doc ? 200 : 404);
+    },
+    log: () => {},
+    sleep: async () => {},
+  };
+  assert.equal((await probePackage(pkg, options)).exists, false);
+  const pending = await probePackage(pkg, options);
+  assert.equal(pending.version_state, "processing");
+  assert.equal(pending.exists, undefined);
+  assert.equal(
+    (await probePackage(pkg, options)).manifest_version_exists,
+    true,
+  );
+  assert.equal(responses.length, 0);
+});

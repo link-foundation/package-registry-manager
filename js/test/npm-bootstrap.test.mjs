@@ -47,7 +47,14 @@ test(
     let exactLookups = 0;
     const registry = (url) => {
       if (url.endsWith("/pipeline-app/0.1.0") && exactLookups++ > 0) {
-        return { version: "0.1.0" };
+        return {
+          name: "pipeline-app",
+          version: "0.1.0",
+          dist: {
+            integrity:
+              "sha512-z4PhNX7vuL3xVChQ1m2AB9Yg5AULVxXcg/SpIdNs6c5H0NE8XYXysP+DGNKHfuwvY7kxvUdBeoGlODJ6+SfaPg==",
+          },
+        };
       }
       return null;
     };
@@ -719,7 +726,14 @@ test(
     let exactLookups = 0;
     const registry = (url) =>
       url.endsWith("/pipeline-app/0.1.0") && exactLookups++ > 0
-        ? { version: "0.1.0" }
+        ? {
+            name: "pipeline-app",
+            version: "0.1.0",
+            dist: {
+              integrity:
+                "sha512-z4PhNX7vuL3xVChQ1m2AB9Yg5AULVxXcg/SpIdNs6c5H0NE8XYXysP+DGNKHfuwvY7kxvUdBeoGlODJ6+SfaPg==",
+            },
+          }
         : null;
     // npm trust github fails, so verify-trusted-publisher throws.
     const error = await withEnv({ FAKE_TRUST_GITHUB: "fail" }, () =>

@@ -38,6 +38,36 @@ export function eligibleReleaseRuns(runs, branch) {
   );
 }
 
+export async function releaseHistory(session, slug, branch) {
+  const capture = (args) =>
+    session.capture({ command: { program: "gh", args }, cwd: "." });
+  const runs = [];
+  // Each event gets its own bounded history, so PR traffic cannot hide releases.
+  for (const event of ["push", "workflow_dispatch"]) {
+    const list = await capture([
+      "run",
+      "list",
+      "--repo",
+      slug,
+      "--workflow",
+      session.plan.trusted_publisher.workflow,
+      "--branch",
+      branch,
+      "--event",
+      event,
+      "--limit",
+      "100",
+      "--json",
+      RELEASE_RUN_FIELDS,
+    ]);
+    if (list.code !== 0) {
+      throw new Error("could not list the release workflow runs");
+    }
+    runs.push(...JSON.parse(String(list.stdout || "[]")));
+  }
+  return eligibleReleaseRuns(runs, branch);
+}
+
 /** Cache one selection so inspection and repair retry the same release. */
 export async function selectReleaseRun(session) {
   if (session.releaseSelection) {
@@ -63,31 +93,7 @@ export async function selectReleaseRun(session) {
       "could not determine the release workflow's default branch",
     );
   }
-  const runs = [];
-  // Each event gets its own bounded history, so PR traffic cannot hide releases.
-  for (const event of ["push", "workflow_dispatch"]) {
-    const list = await capture([
-      "run",
-      "list",
-      "--repo",
-      slug,
-      "--workflow",
-      session.plan.trusted_publisher.workflow,
-      "--branch",
-      branch,
-      "--event",
-      event,
-      "--limit",
-      "100",
-      "--json",
-      RELEASE_RUN_FIELDS,
-    ]);
-    if (list.code !== 0) {
-      throw new Error("could not list the release workflow runs");
-    }
-    runs.push(...JSON.parse(String(list.stdout || "[]")));
-  }
-  const eligible = eligibleReleaseRuns(runs, branch);
+  const eligible = await releaseHistory(session, slug, branch);
   for (const run of eligible.filter((item) => item.conclusion === "failure")) {
     const details = await capture([
       "run",

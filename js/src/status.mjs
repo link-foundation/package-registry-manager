@@ -478,6 +478,8 @@ function matchingRelease(item, release) {
 
 const ACTIONS = {
   published: "none",
+  processing:
+    "wait for npm to publish this version and its integrity metadata. Do not publish again",
   pending: "wait for the release workflow to finish",
   failed: "read the failed jobs, then retry the release",
   missing: "the release finished without this version; inspect its publish job",
@@ -499,6 +501,12 @@ export function packageStatuses(packages, release) {
       state = "not-publishable";
     } else if (reason) {
       state = "excluded";
+    } else if (
+      (packageInfo.expected_version_state ?? packageInfo.version_state) ===
+        "processing" &&
+      !packageInfo.expected_version_exists
+    ) {
+      state = "processing";
     } else if (!expected || packageInfo.expected_version_exists === undefined) {
       state = "unknown";
     } else if (packageInfo.expected_version_exists === true) {
@@ -603,7 +611,7 @@ export function summarizeReports(reports) {
     ]) {
       summary[key] += report.summary[key] ?? 0;
     }
-    for (const state of ["excluded", "staged"]) {
+    for (const state of ["excluded", "staged", "processing"]) {
       if (report.summary[state]) {
         summary[state] = (summary[state] ?? 0) + report.summary[state];
       }
@@ -806,6 +814,7 @@ export function renderStatusText(report, options = {}) {
     "unknown",
     "excluded",
     "staged",
+    "processing",
   ]
     .filter((state) => summary[state])
     .map((state) => `${summary[state]} ${state}`);

@@ -22,9 +22,24 @@ impl Session<'_> {
     pub(super) async fn wait(&mut self, step: &SetupStep) -> Result<()> {
         let url = self.expand_text(step.url.as_deref().unwrap_or_default());
         let deadline = Instant::now() + self.options.wait_timeout;
+        let upload = step.id == "wait-for-registry" && self.plan.registry == crate::Registry::Npm;
+        let mut interval = self.options.poll_interval;
         loop {
             if let Lookup::Found(document) = self.client.get_json(&url).await {
-                if truthy(&document)
+                if upload
+                    && document["version"] != "0.0.0-stage"
+                    && (document["name"] != self.plan.package.name
+                        || document["version"].as_str()
+                            != self.values.get("version").map(String::as_str)
+                        || self
+                            .values
+                            .get("pack_digest")
+                            .is_none_or(|hash| document["dist"]["integrity"] != hash.as_str()))
+                {
+                    bail!("Public npm package identity, version or integrity does not match the reviewed archive");
+                }
+                if (!upload || document["version"] != "0.0.0-stage")
+                    && truthy(&document)
                     && (step.id != "confirm-provenance" || self.is_trusted_release(&document))
                 {
                     if step.id == "confirm-provenance" {
@@ -37,7 +52,14 @@ impl Session<'_> {
             if Instant::now() > deadline {
                 bail!("timed out waiting for {url}");
             }
-            tokio::time::sleep(self.options.poll_interval).await;
+            if upload {
+                eprintln!(
+                    "Waiting for npm to process {}@{}",
+                    self.plan.package.name, self.values["version"]
+                );
+                interval = (interval * 2).min(std::time::Duration::from_secs(30));
+            }
+            tokio::time::sleep(interval).await;
         }
     }
 
@@ -64,6 +86,37 @@ impl Session<'_> {
         Ok(result.stdout)
     }
 
+    pub(super) async fn release_history(
+        &self,
+        slug: &str,
+        workflow: &str,
+        branch: &str,
+    ) -> Result<Vec<Value>> {
+        let mut runs = Vec::new();
+        for event in ["push", "workflow_dispatch"] {
+            let output = self
+                .release_query(&[
+                    "run",
+                    "list",
+                    "--repo",
+                    slug,
+                    "--workflow",
+                    workflow,
+                    "--branch",
+                    branch,
+                    "--event",
+                    event,
+                    "--limit",
+                    "100",
+                    "--json",
+                    RELEASE_RUN_FIELDS,
+                ])
+                .await?;
+            runs.extend(json_list(&output)?);
+        }
+        Ok(eligible_release_runs(runs, branch))
+    }
+
     pub(super) async fn select_release_run(&mut self) -> Result<ReleaseSelection> {
         if let Some(selection) = &self.release_selection {
             return Ok(selection.clone());
@@ -86,29 +139,7 @@ impl Session<'_> {
         {
             bail!("could not determine the release workflow's default branch");
         }
-        let mut runs = Vec::new();
-        for event in ["push", "workflow_dispatch"] {
-            let output = self
-                .release_query(&[
-                    "run",
-                    "list",
-                    "--repo",
-                    &slug,
-                    "--workflow",
-                    workflow,
-                    "--branch",
-                    &branch,
-                    "--event",
-                    event,
-                    "--limit",
-                    "100",
-                    "--json",
-                    RELEASE_RUN_FIELDS,
-                ])
-                .await?;
-            runs.extend(json_list(&output)?);
-        }
-        let eligible = eligible_release_runs(runs, &branch);
+        let eligible = self.release_history(&slug, workflow, &branch).await?;
         let mut selection = ReleaseSelection {
             run: eligible.first().cloned(),
             publish_failure: false,

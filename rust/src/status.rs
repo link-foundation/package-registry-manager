@@ -408,6 +408,8 @@ fn package_status(
         "not-publishable"
     } else if excluded(item) {
         "excluded"
+    } else if row["version_state"] == "processing" && present != Some(true) {
+        "processing"
     } else {
         match (expected, present, release["state"].as_str()) {
             (None, _, _) | (_, None, _) => "unknown",
@@ -459,6 +461,7 @@ fn package_status(
     row["state"] = json!(state);
     row["action"] = json!(match state {
         "published" | "not-publishable" => "none",
+        "processing" => "wait for npm public integrity metadata. Do not publish again",
         "pending" => "wait for the release workflow to finish",
         "staged" => "check staging and approve public release",
         "excluded" => "confirm package ownership and scope",

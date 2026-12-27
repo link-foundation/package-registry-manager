@@ -366,6 +366,15 @@ impl<'a> Session<'a> {
             }
             StepKind::Api => self.api_step(step).await,
             StepKind::Manual => {
+                if self
+                    .plan
+                    .package
+                    .audit
+                    .get("version_state")
+                    .is_some_and(|s| s == "processing")
+                {
+                    bail!("npm is processing this version. Wait for public integrity metadata before retrying setup.");
+                }
                 println!("{}", step.description);
                 if step.id == "confirm-oidc-cleanup" {
                     if self.holds("oidc-release-verified") {
@@ -386,6 +395,13 @@ impl<'a> Session<'a> {
 
     async fn check_registry(&mut self) -> Result<()> {
         let state = self.client.probe_package(&self.plan.package).await;
+        if state
+            .audit
+            .get("version_state")
+            .is_some_and(|s| s == "processing")
+        {
+            bail!("npm is processing this version. Do not publish again.");
+        }
         let Some(exists) = state.exists else {
             bail!(
                 "could not determine whether {} exists on {}",
