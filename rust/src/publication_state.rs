@@ -193,9 +193,16 @@ pub(crate) async fn evidence_from(
         match client.get_json(&exact_url).await {
             Lookup::Missing => Some(false),
             Lookup::Found(value)
-                if (item.registry == Registry::Npm && value["version"] == *version)
+                if (item.registry == Registry::Npm
+                    && value["version"] == *version
+                    && value
+                        .get("name")
+                        .is_none_or(|name| name == item.name.as_str()))
                     || (item.registry == Registry::CratesIo
-                        && value["version"]["num"] == *version) =>
+                        && value["version"]["num"] == *version
+                        && value["version"]
+                            .get("crate")
+                            .is_none_or(|name| name == item.name.as_str())) =>
             {
                 Some(true)
             }

@@ -255,3 +255,25 @@ test("a closed settings page reconnects once per batch and reuses the replacemen
   assert.equal(connections, 2);
   assert.equal(reads, 3);
 });
+
+test("a different package's exact version cannot prove publication", async () => {
+  for (const registry of ["npm", "crates-io"]) {
+    const latest =
+      registry === "npm"
+        ? { name: "demo", version: "1.1.0" }
+        : { crate: { name: "demo" }, versions: [] };
+    const exact =
+      registry === "npm"
+        ? { name: "other", version: "1.0.0" }
+        : { version: { crate: "other", num: "1.0.0" } };
+    const state = await probePackage(
+      { registry, name: "demo", version: "1.0.0" },
+      {
+        requestLimiter: async () => {},
+        fetch: async (url) => response(url.endsWith("/1.0.0") ? exact : latest),
+      },
+    );
+    assert.equal(state.manifest_version_exists, undefined, registry);
+    assert.match(state.registry_state_reason, /invalid/);
+  }
+});

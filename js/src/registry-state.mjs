@@ -6,7 +6,7 @@ import {
   normalizedNugetVersion,
   versionEvidence,
 } from "./publication-state.mjs";
-import { delay, getJson } from "./request-policy.mjs";
+import { delay, getJson, mapRegistryPackages } from "./request-policy.mjs";
 import {
   applyPublisherTarget,
   compareRepositories,
@@ -164,17 +164,7 @@ export async function probeRegistryState(inspection, options = {}) {
   await resolveRepository(probed, options);
   options.slug = repositorySlug(probed.repository);
   await inspectManifestRepositories(probed);
-  const queues = Map.groupBy(probed.packages, (pkg) => pkg.registry);
-  await Promise.all(
-    [...queues.values()].flatMap((packages) => {
-      const items = packages.values();
-      return Array.from({ length: Math.min(4, packages.length) }, async () => {
-        for (const pkg of items) {
-          await probe(pkg);
-        }
-      });
-    }),
-  );
+  await mapRegistryPackages(probed.packages, probe);
   return probed;
   async function probe(packageInfo) {
     if (!packageInfo.publishable) {
@@ -336,8 +326,8 @@ export async function probeRegistryState(inspection, options = {}) {
         ["npm", "crates-io", "pypi"].includes(packageInfo.registry)
       ) {
         applyPublisherTarget(packageInfo, options);
-        verifyPublisherSettings(packageInfo, probed.repository);
       }
+      verifyPublisherSettings(packageInfo, probed.repository);
     } catch (error) {
       if (!options.onError) {
         throw error;

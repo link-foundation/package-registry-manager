@@ -297,3 +297,29 @@ async fn invalid_npm_identity_never_becomes_a_missing_release() {
     assert!(!state.audit.contains_key("manifest_version_exists"));
     assert_eq!(server.requests().len(), 1);
 }
+
+#[tokio::test]
+async fn exact_version_must_belong_to_the_requested_package() {
+    let server = MockRegistry::start(|path| {
+        let name = if path.ends_with("/latest") {
+            "demo"
+        } else {
+            "other"
+        };
+        Some(serde_json::json!({"name":name,"version":"1.0.0"}).to_string())
+    });
+    let client = RegistryClient::new(
+        Endpoints::default().with("PACKAGE_REGISTRY_MANAGER_NPM_REGISTRY", &server.base),
+        false,
+    );
+    let pkg = Package::new(
+        Registry::Npm,
+        "demo".into(),
+        Some("1.0.0".into()),
+        "package.json".into(),
+    );
+    let state = client.probe_package(&pkg).await;
+    assert_eq!(state.exists, Some(true));
+    assert!(!state.audit.contains_key("manifest_version_exists"));
+    assert_eq!(server.requests().len(), 2);
+}

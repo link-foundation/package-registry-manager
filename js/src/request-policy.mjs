@@ -141,3 +141,20 @@ async function readDocument(url, options, format) {
     }
   }
 }
+
+/** Bound concurrent probes independently for each registry, keeping manifest order. */
+export async function mapRegistryPackages(packages, probe) {
+  const results = new Array(packages.length);
+  const queues = Map.groupBy(packages.keys(), (i) => packages[i].registry);
+  await Promise.all(
+    [...queues.values()].flatMap((indices) => {
+      const items = indices.values();
+      return Array.from({ length: Math.min(4, indices.length) }, async () => {
+        for (const i of items) {
+          results[i] = await probe(packages[i]);
+        }
+      });
+    }),
+  );
+  return results;
+}

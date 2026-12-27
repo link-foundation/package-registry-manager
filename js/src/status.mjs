@@ -1,3 +1,4 @@
+import { mapRegistryPackages } from "./request-policy.mjs";
 import { exclusion, readiness, summarizeReadiness } from "./readiness.mjs";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -367,103 +368,101 @@ export async function addExpectedVersions(
   options = {},
 ) {
   const probe = options.probePackage ?? probePackage;
-  return Promise.all(
-    packages.map(async (packageInfo) => {
-      let expected = expectedVersion ?? packageInfo.version ?? null;
-      if (
-        packageInfo.registry === "go-modules" &&
-        expected &&
-        /^\d/.test(expected)
-      ) {
-        expected = `v${expected}`;
+  return mapRegistryPackages(packages, async (packageInfo) => {
+    let expected = expectedVersion ?? packageInfo.version ?? null;
+    if (
+      packageInfo.registry === "go-modules" &&
+      expected &&
+      /^\d/.test(expected)
+    ) {
+      expected = `v${expected}`;
+    }
+    const result = { ...packageInfo, expected_version: expected };
+    if (exclusion(packageInfo) || !expected || options.offline) {
+      return result;
+    }
+    if (
+      packageInfo.version === expected &&
+      (!options.refresh || packageInfo.manifest_version_exists === true)
+    ) {
+      result.expected_version_exists =
+        packageInfo.manifest_version_exists ??
+        (confirmedAbsent(packageInfo, packageInfo.exists_on_registry)
+          ? false
+          : undefined);
+      return result;
+    }
+    const sameVersion = packageInfo.version === expected;
+    delete result.expected_version_exists;
+    if (sameVersion) {
+      for (const key of [
+        "exists_on_registry",
+        "manifest_version_exists",
+        "version_state",
+        "registry_state_reason",
+        "latest_version",
+        "version_evidence_url",
+        "registry_http_status",
+      ]) {
+        delete result[key];
       }
-      const result = { ...packageInfo, expected_version: expected };
-      if (exclusion(packageInfo) || !expected || options.offline) {
-        return result;
-      }
-      if (
-        packageInfo.version === expected &&
-        (!options.refresh || packageInfo.manifest_version_exists === true)
-      ) {
-        result.expected_version_exists =
-          packageInfo.manifest_version_exists ??
-          (confirmedAbsent(packageInfo, packageInfo.exists_on_registry)
-            ? false
-            : undefined);
-        return result;
-      }
-      const sameVersion = packageInfo.version === expected;
-      delete result.expected_version_exists;
+    }
+    const errors = [];
+    try {
+      const state = await probe(
+        { ...packageInfo, version: expected },
+        {
+          ...options,
+          onError: (error) => {
+            errors.push(error);
+            options.onError?.(error);
+          },
+        },
+      );
       if (sameVersion) {
         for (const key of [
-          "exists_on_registry",
           "manifest_version_exists",
           "version_state",
-          "registry_state_reason",
-          "latest_version",
           "version_evidence_url",
           "registry_http_status",
         ]) {
-          delete result[key];
-        }
-      }
-      const errors = [];
-      try {
-        const state = await probe(
-          { ...packageInfo, version: expected },
-          {
-            ...options,
-            onError: (error) => {
-              errors.push(error);
-              options.onError?.(error);
-            },
-          },
-        );
-        if (sameVersion) {
-          for (const key of [
-            "manifest_version_exists",
-            "version_state",
-            "version_evidence_url",
-            "registry_http_status",
-          ]) {
-            if (state[key] !== undefined) {
-              result[key] = state[key];
-            }
+          if (state[key] !== undefined) {
+            result[key] = state[key];
           }
         }
-        if (state.exists !== undefined) {
-          result.exists_on_registry = state.exists;
-        }
-        if (state.latest_version !== undefined) {
-          result.latest_version = state.latest_version;
-        }
-        if (state.manifest_version_exists !== undefined) {
-          result.expected_version_exists = state.manifest_version_exists;
-        } else if (
-          confirmedAbsent(
-            { ...state, registry: packageInfo.registry },
-            state.exists,
-          )
-        ) {
-          result.expected_version_exists = false;
-        }
-        if (state.version_state !== undefined) {
-          result.expected_version_state = state.version_state;
-        }
-        if (state.version_evidence_url !== undefined) {
-          result.expected_version_evidence_url = state.version_evidence_url;
-        }
-        if (state.registry_state_reason !== undefined) {
-          result.registry_state_reason = state.registry_state_reason;
-        } else if (errors.length) {
-          result.registry_state_reason = errors.at(-1).message;
-        }
-      } catch (error) {
-        result.expected_version_error = error.message;
       }
-      return result;
-    }),
-  );
+      if (state.exists !== undefined) {
+        result.exists_on_registry = state.exists;
+      }
+      if (state.latest_version !== undefined) {
+        result.latest_version = state.latest_version;
+      }
+      if (state.manifest_version_exists !== undefined) {
+        result.expected_version_exists = state.manifest_version_exists;
+      } else if (
+        confirmedAbsent(
+          { ...state, registry: packageInfo.registry },
+          state.exists,
+        )
+      ) {
+        result.expected_version_exists = false;
+      }
+      if (state.version_state !== undefined) {
+        result.expected_version_state = state.version_state;
+      }
+      if (state.version_evidence_url !== undefined) {
+        result.expected_version_evidence_url = state.version_evidence_url;
+      }
+      if (state.registry_state_reason !== undefined) {
+        result.registry_state_reason = state.registry_state_reason;
+      } else if (errors.length) {
+        result.registry_state_reason = errors.at(-1).message;
+      }
+    } catch (error) {
+      result.expected_version_error = error.message;
+    }
+    return result;
+  });
 }
 
 // Job ids can be replaced by display names or prefixed by a reusable caller.
@@ -870,6 +869,7 @@ export async function buildStatusReport(inspection, options = {}) {
   );
   const release = options.release ?? { state: "unavailable" };
   const refreshes = new Map();
+  const probeReads = new Map();
   const refresh = (pkg, opts) => {
     const key = JSON.stringify([pkg.registry, pkg.name, pkg.version]);
     if (!refreshes.has(key)) {
@@ -902,31 +902,30 @@ export async function buildStatusReport(inspection, options = {}) {
     }
     return refreshes.get(key);
   };
-  const statuses = await Promise.all(
-    filtered.map(async (item) => {
-      const current =
-        options.releases?.find(
-          (r) => r.workflow === (options.workflow ?? item.workflow),
-        ) ?? (options.releases ? null : release);
-      const packages = options.expectedVersions
-        ? await addExpectedVersions(
-            [item],
-            item.version_source === "--container-tag" ||
-              (current?.workflow && current.workflow !== item.workflow)
-              ? undefined
-              : current?.version,
-            {
-              ...options.probeOptions,
-              offline: options.offline ?? options.probeOptions?.offline,
-              ...(options.wait && current?.state === "succeeded"
-                ? { refresh: true, probePackage: refresh }
-                : {}),
-            },
-          )
-        : [item];
-      return packageStatuses(packages, current)[0];
-    }),
-  );
+  const statuses = await mapRegistryPackages(filtered, async (item) => {
+    const current =
+      options.releases?.find(
+        (r) => r.workflow === (options.workflow ?? item.workflow),
+      ) ?? (options.releases ? null : release);
+    const packages = options.expectedVersions
+      ? await addExpectedVersions(
+          [item],
+          item.version_source === "--container-tag" ||
+            (current?.workflow && current.workflow !== item.workflow)
+            ? undefined
+            : current?.version,
+          {
+            ...options.probeOptions,
+            probeReads,
+            offline: options.offline ?? options.probeOptions?.offline,
+            ...(options.wait && current?.state === "succeeded"
+              ? { refresh: true, probePackage: refresh }
+              : {}),
+          },
+        )
+      : [item];
+    return packageStatuses(packages, current)[0];
+  });
   return {
     schema_version: 1,
     repository: {

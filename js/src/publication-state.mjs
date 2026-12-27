@@ -35,7 +35,11 @@ export async function versionEvidence(item, document, url, options, getJson) {
       if (expected) {
         state.version_evidence_url = `${url.slice(0, -"latest".length)}${encodeURIComponent(expected)}`;
         const exact = await getJson(state.version_evidence_url, options);
-        if (exact === null || exact?.version === expected) {
+        if (
+          exact === null ||
+          (exact?.version === expected &&
+            (exact.name === undefined || exact.name === item.name))
+        ) {
           state.manifest_version_exists = exact !== null;
         } else {
           state.registry_state_reason =
@@ -52,7 +56,12 @@ export async function versionEvidence(item, document, url, options, getJson) {
         : undefined;
       if (expected) {
         const exact = await getJson(state.version_evidence_url, options);
-        if (exact === null || exact?.version?.num === expected) {
+        if (
+          exact === null ||
+          (exact?.version?.num === expected &&
+            (exact.version.crate === undefined ||
+              exact.version.crate === item.name))
+        ) {
           state.manifest_version_exists = exact !== null;
         } else {
           state.registry_state_reason =

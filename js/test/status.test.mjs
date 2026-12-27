@@ -592,3 +592,27 @@ test("a successful wait refreshes duplicate negatives and drops inaccessible evi
     }
   }
 });
+
+test("release tag refresh limits concurrent work per registry and preserves manifest order", async () => {
+  const packages = Array.from({ length: 12 }, (_, i) => ({
+    name: `pkg-${i}`,
+    registry: "npm",
+    version: "1.0.0",
+    publishable: true,
+  }));
+  let active = 0;
+  let peak = 0;
+  const result = await addExpectedVersions(packages, "1.1.0", {
+    probePackage: async () => {
+      peak = Math.max(peak, ++active);
+      await Promise.resolve();
+      active--;
+      return { manifest_version_exists: true };
+    },
+  });
+  assert.ok(peak > 0 && peak <= 4, String(peak));
+  assert.deepEqual(
+    result.map((p) => p.name),
+    packages.map((p) => p.name),
+  );
+});

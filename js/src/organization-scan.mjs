@@ -252,7 +252,13 @@ export async function withAccountScan(options, callback) {
             ...saved.findings.filter((f) => !f.package),
             ...packageFindings(inspection),
           ];
-          saved.item.errors = item.errors;
+          if (item.errors.length) {
+            saved.item.status = "incomplete";
+            saved.item.errors = item.errors;
+            saved.item.error = item.errors
+              .map((error) => error.message)
+              .join("; ");
+          }
         }
         if (saved) {
           scan.findings.push(...saved.findings);

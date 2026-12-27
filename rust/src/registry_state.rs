@@ -878,9 +878,7 @@ impl RegistryClient {
                 }
                 let urls = package.manifest_urls.clone();
                 compare_repositories(package, &probed.repository, &urls);
-                if state.exists == Some(true) {
-                    verify_publisher_settings(package, &probed.repository);
-                }
+                verify_publisher_settings(package, &probed.repository);
             }
         }
         probed
