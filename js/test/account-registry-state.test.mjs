@@ -25,7 +25,12 @@ test("account scans query NuGet, RubyGems and JSR without guessing trusted-publi
           return {
             ok: true,
             status: 200,
-            json: async () => ({ versions: ["1.0.0"] }),
+            json: async () =>
+              ({
+                nuget: { versions: ["1.0.0"] },
+                rubygems: { name, version: "1.0.0" },
+                jsr: { name, versions: { "1.0.0": {} } },
+              })[registry],
           };
         },
       },
