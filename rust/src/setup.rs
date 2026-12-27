@@ -507,7 +507,7 @@ impl<'a> Session<'a> {
         let output = result.stdout.as_str();
         match step.id.as_str() {
             "check-sign-in" if result.code != 0 && self.plan.registry == Registry::Npm => {
-                self.check_npm_login(step).await?
+                self.check_npm_login(step).await?;
             }
             "check-sign-in" => self.toggle("signed-out", result.code != 0),
             "check-trust" | "verify-trusted-publisher" => {
@@ -737,6 +737,9 @@ impl<'a> Session<'a> {
                 return Ok(());
             }
             return self.recover_bootstrap().await;
+        }
+        if step.id == "retry-repaired-release" {
+            self.guard_retry().await?;
         }
         if step.id == "rerun-release" {
             self.guard_retry().await?;

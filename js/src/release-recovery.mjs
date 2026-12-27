@@ -72,6 +72,10 @@ export function planRecovery(plan, version, authorize) {
   plan.steps = plan.steps.filter(
     (s) =>
       ![
+        "publish-container",
+        "publish-version",
+        "publish-tag",
+        "verify-oidc-release",
         "rerun-release",
         "inspect-release-run",
         "read-release-failure",
@@ -82,7 +86,17 @@ export function planRecovery(plan, version, authorize) {
       ].includes(s.id),
   );
   const index = plan.steps.findIndex(
-    (s) => s.id === "wait-for-registry" && plan.registry === "pypi",
+    (s) =>
+      (s.id === "wait-for-registry" &&
+        plan.registry === "pypi" &&
+        plan.package.exists_on_registry !== true) ||
+      [
+        "verify-central-publication",
+        "verify-nuget-release",
+        "verify-packagist-package",
+        "verify-swift-release",
+        "confirm-oidc-cleanup",
+      ].includes(s.id),
   );
   plan.steps.splice(index < 0 ? plan.steps.length : index, 0, step);
 }

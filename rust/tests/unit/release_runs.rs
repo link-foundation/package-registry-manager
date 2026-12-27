@@ -89,6 +89,11 @@ fn bounded_history_and_scoped_rejections() {
             expected
         );
     }
+    assert!(!published(&[
+        json!({"name":"Release","conclusion":"success","steps":[
+           {"name":"Run lint","conclusion":"success"},{"name":"Publish npm","conclusion":"skipped"}
+        ]})
+    ]));
     let log = "npm rejected the OIDC exchange for @org/app (404): add a trusted publisher";
     assert!(rejected_for(log, "npm", "@org/app"));
     assert!(!rejected_for(log, "npm", "@org/ap"));

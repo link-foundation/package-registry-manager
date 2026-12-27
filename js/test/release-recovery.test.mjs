@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { releaseJobs, triggerRelease } from "../src/release-trigger.mjs";
+import { REGISTRIES } from "../src/model.mjs";
 import { planRecovery } from "../src/release-recovery.mjs";
 
 const parent = "a".repeat(40),
@@ -51,6 +52,8 @@ function mock({
     parse: () => document,
     probe: async () => ({
       manifest_version_exists: old || ++reads >= 3,
+      trusted: true,
+      latest_version: options.version,
       version_commit: sha,
       version_provenance: !missing,
       version_trusted: true,
@@ -166,4 +169,58 @@ test("required inputs and false step conditions cannot dispatch a release", () =
     releaseJobs(document, "main", "workflow_dispatch", options),
     [],
   );
+});
+
+test("every registry requires new exact evidence and an effective publishing job", async () => {
+  for (const registry of REGISTRIES) {
+    const target = { ...options, registry };
+    const io = mock();
+    io.document.jobs.release.steps = [
+      { name: `Publish to ${registry}`, run: "./publish.sh" },
+    ];
+    assert.equal(await triggerRelease(target, io), 11, registry);
+    const unsupported = mock();
+    unsupported.probe = async () => ({});
+    await assert.rejects(triggerRelease(target, unsupported), /unpublished/);
+    assert.equal(unsupported.writes.length, 0);
+    const plan = {
+      registry,
+      package: target,
+      steps: [
+        { id: "publish-tag" },
+        { id: "publish-version" },
+        { id: "publish-container" },
+      ],
+    };
+    planRecovery(plan, target.version);
+    assert.deepEqual(
+      plan.steps.map((s) => s.id),
+      ["recover-release"],
+    );
+  }
+});
+test("a successful check in a Release job cannot mask skipped publication", async () => {
+  const io = mock();
+  io.document.jobs.release.steps.unshift({
+    name: "Set up release tools",
+    run: "npm ci",
+  });
+  io.document.jobs.release.steps[1].if = "false";
+  assert.deepEqual(
+    releaseJobs(io.document, "main", "workflow_dispatch", options),
+    [],
+  );
+  const run = mock();
+  const request = run.request;
+  run.request = async (...args) => {
+    const result = await request(...args);
+    if (result.jobs) {
+      result.jobs[0].steps = [
+        { name: "Lint", conclusion: "success" },
+        { name: "Publish to npm", conclusion: "skipped" },
+      ];
+    }
+    return result;
+  };
+  await assert.rejects(triggerRelease(options, run), /ran checks/);
 });

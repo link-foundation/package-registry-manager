@@ -45,7 +45,7 @@ struct State {
 }
 
 #[derive(Default)]
-pub(crate) struct Prompt {
+pub struct Prompt {
     #[cfg(target_os = "macos")]
     seen: bool,
     retried: bool,
@@ -54,7 +54,7 @@ pub(crate) struct Prompt {
 
 impl Prompt {
     #[cfg_attr(not(target_os = "macos"), allow(clippy::unused_async))]
-    pub(crate) async fn observe(&mut self, pending: &mut bool, dismissed: bool) {
+    pub async fn observe(&mut self, pending: &mut bool, dismissed: bool) {
         #[cfg(target_os = "macos")]
         if *pending && !self.seen {
             self.seen = crate::session_lock::mac_command(

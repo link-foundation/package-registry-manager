@@ -335,7 +335,6 @@ impl Session<'_> {
                     bail!("After you merge the manifest fix, use setup --recover-release VERSION on the current head.");
                 }
                 let id = super::json_text(&run["databaseId"]);
-                self.guard_retry().await?;
                 let args = ["run", "rerun", &id, "--repo", &slug, "--failed"];
                 let retry = SetupStep::new(
                     "retry-repaired-release",
@@ -347,10 +346,8 @@ impl Session<'_> {
                 .cwd(".")
                 .confirmed();
                 self.command(&retry).await?;
-                if corrected {
-                    self.values.insert("run_id".into(), id);
-                    self.conditions.remove("release-dispatch");
-                }
+                self.values.insert("run_id".into(), id);
+                self.conditions.remove("release-dispatch");
             }
         }
         Ok(())

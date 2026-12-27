@@ -335,7 +335,7 @@ test("exchange diagnostics require the requested registry and exact scoped name"
 });
 
 test("two hundred runs cost at most seven reads and a released version supersedes an old failure", async () => {
-  for (const first of ["Release", "checks", "lint"]) {
+  for (const first of ["Release", "checks", "skipped", "lint"]) {
     let calls = 0;
     const session = {
       plan: {
@@ -364,10 +364,16 @@ test("two hundred runs cost at most seven reads and a released version supersede
                     {
                       name:
                         id === 200
-                          ? first
+                          ? first === "skipped"
+                            ? "Release"
+                            : first
                           : first === "lint"
                             ? "lint"
                             : "Publish",
+                      steps:
+                        id === 200 && first === "skipped"
+                          ? [{ name: "Publish to npm", conclusion: "skipped" }]
+                          : [],
                       conclusion: id === 200 ? "success" : "failure",
                     },
                   ],
@@ -377,7 +383,10 @@ test("two hundred runs cost at most seven reads and a released version supersede
       },
     };
     const selected = await selectReleaseRun(session);
-    assert.equal(selected.publishFailure, first === "checks");
+    assert.equal(
+      selected.publishFailure,
+      ["checks", "skipped"].includes(first),
+    );
     assert.ok(calls <= 7);
     if (selected.publishFailure) {
       await assert.rejects(guardRetry(session), /branch changed/);

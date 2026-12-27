@@ -50,7 +50,11 @@ pub fn plan_recovery(plan: &mut SetupPlan, version: &str, authorize: Option<&str
     plan.steps.retain(|s| {
         !matches!(
             s.id.as_str(),
-            "rerun-release"
+            "publish-container"
+                | "publish-version"
+                | "publish-tag"
+                | "verify-oidc-release"
+                | "rerun-release"
                 | "inspect-release-run"
                 | "read-release-failure"
                 | "trigger-release"
@@ -62,7 +66,19 @@ pub fn plan_recovery(plan: &mut SetupPlan, version: &str, authorize: Option<&str
     let pos = plan
         .steps
         .iter()
-        .position(|s| s.id == "wait-for-registry" && plan.registry == crate::Registry::PyPi)
+        .position(|s| {
+            (s.id == "wait-for-registry"
+                && plan.registry == crate::Registry::PyPi
+                && plan.package.exists_on_registry != Some(true))
+                || matches!(
+                    s.id.as_str(),
+                    "verify-central-publication"
+                        | "verify-nuget-release"
+                        | "verify-packagist-package"
+                        | "verify-swift-release"
+                        | "confirm-oidc-cleanup"
+                )
+        })
         .unwrap_or(plan.steps.len());
     plan.steps.insert(pos, step);
     Ok(())

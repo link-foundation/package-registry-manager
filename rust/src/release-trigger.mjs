@@ -63,6 +63,35 @@ function enabled(condition, context) {
   return evaluate(atoms);
 }
 
+// A job label and setup, dry-run or artifact-upload steps alone are
+// insufficient. Use the detected publishing job and the effective step guard.
+function uploadStep(text) {
+  return (
+    !/dry.run|preflight|smoke.test|setup|install|verify|artifact|check |preview/i.test(
+      text,
+    ) &&
+    /\b(?:publish\w*|upload|deploy|push|twine|semantic-release|release-gem)\b|gh release create|action-gh-release|git tag|release[.]m?js/i.test(
+      text,
+    )
+  );
+}
+
+const tools = {
+  "crates-io": /cargo|crates/i,
+  pypi: /pypi|twine|uv |poetry|hatch|flit|pdm /i,
+  "go-modules": /git tag|goreleaser/i,
+  packagist: /git tag|packagist/i,
+  swiftpm: /swift|git tag|gh release|action-gh-release/i,
+  "docker-hub": /docker/i,
+  ghcr: /ghcr|docker/i,
+  rubygems: /gem/i,
+  jsr: /deno|jsr/i,
+  "maven-central": /mvn|gradle|sonatype|maven/i,
+  "vscode-marketplace": /vsce/i,
+  "open-vsx": /ovsx/i,
+  "chrome-web-store": /chrome.?web.?store/i,
+};
+
 export function releaseJobs(document, branch, event, { jobs, registry }) {
   const triggers = document.on;
   const configured =
@@ -83,6 +112,7 @@ export function releaseJobs(document, branch, event, { jobs, registry }) {
   if (event === "push") {
     if (
       config.paths ||
+      config.branches?.some((b) => b.startsWith("!")) ||
       config["paths-ignore"] ||
       config["branches-ignore"] ||
       (config.tags && !config.branches)
@@ -130,32 +160,25 @@ export function releaseJobs(document, branch, event, { jobs, registry }) {
     if (jobs.length && !selected) {
       continue;
     }
-    if (!enabled(job.if, context) || /preflight|preview|dry.run/i.test(id)) {
-      continue;
-    }
-    const steps = (job.steps ?? []).filter(
-      (s) =>
-        /publish|upload|deploy|release|push-action|git push .*tag|twine|semantic-release/i.test(
-          [s.name, s.run, s.uses].join(" "),
-        ) && !/dry.run|preflight|smoke.test/i.test([s.name, s.run].join(" ")),
-    );
-    if (!steps.length && !(job.uses && selected)) {
-      continue;
-    }
     if (
-      steps.length &&
-      !steps.some(
-        (step) => enabled(step.if, context) && step.with?.push !== false,
-      )
+      !enabled(job.if, context) ||
+      /preflight|preview|dry.run|instant/i.test(id)
     ) {
       continue;
     }
-    if (
-      !selected &&
-      !JSON.stringify([id, steps])
-        .toLowerCase()
-        .includes(registry.split("-")[0])
-    ) {
+    const eligible = (job.steps ?? []).some((step) => {
+      const text = [step.name, step.run, step.uses].join(" ");
+      const provider =
+        tools[registry]?.test(text) ?? text.toLowerCase().includes(registry);
+      return (
+        (selected || provider) &&
+        uploadStep(text) &&
+        enabled(step.if, context) &&
+        ![false, "false"].includes(step.with?.push) &&
+        !step.with?.["dry-run"]
+      );
+    });
+    if (!eligible && !(job.uses && selected)) {
       continue;
     }
     result.push(job.name ?? id);
@@ -227,7 +250,9 @@ export async function triggerRelease(options, io) {
   if (version) {
     const before = await probe();
     requireEvidence(
-      before.manifest_version_exists === false || before.exists === false,
+      before.manifest_version_exists === false ||
+        (before.manifest_version_exists === undefined &&
+          before.exists === false),
       `Cannot establish that ${name}@${version} is unpublished. An existing version cannot verify a new release.`,
     );
   }
@@ -314,6 +339,10 @@ export async function triggerRelease(options, io) {
     const passed = finished.filter(
       (job) =>
         job.conclusion === "success" &&
+        (!job.steps?.length ||
+          job.steps.some(
+            (s) => s.conclusion === "success" && uploadStep(s.name),
+          )) &&
         jobs.some(
           (j) =>
             job.name === j ||
@@ -358,7 +387,7 @@ export async function triggerRelease(options, io) {
         registry === "npm" &&
         (!after.version_trusted ||
           !after.version_provenance ||
-          !after.version_commit ||
+          !/^[a-f0-9]{40}$/.test(after.version_commit) ||
           (options.publisherId &&
             after.version_publisher !== options.publisherId))
       ) {

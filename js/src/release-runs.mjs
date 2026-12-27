@@ -189,7 +189,17 @@ function published(job) {
     entry.conclusion === "success" &&
     /\b(?:publish(?:ing)?|release)\b/i.test(entry.name ?? "") &&
     !/preflight|check|preview|dry.run/i.test(entry.name);
-  return completed(job) || job.steps?.some(completed);
+  const uploads = job.steps?.filter(
+    (s) =>
+      /\b(?:publish(?:ing)?|deploy|upload|push)\b/i.test(s.name) &&
+      !/preflight|check|preview|dry.run|artifact|setup|install|cache|smoke/i.test(
+        s.name,
+      ),
+  );
+  if (uploads?.length) {
+    return uploads.some((s) => s.conclusion === "success");
+  }
+  return job.steps?.length ? job.steps.some(completed) : completed(job);
 }
 
 export async function guardRetry(session) {
@@ -232,7 +242,19 @@ export async function failureLog(session, step) {
     return session.capture(step);
   }
   const logs = [];
+  const rest = await session.options?.releaseGateway?.();
   for (const job of jobs) {
+    if (rest) {
+      const slug = repositorySlug(session.plan.repository);
+      const log = await rest.text(
+        `/repos/${slug}/actions/jobs/${job.databaseId}/logs`,
+      );
+      if (typeof log !== "string") {
+        return { code: 1, stdout: "" };
+      }
+      logs.push(log);
+      continue;
+    }
     const result = await session.capture({
       ...step,
       command: {
