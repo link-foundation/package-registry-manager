@@ -443,7 +443,10 @@ test(
       browser: "default",
       openWith: "xdg-open",
     });
-    assert.ok(lines.includes(`Opening ${url} in xdg-open`), lines.join("\n"));
+    assert.ok(
+      lines.every((line) => !line.includes(url)),
+      "approval URL leaked to stdout",
+    );
     const opener = (entry) => ["open", "xdg-open"].includes(entry.argv[0]);
     let opened = log.find(opener);
     for (let attempt = 0; attempt < 200 && !opened; attempt += 1) {

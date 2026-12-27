@@ -175,9 +175,8 @@ pub async fn run(args: &Args) -> Result<()> {
         for repo in &mut scan.report.repositories {
             if let Some(inspection) = &mut repo.inspection {
                 options.select(inspection);
-                if !args.offline
-                    && !(args.verify_publishers
-                        && inspection.repository.root.starts_with("https://"))
+                if !(args.offline
+                    || args.verify_publishers && inspection.repository.root.starts_with("https://"))
                 {
                     *inspection = client.probe_known_repository(inspection).await;
                 }
