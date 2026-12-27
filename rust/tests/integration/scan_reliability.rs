@@ -217,3 +217,83 @@ async fn maven_retries_metadata_and_pom_before_bootstrap() {
         .unwrap()
         .unwrap();
 }
+
+#[tokio::test]
+async fn simultaneous_json_readers_share_denial_then_can_recover() {
+    use package_registry_manager::registry_state::Lookup;
+    let (base, server) = scripted_registry(vec![
+        (
+            "/doc",
+            "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        ),
+        (
+            "/doc",
+            "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
+        ),
+    ])
+    .await;
+    let client = RegistryClient::new(Endpoints::default(), false);
+    let url = format!("{base}/doc");
+    let (first, second) = tokio::join!(client.get_json(&url), client.get_json(&url));
+    assert_eq!((first, second), (Lookup::Unknown, Lookup::Unknown));
+    assert_eq!(
+        client.get_json(&url).await,
+        Lookup::Found(serde_json::json!({}))
+    );
+    server.await.unwrap();
+}
+
+#[tokio::test]
+async fn pypi_checks_later_files_without_inferring_live_permissions() {
+    let server = MockRegistry::start(|path| {
+        let doc = match path {
+            "/pypi/demo/json" => serde_json::json!({
+                "info":{"name":"demo","version":"1.0.0"},
+                "releases":{"1.0.0":[]},
+                "urls":[{"filename":"a"},{"filename":"a"},{"filename":"b"},{"filename":"c"}]
+            }),
+            "/integrity/demo/1.0.0/a/provenance" => serde_json::json!({"attestation_bundles":[]}),
+            "/integrity/demo/1.0.0/b/provenance" => {
+                serde_json::json!({"attestation_bundles":[{"publisher":{"kind":"GitLab"}}]})
+            }
+            "/integrity/demo/1.0.0/c/provenance" => {
+                serde_json::json!({"attestation_bundles":[{"publisher":{"kind":"GitHub","repository":"acme/demo","workflow":"release.yml"}}]})
+            }
+            _ => return None,
+        };
+        Some(doc.to_string())
+    });
+    let client = RegistryClient::new(
+        Endpoints::default().with("PACKAGE_REGISTRY_MANAGER_PYPI_API", &server.base),
+        false,
+    );
+    let pkg = Package::new(
+        Registry::PyPi,
+        "demo".into(),
+        Some("1.0.0".into()),
+        "pyproject.toml".into(),
+    );
+    let state = client.probe_package(&pkg).await;
+    assert_eq!(state.trusted, Some(true));
+    assert_eq!(state.configured_publishers, None);
+    assert_eq!(server.requests().len(), 4);
+}
+
+#[tokio::test]
+async fn invalid_npm_identity_never_becomes_a_missing_release() {
+    let server = MockRegistry::start(|_| Some(r#"{"name":"other","version":"1.0.0"}"#.into()));
+    let client = RegistryClient::new(
+        Endpoints::default().with("PACKAGE_REGISTRY_MANAGER_NPM_REGISTRY", &server.base),
+        false,
+    );
+    let pkg = Package::new(
+        Registry::Npm,
+        "demo".into(),
+        Some("1.0.0".into()),
+        "package.json".into(),
+    );
+    let state = client.probe_package(&pkg).await;
+    assert_eq!((state.exists, state.trusted), (None, None));
+    assert!(!state.audit.contains_key("manifest_version_exists"));
+    assert_eq!(server.requests().len(), 1);
+}

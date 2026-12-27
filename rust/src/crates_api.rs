@@ -572,6 +572,12 @@ pub async fn verify_inspection(
     profile: &Path,
     verbose: bool,
 ) -> Result<()> {
+    for item in &mut inspection.packages {
+        if item.registry == crate::model::Registry::CratesIo {
+            item.configured_publishers = None;
+            item.publisher_settings_verified = None;
+        }
+    }
     verify_selected(inspection, browser, profile, verbose, None, None).await
 }
 
@@ -590,6 +596,7 @@ pub async fn verify_selected(
         .iter_mut()
         .filter(|p| {
             selected.is_none_or(|name| name == p.name)
+                && p.configured_publishers.is_none()
                 && p.registry == crate::model::Registry::CratesIo
                 && p.exists_on_registry == Some(true)
         })

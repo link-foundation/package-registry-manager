@@ -395,7 +395,7 @@ pub(crate) fn grants_match(entry: &PublisherIdentity, package: &Package) -> Opti
 }
 
 /// Compare current settings independently of the latest release's provenance.
-pub(crate) fn verify_publisher_settings(package: &mut Package, repository: &RepositoryInfo) {
+pub fn verify_publisher_settings(package: &mut Package, repository: &RepositoryInfo) {
     const WARNING: &str = "configured trusted publisher could not be verified; setup must check the repository, workflow and environment in registry settings";
     if !matches!(
         package.registry,

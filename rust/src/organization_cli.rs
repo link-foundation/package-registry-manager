@@ -185,6 +185,7 @@ pub async fn run(args: &Args) -> Result<()> {
     }
     if args.verify_publishers {
         let (browser, profile) = super::verification_browser(args)?;
+        let mut live_settings = super::LiveSettings::new();
         scan.report.findings.retain(|f| f.get("package").is_none());
         for (index, repo) in scan.report.repositories.iter_mut().enumerate() {
             if let Some(inspection) = &mut repo.inspection {
@@ -196,6 +197,7 @@ pub async fn run(args: &Args) -> Result<()> {
                 }
                 let (registries, package) = args.command.verification_scope();
                 super::verify_publishers(
+                    &mut live_settings,
                     inspection,
                     &browser,
                     &profile,

@@ -2,7 +2,9 @@
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
+use std::sync::Arc;
 use std::time::Duration;
+use tokio::sync::{Mutex, OnceCell};
 
 use serde_json::{json, Value};
 
@@ -228,12 +230,17 @@ fn invalid_version_metadata(package: &Package, url: &str, reason: &str) -> BTree
     audit
 }
 
+type Document = (Result<Option<Vec<u8>>, String>, Option<u16>);
+type PendingReads = Arc<Mutex<BTreeMap<String, Arc<OnceCell<Document>>>>>;
+
 /// HTTP client for registry lookups.
 #[derive(Debug, Clone)]
 pub struct RegistryClient {
     pub(crate) client: reqwest::Client,
     endpoints: Endpoints,
     verbose: bool,
+    reads: PendingReads,
+    batch: bool,
 }
 
 impl RegistryClient {
@@ -247,6 +254,8 @@ impl RegistryClient {
             .unwrap_or_default();
         Self {
             client,
+            reads: PendingReads::default(),
+            batch: false,
             endpoints,
             verbose,
         }
@@ -288,6 +297,36 @@ impl RegistryClient {
         accept: &str,
         parse: fn(&[u8]) -> T,
     ) -> (Result<Option<T>, String>, Option<u16>) {
+        let key = format!("{accept} {url}");
+        let read = self
+            .reads
+            .lock()
+            .await
+            .entry(key.clone())
+            .or_default()
+            .clone();
+        let (result, status) = read.get_or_init(|| self.fetch_document(url, accept)).await;
+        // Outside a discovery batch only share concurrent reads. Polls must
+        // observe changes, including a newly visible version after a 404.
+        if !self.batch || !matches!(result, Ok(Some(_))) {
+            let mut reads = self.reads.lock().await;
+            if reads
+                .get(&key)
+                .is_some_and(|current| Arc::ptr_eq(current, &read))
+            {
+                reads.remove(&key);
+            }
+        }
+        (
+            result
+                .as_ref()
+                .map(|body| body.as_deref().map(parse))
+                .map_err(Clone::clone),
+            *status,
+        )
+    }
+
+    async fn fetch_document(&self, url: &str, accept: &str) -> Document {
         const ATTEMPTS: u32 = 4;
         let crates = self
             .endpoints()
@@ -332,7 +371,7 @@ impl RegistryClient {
                     }
                     match response.bytes().await {
                         Ok(body) => {
-                            return (Ok(Some(parse(&body))), Some(status.as_u16()));
+                            return (Ok(Some(body.to_vec())), Some(status.as_u16()));
                         }
                         Err(error) => (error, Some(status.as_u16())),
                     }
@@ -739,13 +778,18 @@ impl RegistryClient {
                 .push(index);
         }
         // A fixed number of workers per provider. Duplicate manifests share a single lookup.
+        let batch = Self {
+            reads: PendingReads::default(),
+            batch: true,
+            ..self.clone()
+        };
         for queue in queues.into_values() {
             let mut workers: [Vec<_>; 4] = std::array::from_fn(|_| Vec::new());
             for (position, indices) in queue.into_values().enumerate() {
                 workers[position % 4].push((probed.packages[indices[0]].clone(), indices));
             }
             for worker in workers.into_iter().filter(|w| !w.is_empty()) {
-                let client = self.clone();
+                let client = batch.clone();
                 tasks.spawn(async move {
                     let mut results = Vec::new();
                     for (package, indices) in worker {
