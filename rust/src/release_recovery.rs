@@ -150,7 +150,7 @@ pub async fn trigger(
                 local.replace("\r\n", "\n") == source.replace("\r\n", "\n"),
                 "Release blocked. Refresh the checkout to review the current workflow."
             );
-            serde_yaml_ng::from_str(source)?
+            serde_saphyr::from_str(source)?
         } else if request["probe"] == true {
             let client = RegistryClient::new(options.endpoints.clone(), options.verbose);
             let mut target = item.clone();
