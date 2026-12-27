@@ -524,7 +524,7 @@ async fn main() -> Result<()> {
         inspect_repository_with(&repository, inspect_options)?
     };
     if let Commands::Status(options) = &args.command {
-        options.select(&mut discovered);
+        options.select(&mut discovered, args.container.tag.as_deref());
     }
     let mut inspection = if args.offline {
         discovered

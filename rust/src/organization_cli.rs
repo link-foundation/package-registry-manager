@@ -174,7 +174,7 @@ pub async fn run(args: &Args) -> Result<()> {
         // Probe the requested packages only and leave all release reads to status.
         for repo in &mut scan.report.repositories {
             if let Some(inspection) = &mut repo.inspection {
-                options.select(inspection);
+                options.select(inspection, args.container.tag.as_deref());
                 if !(args.offline
                     || args.verify_publishers && inspection.repository.root.starts_with("https://"))
                 {

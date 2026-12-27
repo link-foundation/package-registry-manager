@@ -249,6 +249,8 @@ if (tool === "npx" && args.includes("trust")) {
   else console.log("No trust configurations found for package (pipeline-app)");
 }
 if (tool === "git") {
+  // Dedicated browser smoke profiles live outside the fixture repository.
+  if (command === "rev-parse --show-toplevel") process.exit(128);
   if (process.env.FAKE_TRANSFER_METADATA) {
     if (args[0] === "remote") console.log("https://github.com/acme/pipeline-app.git");
     if (args[0] === "fetch") fs.writeFileSync(state + "/fetched-ref", args[2]);

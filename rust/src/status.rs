@@ -21,9 +21,6 @@ pub struct Options {
     pub package: Option<String>,
     #[arg(long)]
     pub workflow: Option<String>,
-    /// Check an explicit container tag independently of a release tag.
-    #[arg(long)]
-    container_tag: Option<String>,
     #[arg(long,conflicts_with="no_release",value_parser=clap::value_parser!(u64).range(1..))]
     run: Option<u64>,
     #[arg(long, conflicts_with = "no_release")]
@@ -167,8 +164,9 @@ async fn poll(
 
 impl Options {
     pub fn validate(&self, args: &Args) -> Result<()> {
-        if self
-            .container_tag
+        if args
+            .container
+            .tag
             .as_ref()
             .is_some_and(|tag| tag.trim().is_empty())
         {
@@ -183,15 +181,15 @@ impl Options {
         }
         Ok(())
     }
-    pub fn select(&self, inspection: &mut Inspection) {
+    pub fn select(&self, inspection: &mut Inspection, container_tag: Option<&str>) {
         inspection.packages.retain(|item| {
             (self.registry.is_empty() || self.registry.contains(&item.registry))
                 && self.package.as_ref().is_none_or(|name| name == &item.name)
         });
-        if let Some(tag) = &self.container_tag {
+        if let Some(tag) = container_tag {
             for item in &mut inspection.packages {
                 if matches!(item.registry, Registry::DockerHub | Registry::Ghcr) {
-                    item.version = Some(tag.clone());
+                    item.version = Some(tag.to_owned());
                     item.audit
                         .insert("version_source".into(), json!("--container-tag"));
                 }
