@@ -270,7 +270,6 @@ mod tests {
     #[test]
     fn waits_for_browser_autofill_then_prefers_security_key() {
         let mut progress = Progress::default();
-        let mut prompt = crate::approvals::browser::Prompt::default();
         let mut state: State = serde_json::from_str(
             r#"{"failure":"","key":false,"submit":true,"filled":false,"passwordBox":{"width":2}}"#,
         )
