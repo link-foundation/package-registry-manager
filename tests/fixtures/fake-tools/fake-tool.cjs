@@ -277,6 +277,7 @@ if (tool === "git") {
 }
 if (tool === "gh") {
   if (process.env.FAKE_TRANSFER && args.includes(".full_name")) console.log("acme/pipeline-app");
+  if(args.includes(".sha") && command.includes("/commits/")) console.log("original-sha");
   if (args.includes(".default_branch")) console.log("main");
   if (process.env.FAKE_TRANSFER_METADATA && command.startsWith("pr create")) console.log("https://github.com/acme/pipeline-app/pull/100");
   if (/^api (?:-X (?:POST|PUT) )?repos\/[^ ]+\/pages\b/.test(command)) {
@@ -318,6 +319,11 @@ if (tool === "gh") {
         },
       }),
     );
+  if(args.includes("--include") && command.includes("/jobs?")){
+    const failed=process.env.FAKE_RELEASE_RUN;
+    const lint=failed==="mixed"&&!/runs\/(42|41)\//.test(command);
+    console.log("HTTP/2.0 200 OK\r\n\r\n"+JSON.stringify({jobs:[{name:lint?"lint":"release-preflight",conclusion:failed?"failure":"success"}]}));
+  }
   if (command.startsWith("run list")) {
     if (process.env.FAKE_RELEASE_RUN === "mixed") {
       const fixture = JSON.parse(fs.readFileSync(path.join(process.env.FAKE_STATE, "release-runs.json"), "utf8"));
@@ -337,7 +343,7 @@ if (tool === "gh") {
           headBranch: "main",
           event: args.includes("--event") ? args[args.indexOf("--event") + 1] : "push",
           createdAt: "2026-10-10T09:00:00Z",
-          ...(process.env.FAKE_TRANSFER_METADATA ? {headSha:"original-sha"} : {}),
+          headSha:"original-sha",
           status: "completed",
           url: `https://github.com/acme/pipeline-app/actions/runs/${id}`,
         },
@@ -349,7 +355,7 @@ if (tool === "gh") {
       console.log(args[2] === "42" ? "release-preflight\tCheck\tnpm refused the OIDC package exchange (404) -- the trusted publisher on npmjs.com does not match" : "lint\tCheck\tmissing changeset");
       process.exit(0);
     }
-    console.log("release\tPublish\tnpm error code E404");
+    console.log("release\tPublish\tnpm rejected the OIDC exchange for pipeline-app (404)");
     console.log(
       "release\tPublish\tnpm error 404 Not Found - PUT https://registry.npmjs.org/pipeline-app",
     );

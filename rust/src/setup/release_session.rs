@@ -1,5 +1,6 @@
 //! Select one release run for both trust attachment and repository repair.
 
+use crate::github::{GhManager, GithubGateway};
 use anyhow::{bail, Result};
 use serde_json::Value;
 
@@ -146,20 +147,37 @@ impl Session<'_> {
             branch,
             jobs: Vec::new(),
         };
-        for run in eligible.iter().filter(|run| run["conclusion"] == "failure") {
-            let output = self
-                .release_query(&[
-                    "run",
-                    "view",
-                    &json_text(&run["databaseId"]),
-                    "--repo",
-                    &slug,
-                    "--json",
-                    "jobs",
-                ])
-                .await?;
-            let details: Value = serde_json::from_str(&output)?;
-            if failed_publishing_job(&details["jobs"]) {
+        for run in crate::release_runs::job_candidates(&eligible) {
+            if !matches!(run["conclusion"].as_str(), Some("success" | "failure"))
+                || (run["conclusion"] == "success"
+                    && !eligible.iter().any(|r| r["conclusion"] == "failure"))
+            {
+                break;
+            }
+            let endpoint = format!(
+                "repos/{slug}/actions/runs/{}/jobs?per_page=100",
+                json_text(&run["databaseId"])
+            );
+            let Some(mut details) = GhManager.rest(&endpoint, self.options.repository).await?
+            else {
+                break;
+            };
+            let Some(jobs) = details["jobs"].as_array_mut() else {
+                break;
+            };
+            for job in jobs.iter_mut() {
+                job["databaseId"] = job["id"].clone();
+            }
+            let count = jobs.len();
+            if count == 0
+                || crate::release_runs::published(jobs)
+                || details["total_count"]
+                    .as_u64()
+                    .is_some_and(|n| n > count as u64)
+            {
+                break;
+            }
+            if run["conclusion"] == "failure" && failed_publishing_job(&details["jobs"]) {
                 selection.run = Some(run.clone());
                 selection.publish_failure = true;
                 selection.jobs = details["jobs"].as_array().cloned().unwrap_or_default();
@@ -168,6 +186,73 @@ impl Session<'_> {
         }
         self.release_selection = Some(selection.clone());
         Ok(selection)
+    }
+
+    pub(super) async fn failure_log(
+        &self,
+        step: &SetupStep,
+    ) -> Result<crate::model::CommandOutput> {
+        let mut logs = Vec::new();
+        if let Some(selection) = &self.release_selection {
+            let slug = repository_slug(&self.plan.repository).unwrap_or_default();
+            for id in selection
+                .jobs
+                .iter()
+                .filter(|j| failed_publishing_job(&serde_json::json!([j])))
+                .filter_map(|j| j["databaseId"].as_u64())
+                .take(4)
+            {
+                logs.push(
+                    GhManager
+                        .job_log(&slug, id, self.options.repository)
+                        .await?,
+                );
+            }
+        }
+        if logs.is_empty() {
+            return self.capture(step).await;
+        }
+        Ok(crate::model::CommandOutput {
+            code: 0,
+            stdout: logs.join("\n"),
+            stderr: String::new(),
+            legacy_login: false,
+            approval_expired: false,
+        })
+    }
+
+    pub(super) async fn guard_retry(&mut self) -> Result<()> {
+        let old = self
+            .release_selection
+            .take()
+            .ok_or_else(|| anyhow::anyhow!("missing retry selection"))?;
+        let fresh = self.select_release_run().await?;
+        let slug = repository_slug(&self.plan.repository).unwrap_or_default();
+        let branch = crate::registry_state::encode_uri_component(&fresh.branch);
+        let head = self
+            .release_query(&[
+                "api",
+                &format!("repos/{slug}/commits/{branch}"),
+                "--jq",
+                ".sha",
+            ])
+            .await?;
+        if !fresh.publish_failure
+            || fresh.branch != old.branch
+            || !old
+                .run
+                .as_ref()
+                .zip(fresh.run.as_ref())
+                .is_some_and(|(a, b)| {
+                    a["databaseId"] == b["databaseId"]
+                        && a["headSha"] == b["headSha"]
+                        && !head.trim().is_empty()
+                        && b["headSha"] == head.trim()
+                })
+        {
+            bail!("Release superseded or default branch changed. Use setup --recover-release VERSION to verify a current release.");
+        }
+        Ok(())
     }
 
     pub(super) async fn inspect_release_run(&mut self) -> Result<()> {

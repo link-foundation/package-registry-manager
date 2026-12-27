@@ -331,25 +331,12 @@ impl Session<'_> {
                 {
                     bail!("merge the manifest repository URL fix before retrying release jobs");
                 }
-                let expected = self
-                    .plan
-                    .oidc_publisher
-                    .as_ref()
-                    .ok_or_else(|| anyhow!("unknown replacement publisher"))?;
+                if !corrected {
+                    bail!("After you merge the manifest fix, use setup --recover-release VERSION on the current head.");
+                }
                 let id = super::json_text(&run["databaseId"]);
-                let args = if corrected {
-                    vec!["run", "rerun", &id, "--repo", &slug, "--failed"]
-                } else {
-                    vec![
-                        "workflow",
-                        "run",
-                        &expected.workflow,
-                        "--repo",
-                        &slug,
-                        "--ref",
-                        &selection.branch,
-                    ]
-                };
+                self.guard_retry().await?;
+                let args = ["run", "rerun", &id, "--repo", &slug, "--failed"];
                 let retry = SetupStep::new(
                     "retry-repaired-release",
                     &step.title,

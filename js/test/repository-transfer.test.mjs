@@ -365,10 +365,10 @@ test("inline Python URLs and issue URLs keep their paths in the proposal", () =>
   assert.equal(result, text.replaceAll(old, current));
 });
 
-test("release retry blocks stale metadata and dispatches only a corrected default branch", async () => {
+test("release retry blocks stale metadata and requires a current corrected commit", async () => {
   for (const [historicalFixed, defaultFixed, expected] of [
     [false, false, "blocked"],
-    [false, true, "workflow"],
+    [false, true, "blocked"],
     [true, true, "rerun"],
   ]) {
     const session = sessionWith([evidence.publishers[1]]);

@@ -15,8 +15,8 @@ export function workflowDispatchInputs(yamlText) {
 }
 
 /**
- * Chooses values for a non-interactive dispatch. A declared default wins, then
- * the first choice option. Required inputs without either value are refused
+ * Chooses values for a non-interactive dispatch. Only use declared defaults.
+ * Required inputs without a default are refused
  * instead of being sent empty.
  */
 export function dispatchInputValues(yamlText) {
@@ -27,17 +27,13 @@ export function dispatchInputValues(yamlText) {
   )) {
     if (input.default !== undefined) {
       values[name] = String(input.default);
-    } else if (Array.isArray(input.options) && input.options.length > 0) {
-      values[name] = String(input.options[0]);
-    } else if (input.type === "boolean") {
-      values[name] = "false";
     } else if (input.required) {
       missing.push(name);
     }
   }
   if (missing.length > 0) {
     throw new Error(
-      `workflow_dispatch requires values for ${missing.join(", ")}; pass them with --workflow-input name=value`,
+      `workflow_dispatch requires values for ${missing.join(", ")}; select values in GitHub Actions → Run workflow or use gh workflow run FILE -f NAME=VALUE`,
     );
   }
   return values;

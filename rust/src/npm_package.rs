@@ -14,7 +14,22 @@ use serde_json::Value;
 use crate::auth_urls::ANSI_PATTERN;
 
 /// npm's rejection of a publish from a workflow it does not trust.
-pub const PUBLISH_REJECTED: &str = r"(?i)\bE404\b|404 Not Found|invalid[-_ ]publisher|(?:npm|crates\.io|PyPI) refused the OIDC (?:package |token )?exchange\s*\((?:400|401|403|404)\)|trusted publisher[^\n]*(?:does not match|mismatch)|(?:invalid|unregistered)[-_ ](?:publishing[-_ ])?publisher";
+pub const PUBLISH_REJECTED: &str = r"(?i)(npm|crates\.io|PyPI|NuGet|RubyGems|JSR|GHCR|Docker Hub|Maven Central|Packagist|Go Modules|VSCode Marketplace) (?:rejected|refused) the OIDC (?:package |token )?exchange(?: for ([^\s()]+))?[ \t]*\((?:400|401|403|404)\)|trusted publisher[^\n]*(?:does not match|mismatch)|(?:invalid|unregistered)[-_ ](?:publishing[-_ ])?publisher";
+
+/// Match the registry and exact package in the same preflight diagnostic.
+#[must_use]
+pub fn rejected_for(output: &str, registry: &str, package: &str) -> bool {
+    let pattern = regex::Regex::new(PUBLISH_REJECTED).expect("valid OIDC diagnostic");
+    let key = |s: &str| s.to_ascii_lowercase().replace(['.', ' ', '-'], "");
+    output.lines().any(|line| {
+        pattern.captures(line).is_some_and(|m| {
+            m.get(1).map_or_else(
+                || !line.to_ascii_lowercase().contains("exchange"),
+                |s| key(s.as_str()) == key(registry),
+            ) && m.get(2).is_none_or(|s| s.as_str() == package)
+        })
+    })
+}
 
 /// Whether `npm trust list` output, human-readable or JSON, names a trusted
 /// publisher.

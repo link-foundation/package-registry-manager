@@ -582,6 +582,8 @@ async function runCommand(values, command, browserOptions, probeOptions) {
     selected,
     {
       inspection,
+      releaseGateway: async () =>
+        (await import("./github.mjs")).githubServices().rest,
       npmAuth: probeOptions.npmAuth,
       automation: probeOptions.approvalPage?.(),
       accountScan: roots.length > 1,

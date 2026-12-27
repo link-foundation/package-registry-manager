@@ -32,7 +32,6 @@ import { stdin, stdout, stderr } from "node:process";
 import { registerCleanup } from "./cleanup.mjs";
 import { verifyBins } from "./verify-bins.mjs";
 import { exec } from "./exec.mjs";
-import { dispatchInputArgs } from "./workflow-inputs.mjs";
 
 import {
   listsTrustedPublisher,
@@ -57,7 +56,12 @@ import { pagesSettingsUrl, pagesState } from "./pages.mjs";
 import { packageDirectory } from "./plan.mjs";
 import { twoFactorMode } from "./prerequisites.mjs";
 import { getJson, probePackage } from "./registry-state.mjs";
-import { PUBLISH_REJECTED, selectReleaseRun } from "./release-runs.mjs";
+import {
+  failureLog,
+  rejectedFor,
+  selectReleaseRun,
+  guardRetry,
+} from "./release-runs.mjs";
 import { runRepositoryRepair } from "./repository-repair.mjs";
 import { buildPythonDistribution } from "./python.mjs";
 import {
@@ -392,11 +396,13 @@ export class SetupSession extends SetupBrowserSession {
       return;
     }
     const result =
-      step.id === "validate-package" && this.plan.registry === "crates-io"
-        ? await validateCrate(this, step)
-        : INTERACTIVE_CHECKS.has(step.id)
-          ? await this.runProcess(step, false)
-          : await this.capture(step);
+      step.id === "read-release-failure"
+        ? await failureLog(this, step)
+        : step.id === "validate-package" && this.plan.registry === "crates-io"
+          ? await validateCrate(this, step)
+          : INTERACTIVE_CHECKS.has(step.id)
+            ? await this.runProcess(step, false)
+            : await this.capture(step);
     const output = String(result.stdout ?? "");
     switch (step.id) {
       case "check-sign-in":
@@ -456,7 +462,7 @@ export class SetupSession extends SetupBrowserSession {
           console.log(
             `  Bootstrap preflight requires ${this.bootstrapNames.join(", ")}; fresh existence and publisher checks are required before retry.`,
           );
-        } else if (PUBLISH_REJECTED.test(output)) {
+        } else if (rejectedFor(output, this.plan)) {
           console.log(
             "  It failed at publish: the registry rejected the workflow's trusted publishing identity (OIDC/E404/invalid-publisher). After attaching trust, its failed jobs can be re-run.",
           );
@@ -626,6 +632,7 @@ export class SetupSession extends SetupBrowserSession {
         }
         return recoverBootstrap(this);
       }
+      await guardRetry(this);
       console.log(
         `  Re-running failed release jobs: ${this.releaseSelection.run.url}`,
       );
@@ -671,15 +678,6 @@ export class SetupSession extends SetupBrowserSession {
       if (PAGES_CHANGES.has(step.id)) {
         console.error(
           `warning: could not change GitHub Pages (this needs repository administrator rights); set its source to GitHub Actions at ${this.pagesSettings()}`,
-        );
-        return;
-      }
-      if (step.id === "trigger-release") {
-        if (await this.dispatchWithInputs(step, result)) {
-          return;
-        }
-        console.error(
-          "warning: could not dispatch the workflow; watching its latest run",
         );
         return;
       }
@@ -876,58 +874,6 @@ export class SetupSession extends SetupBrowserSession {
       process.stderr.write(String(result.stderr ?? ""));
     }
     return result;
-  }
-
-  /**
-   * `gh workflow run` fails with HTTP 422 when a workflow_dispatch input is
-   * required. Read the workflow YAML and retry with declared defaults or the
-   * first choice option, so a release does not need a manual command.
-   */
-  async dispatchWithInputs(step, result) {
-    const output = String(result.stderr ?? "") + String(result.stdout ?? "");
-    if (!/Required input .* not provided|HTTP 422/i.test(output)) {
-      return false;
-    }
-    const workflow = step.command.args[2];
-    if (!workflow) {
-      return false;
-    }
-    const repoFlags = step.command.args.slice(3);
-    const view = await exec(
-      "gh",
-      ["workflow", "view", workflow, "--yaml", ...repoFlags],
-      {
-        cwd: this.cwd(step),
-        capture: true,
-        mirror: this.options.verbose,
-        stdin: "ignore",
-      },
-    );
-    if (view.code !== 0) {
-      return false;
-    }
-    let inputFlags;
-    try {
-      inputFlags = dispatchInputArgs(String(view.stdout ?? ""));
-    } catch (error) {
-      console.error(`warning: ${error.message}`);
-      return false;
-    }
-    if (inputFlags.length === 0) {
-      return false;
-    }
-    const retry = await exec("gh", [...step.command.args, ...inputFlags], {
-      cwd: this.cwd(step),
-      capture: true,
-      mirror: this.options.verbose,
-      stdin: "ignore",
-    });
-    if (retry.code !== 0) {
-      return false;
-    }
-    const values = inputFlags.filter((_, index) => index % 2 === 1).join(", ");
-    console.log(`  Dispatched the workflow with ${values}.`);
-    return true;
   }
 
   runProcess(step, mirror, extra) {

@@ -50,3 +50,30 @@ pub fn failed_publishing_job(jobs: &Value) -> bool {
         })
     })
 }
+
+/// Bound job reads independently of history length or server-side filtering.
+pub const MAX_JOB_READS: usize = 4;
+
+/// A completed publication supersedes failures, even if a later smoke test failed.
+#[must_use]
+pub fn published(jobs: &[Value]) -> bool {
+    let publish = Regex::new(r"(?i)\b(?:publish(?:ing)?|release)\b").expect("publish job");
+    let checks = Regex::new(r"(?i)preflight|check|preview|dry.run").expect("check job");
+    let completed = |job: &Value| {
+        job["conclusion"] == "success"
+            && job["name"]
+                .as_str()
+                .is_some_and(|name| publish.is_match(name) && !checks.is_match(name))
+    };
+    jobs.iter().any(|job| {
+        completed(job)
+            || job["steps"]
+                .as_array()
+                .is_some_and(|steps| steps.iter().any(completed))
+    })
+}
+
+/// Cap job discovery even if a server ignores pagination parameters.
+pub fn job_candidates(runs: &[Value]) -> impl Iterator<Item = &Value> {
+    runs.iter().take(MAX_JOB_READS)
+}

@@ -10,7 +10,7 @@ use crate::flows::CLEANUP_CONDITIONS;
 use crate::model::Registry;
 use crate::model::{CommandSpec, SetupPlan, SetupStep, StepKind};
 use crate::npm_package::{
-    lists_trusted_publisher, report_pack_warnings, trust_created, verify_bins, PUBLISH_REJECTED,
+    lists_trusted_publisher, rejected_for, report_pack_warnings, trust_created, verify_bins,
 };
 use crate::pages::{pages_change_warning, report_pages, PagesState, PAGES_CHANGES};
 use crate::plan::package_directory;
@@ -474,7 +474,9 @@ impl<'a> Session<'a> {
                 return Ok(());
             }
         }
-        let result = if step.id == "audit-token-secrets" {
+        let result = if step.id == "read-release-failure" {
+            self.failure_log(step).await?
+        } else if step.id == "audit-token-secrets" {
             if let Some(saved) = &self.secret_list {
                 saved.clone()
             } else {
@@ -535,7 +537,11 @@ impl<'a> Session<'a> {
                     self.values
                         .insert("bootstrap_names".into(), serde_json::to_string(&names)?);
                     self.conditions.insert("release-failed-publish");
-                } else if Regex::new(PUBLISH_REJECTED)?.is_match(output) {
+                } else if rejected_for(
+                    output,
+                    &self.plan.registry.to_string(),
+                    &self.plan.package.name,
+                ) {
                     println!(
                         "  It failed at publish: the registry rejected the workflow's trusted publishing identity (OIDC/E404/invalid-publisher). After attaching trust, its failed jobs can be re-run."
                     );
@@ -722,6 +728,7 @@ impl<'a> Session<'a> {
             return self.recover_bootstrap().await;
         }
         if step.id == "rerun-release" {
+            self.guard_retry().await?;
             if let Some(run) = self
                 .release_selection
                 .as_ref()
@@ -788,10 +795,6 @@ impl<'a> Session<'a> {
                 }
                 id if PAGES_CHANGES.contains(&id) => {
                     eprintln!("{}", pages_change_warning(&self.plan.repository));
-                    return Ok(());
-                }
-                "trigger-release" => {
-                    eprintln!("warning: could not dispatch the workflow; watching its latest run");
                     return Ok(());
                 }
                 _ => bail!("{} exited with status {}", program(step), result.code),

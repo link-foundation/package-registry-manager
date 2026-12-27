@@ -331,12 +331,12 @@ export async function runRepositoryRepair(session, step) {
     return;
   }
   // A failed historical run checks out its original SHA. Require its manifests
-  // to match, or dispatch a fresh run from the corrected default branch.
+  // to match and recheck the default branch before retrying.
   if (!session.conditions.has("repository-publisher-verified")) {
     throw new Error("verify repository repairs before retrying release jobs");
   }
   const expected = repositorySlug(session.plan.repository);
-  const { run, publishFailure, branch } = await selectReleaseRun(session);
+  const { run, publishFailure } = await selectReleaseRun(session);
   if (!publishFailure) {
     return;
   }
@@ -353,37 +353,27 @@ export async function runRepositoryRepair(session, step) {
       "merge the manifest repository URL fix before retrying release jobs",
     );
   }
-  const command = corrected
-    ? {
-        program: "gh",
-        args: [
-          "run",
-          "rerun",
-          String(run.databaseId),
-          "--repo",
-          expected,
-          "--failed",
-        ],
-      }
-    : {
-        program: "gh",
-        args: [
-          "workflow",
-          "run",
-          session.plan.trusted_publisher.workflow,
-          "--repo",
-          expected,
-          "--ref",
-          branch,
-        ],
-      };
-  if (corrected) {
-    session.values ??= {};
-    session.values.failed_run_id = String(run.databaseId);
+  if (!corrected) {
+    throw new Error(
+      "After you merge the manifest fix, use setup --recover-release VERSION on the current head.",
+    );
   }
+  const command = {
+    program: "gh",
+    args: [
+      "run",
+      "rerun",
+      String(run.databaseId),
+      "--repo",
+      expected,
+      "--failed",
+    ],
+  };
+  session.values ??= {};
+  session.values.failed_run_id = String(run.databaseId);
   await session.command({
     ...step,
-    id: corrected ? "rerun-release" : "retry-repaired-release",
+    id: "rerun-release",
     kind: "command",
     command,
     cwd: ".",

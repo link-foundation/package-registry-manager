@@ -63,7 +63,7 @@ fn transferred_manifest_blocks_registry_changes_and_release_retry() {
 fn release_retry_requires_correct_metadata_at_the_selected_remote_sha() {
     for (metadata, success, action) in [
         ("stale", false, ""),
-        ("fixed-main", true, "workflow"),
+        ("fixed-main", false, ""),
         ("correct", true, "rerun"),
     ] {
         let temporary = TempDir::new().unwrap();
@@ -147,7 +147,7 @@ fn release_retry_skips_newer_pr_and_lint_runs() {
             log.iter()
                 .filter(|args| args.starts_with(&["gh".into(), "run".into(), "list".into()]))
                 .count(),
-            2
+            4
         );
         assert_eq!(
             log.iter()
