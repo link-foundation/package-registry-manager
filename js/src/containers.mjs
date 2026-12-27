@@ -76,7 +76,7 @@ export function containerPackages(dockerfiles, workflows, coordinates) {
     if (registry === "docker-hub") {
       const authentication = dockerHubAuthentication(workflow.contents);
       if (authentication) {
-        item.trusted_publishing = authentication.trusted;
+        item.workflow_oidc = authentication.trusted;
         item.publishing_policy = authentication.policy;
         if (!authentication.idToken) {
           item.warnings = [

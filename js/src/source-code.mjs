@@ -53,7 +53,7 @@ export function commandPosition(prefix) {
     /^(?:(?:if|elif|then|else|do|while|until|!|npx|bunx|exec|sudo|env|time|command|pnpm\s+exec|yarn|\w+=\S*)\s+)*$/.test(
       segment,
     ) ||
-    /(?:\$|shell)\s*`\s*$/.test(segment) ||
+    /(?:\$|shell|\}\))\s*`\s*$/.test(segment) ||
     /^(?:export\s+)?\w+=`\s*$/.test(segment) ||
     /\$\(\s*$/.test(segment) ||
     /(?:exec(?:Sync)?|spawn(?:Sync)?|run(?:_command)?|system|check_call|check_output|Popen)\s*\(\s*["'`]\s*$/.test(

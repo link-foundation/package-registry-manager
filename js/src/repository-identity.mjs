@@ -102,6 +102,7 @@ export function compareRepositories(packageInfo, repository, evidence = {}) {
     return packageInfo;
   }
   const pairs = [
+ ["registry",githubSlug(evidence.registry_repository??packageInfo.registry_repository)],
     ...(evidence.manifest_urls ?? []).map((url) => [
       "manifest",
       githubSlug(url),
@@ -133,7 +134,13 @@ export function compareRepositories(packageInfo, repository, evidence = {}) {
     (warning) => !warning.startsWith("repository mismatch:"),
   );
   for (const finding of packageInfo.repository_mismatches ?? []) {
-    warnings.push(
+    if(finding.source==="registry"){
+ const [owner,name]=finding.repository.toLowerCase().split("/");
+ packageInfo.registry_identity=owner===repository.github_owner.toLowerCase()||name===repository.github_repository.toLowerCase()?"possible transfer or rename":"possible foreign package collision";
+ warnings.push(`repository mismatch: registry names ${finding.repository}; ${packageInfo.registry_identity}, confirm ownership before publishing from ${slug}`);
+ continue;
+ }
+ warnings.push(
       `repository mismatch: ${finding.source} still names ${finding.repository}; repository being set up is ${slug}`,
     );
   }
@@ -167,6 +174,7 @@ export async function inspectManifestRepositories(inspection) {
       "utf8",
     ).catch(() => "");
     if (
+      /^(?:example-(?:sum-)?package-name|my[_-]package)$/i.test(packageInfo.name.split("/").at(-1)) ||
       /[-\w]+-ai-driven-development-pipeline-template/i.test(contents) ||
       /^#\s+(?:my-package|[\w-]+-ai-driven-development-pipeline-template)\s*$/im.test(
         readme,
@@ -258,9 +266,9 @@ export function publisherIdentities(document) {
       const values = {};
       for (const line of document.replaceAll(ANSI, "").split(/\r?\n/)) {
         const field =
-          /^\s*(id|type|repository|file|environment):\s*(\S.*)$/.exec(line);
+          /^\s*(id|type|repository|file|environment|permissions):\s*(\S.*)$/.exec(line);
         if (field) {
-          values[field[1]] = field[2].trim();
+          values[field[1]] = field[1]==="permissions"?field[2].split(",").map(s=>s.trim()).map(s=>s==="publish"?"createPackage":s==="stage publish"?"createStagedPackage":s):field[2].trim();
         }
       }
       return publisherIdentities(values);
@@ -292,6 +300,7 @@ export function publisherIdentities(document) {
   }
   return [
     {
+      ...(Array.isArray(document.permissions)?{permissions:document.permissions.filter(p=>typeof p==="string")}:{ }),
       ...(document.id !== undefined ? { id: String(document.id) } : {}),
       repository,
       workflow:
@@ -329,6 +338,13 @@ export function applyPublisherTarget(item, options) {
   }
 }
 
+/** Stage and direct uploads have separate npm permissions. */
+export function npmGrant(publisher,item){
+ const grants=publisher.permissions??[];
+ return (item.publish_operation==="stage"||grants.includes("createPackage"))&&
+ (!["stage","direct-and-stage"].includes(item.publish_operation)||grants.includes("createStagedPackage"));
+}
+
 /** Compare current settings independently of the latest release's provenance. */
 export function verifyPublisherSettings(item, repository) {
   if (!["npm", "crates-io", "pypi"].includes(item.registry)) {
@@ -340,17 +356,10 @@ export function verifyPublisherSettings(item, repository) {
     workflow: item.workflow,
     environment: item.environment,
   };
-  const verified = Boolean(
-    expected.workflow &&
-    item.configured_publishers?.some((publisher) =>
-      publisherMatches(publisher, expected),
-    ),
-  );
-  // A token-first npm release may already have the requested trust attached.
-  // Missing settings alone still call for attach, not removal.
-  if (!item.trusted_publishing && item.registry === "pypi") {
-    return;
-  }
+  const matches=item.configured_publishers?.filter(p=>expected.workflow&&publisherMatches(p,expected))??[];
+ const verified=matches.some(p=>item.registry!=="npm"||npmGrant(p,item));
+ const unknown=item.registry==="npm"&&!verified&&matches.some(p=>!p.permissions);
+ if(unknown)item.publisher_settings_reason="npm grant unknown; check npm trust list --json permissions";
   if (item.warnings) {
     item.warnings = item.warnings.filter(
       (warning) => warning !== verificationWarning,
@@ -359,12 +368,7 @@ export function verifyPublisherSettings(item, repository) {
       delete item.warnings;
     }
   }
-  if (
-    (item.registry !== "pypi" && !item.configured_publishers) ||
-    (!item.trusted_publishing &&
-      !verified &&
-      !item.configured_publishers?.length)
-  ) {
+  if(unknown||(!item.configured_publishers&&!(item.registry==="pypi"&&item.trusted_publishing))){
     delete item.publisher_settings_verified;
     return;
   }

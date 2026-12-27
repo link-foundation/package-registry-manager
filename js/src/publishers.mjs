@@ -1,3 +1,4 @@
+import {permissionAliases} from "./workflow-evidence.mjs";
 import { swiftReleaseEvidence } from "./swift-distribution.mjs";
 import { authenticationFacts, publishingPolicy } from "./publishing-state.mjs";
 import { readFile, realpath, stat } from "node:fs/promises";
@@ -25,7 +26,7 @@ export const JOB_PATTERNS = new Map([
   ["docker-hub", /docker\/login-action|\bdocker\s+(?:login|push)\b/],
   [
     "maven-central",
-    /(?:\.\/|\b)mvnw?\s+(?:-\S+\s+)*deploy\b|(?:\.\/|\b)gradlew?\s+(?:-\S+\s+)*publish(?:ToMavenCentral|AndReleaseToMavenCentral|AllPublicationsTo\w+|ToSonatype)?\b/,
+    /(?:\.\/|\b)mvnw?\s+(?:-\S+\s+)*deploy\b|(?:\.\/|\b)(?:gradlew?|(?:bash\s+)?[\w./-]*gradle[\w-]*\.sh)\s+(?:-\S+\s+)*publish(?:ToMavenCentral|AndReleaseToMavenCentral|AllPublicationsTo\w+|ToSonatype)?\b/,
   ],
   ["vscode-marketplace", /\bvsce\s+publish\b/],
   ["open-vsx", /\bovsx\s+publish\b/],
@@ -143,7 +144,7 @@ const MAX_SCRIPT_BYTES = 1024 * 1024;
  * parser is bundled. Full-line comments are dropped.
  */
 export function parseWorkflow(contents) {
-  const lines = stripComments(contents).split(/\r?\n/);
+  const lines = stripComments(permissionAliases(contents)).split(/\r?\n/);
   const start = lines.findIndex((line) => /^jobs\s*:\s*$/.test(line));
   if (start === -1) {
     return { header: lines, jobs: [] };
@@ -180,12 +181,13 @@ export async function detectPublisher(root, workflows, registry) {
     ["crates-io", "npm", "pypi", "nuget"].includes(registry) &&
     (result.workflow || result.candidates.length)
   ) {
-    const { policy, gates } = await publishingPolicies(
+    const { policy, gates,operations } = await publishingPolicies(
       root,
       workflows,
       registry,
     );
     result.policy = policy;
+    if(operations.size)result.operation=operations.size===1?"stage":"direct-and-stage";
     if (gates.length) {
       result.gate = gates[0].gate;
       if (gates.some((facts) => facts.passwordAlwaysToken)) {
@@ -206,7 +208,13 @@ export async function detectPublisher(root, workflows, registry) {
       );
     }
   }
-  return result;
+  if(result.workflow){
+ const selected=parseWorkflow(workflows.find(w=>w.name===result.workflow).contents).jobs.filter(j=>result.jobs.includes(j.name));
+ const names=selected.map(j=>childBlock(j.lines,childIndent(j.lines),"name")?.inline).filter(Boolean).map(unquote);
+ if(names.length)result.jobNames=names;
+ if(registry==="maven-central"&&selected.some(j=>/\bpublishToMavenCentral\b/.test(executableLines(j.lines).join(" "))))result.operation="stage";
+ }
+ return result;
 }
 
 async function publishingPolicies(root, workflows, registry) {
@@ -217,6 +225,7 @@ async function publishingPolicies(root, workflows, registry) {
     ]),
   );
   const policies = [];
+  const operations=new Set();
   const gates = [];
   const visit = async (name, callerGrant, seen = new Set()) => {
     if (seen.has(name) || !parsed.has(name)) {
@@ -266,7 +275,12 @@ async function publishingPolicies(root, workflows, registry) {
             }
           }
         }
-        const facts = authenticationFacts(text, registry);
+        if(registry==="npm"){
+ const commands=executableLines(job.lines).join("\n");
+ if(/\bnpm\s+stage\s+publish\b/.test(commands))operations.add("stage");
+ if(/\b(?:npm|pnpm|changeset)\s+publish\b/.test(commands))operations.add("direct");
+ }
+ const facts = authenticationFacts(text, registry);
         if (facts.gate) {
           gates.push(facts);
         }
@@ -286,7 +300,7 @@ async function publishingPolicies(root, workflows, registry) {
       : unique.length
         ? "mixed-authentication"
         : "authentication-unverified";
-  return { policy, gates };
+  if(!operations.has("stage"))operations.clear();return { policy, gates,operations };
 }
 
 async function detectPublisherDetails(root, workflows, registry) {
@@ -550,6 +564,7 @@ async function commandsPublish(
           continue;
         }
         const lines = codeLines(contents, script);
+ if(registry==="npm"&&pattern!==WORKSPACE_PUBLISH&&/\bnpm\s*\(\s*["']publish["']/.test(lines.join("\n"))&&/execFile(?:Sync)?\(\s*["']npm["']/.test(contents))return true;
         if (
           pattern === WORKSPACE_PUBLISH
             ? publishingLine(lines, pattern)
@@ -620,7 +635,7 @@ function publishingLine(lines, pattern) {
   if (!pattern) {
     return false;
   }
-  const matcher = new RegExp(pattern.source, "g");
+  const matcher = new RegExp(pattern.source, pattern.ignoreCase?"gi":"g");
   return lines.some(
     (line) =>
       !line.includes("--dry-run") &&
@@ -759,11 +774,11 @@ function checksScript(line, script, contents) {
     return false;
   }
   const suffix = line.slice(line.indexOf(script) + script.length);
-  return /^["']?\s+["']?(?:check|verify)(?:["'\s;&|]|$)/.test(suffix);
+  return /^["']?\s+["']?(?:check|verify|preflight)(?:["'\s;&|]|$)/.test(suffix);
 }
 
 function workingDirectories(lines) {
-  const directories = [""];
+  const directories = [];
   for (const line of lines) {
     const value = /^\s*(?:-\s+)?working-directory\s*:\s*(.+?)\s*$/.exec(
       line,
@@ -777,7 +792,7 @@ function workingDirectories(lines) {
       directories.push(directory);
     }
   }
-  return directories;
+  return directories.length?directories:[""];
 }
 
 export async function readInside(root, directories, file) {

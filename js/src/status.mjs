@@ -1,3 +1,5 @@
+import {matchingRelease} from "./status-workflows.mjs";
+import {exclusion,readiness,summarizeReadiness} from "./readiness.mjs";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 
@@ -264,7 +266,7 @@ export async function collectReleaseStatus(options) {
       error: "no release workflow was detected; pass --workflow <file>",
     };
   }
-  const branch = options.branch ?? (await readDefaultBranch({ slug, capture }));
+  const branch = options.branch===undefined?await readDefaultBranch({slug,capture}):options.branch;
   let selected = runId;
   if (selected === undefined) {
     const history = await listRuns({ slug, workflow, capture });
@@ -337,7 +339,7 @@ export async function addExpectedVersions(
     packages.map(async (packageInfo) => {
       const expected = expectedVersion ?? packageInfo.version ?? null;
       const result = { ...packageInfo, expected_version: expected };
-      if (!packageInfo.publishable || !expected) {
+      if (exclusion(packageInfo) || !expected || options.offline) {
         return result;
       }
       if (packageInfo.version === expected) {
@@ -364,7 +366,7 @@ export async function addExpectedVersions(
         }
         if (state.manifest_version_exists !== undefined) {
           result.expected_version_exists = state.manifest_version_exists;
-        } else if (state.exists === false) {
+        } else if (state.exists === false && !state.registry_state_reason) {
           result.expected_version_exists = false;
         }
         if (state.version_state !== undefined) {
@@ -400,18 +402,20 @@ const ACTIONS = {
 /** Combine registry evidence with the release that should have produced it. */
 export function packageStatuses(packages, release) {
   return packages.map((packageInfo) => {
+ const related=matchingRelease(packageInfo,release);
+ const reason=exclusion(packageInfo);
     const expected =
       packageInfo.expected_version ?? packageInfo.version ?? null;
     let state;
     if (!packageInfo.publishable) {
       state = "not-publishable";
-    } else if (packageInfo.expected_version_exists === true) {
+    } else if(reason){state="excluded";} else if(!expected||packageInfo.expected_version_exists===undefined){state="unknown";} else if (packageInfo.expected_version_exists === true) {
       state = "published";
-    } else if (release?.state === "running" || release?.wait_timeout) {
+    } else if (related?.state === "running" || related?.wait_timeout) {
       state = "pending";
-    } else if (release?.state === "failed") {
+    } else if (packageInfo.publish_operation==="stage"&&related?.state==="succeeded"){ state="staged"; } else if (related?.state === "failed"&&related.jobs?.length) {
       state = "failed";
-    } else if (release?.state === "succeeded") {
+    } else if (related?.state === "succeeded") {
       state = "missing";
     } else if (packageInfo.expected_version_exists === false) {
       state = "not-published";
@@ -422,7 +426,11 @@ export function packageStatuses(packages, release) {
       ...packageInfo,
       expected_version: expected,
       state,
-      action: ACTIONS[state],
+      action: state==="excluded"?reason:state==="staged"?"check staging and approve public release":ACTIONS[state],
+ readiness:readiness(packageInfo),
+ workflow_intent:{workflow:packageInfo.workflow??null,policy:packageInfo.publishing_policy??null,operation:packageInfo.publish_operation??"direct"},
+ registry_settings:{verified:packageInfo.publisher_settings_verified??null,source:packageInfo.publisher_settings_reason==="recently confirmed npm publisher"?"receipt":packageInfo.configured_publishers?"live":"unknown"},
+ release_evidence:{workflow:release?.workflow??null,job_state:related?.state??"unknown",trusted:packageInfo.trusted_publishing??null,version_exists:packageInfo.expected_version_exists??null},
     };
   });
 }
@@ -432,9 +440,7 @@ export function selectStatusWorkflow(
   inspection,
   packages = inspection.packages,
 ) {
-  if (inspection.repository.release_workflow) {
-    return inspection.repository.release_workflow;
-  }
+
   const workflows = new Set(
     packages
       .filter((packageInfo) => packageInfo.publishable && packageInfo.workflow)
@@ -470,6 +476,7 @@ export function summarizeReports(reports) {
     ]) {
       summary[key] += report.summary[key] ?? 0;
     }
+    for(const state of ["excluded","staged"])if(report.summary[state])summary[state]=(summary[state]??0)+report.summary[state];
     summary.total += report.summary.total;
     summary.publishable += report.summary.publishable;
     summary.ok &&= report.summary.ok;
@@ -482,7 +489,7 @@ export function summarizeStatus(packages) {
   for (const packageInfo of packages) {
     counts[packageInfo.state] = (counts[packageInfo.state] ?? 0) + 1;
   }
-  const publishable = packages.filter((item) => item.publishable);
+  const publishable = packages.filter((item) => !exclusion(item));
   return {
     ...counts,
     total: packages.length,
@@ -517,35 +524,15 @@ function packageLine(packageInfo, verbose) {
   if (packageInfo.publishing_policy) {
     lines.push(`  authentication: ${packageInfo.publishing_policy}`);
   }
-  if (
-    ["npm", "crates-io"].includes(packageInfo.registry) &&
-    packageInfo.exists_on_registry &&
-    (packageInfo.registry === "crates-io" ||
-      packageInfo.configured_publishers ||
-      packageInfo.publisher_settings_reason)
-  ) {
-    const reason = packageInfo.publisher_settings_reason;
-    const hint =
-      reason && !reason.startsWith("publisher settings require")
-        ? reason
-        : "use --verify-publishers with a signed-in profile";
-    const state = packageInfo.publisher_settings_verified
-      ? packageInfo.trusted_publishing
-        ? "configured and exercised"
-        : "configured, not yet exercised by a release"
-      : packageInfo.configured_publishers
-        ? "requested publisher not configured"
-        : packageInfo.trusted_publishing
-          ? `latest release verified, settings unknown (${hint})`
-          : `settings unknown (${hint})`;
-    lines.push(`  trusted publishing: ${state}`);
-  } else if (packageInfo.trusted_publishing !== undefined) {
-    lines.push(
-      `  trusted publishing: ${
-        packageInfo.trusted_publishing ? "verified" : "not verified"
-      }`,
-    );
-  }
+  if(packageInfo.trusted_publishing===true)lines.push("  latest release: trusted publishing observed");
+ if(packageInfo.publisher_settings_verified&&packageInfo.configured_publishers)lines.push(packageInfo.trusted_publishing?"  publisher configured and exercised":"  publisher configured, not yet exercised by a release");
+ if(packageInfo.configured_publishers?.length===0)lines.push("  requested publisher not configured");
+ if(packageInfo.readiness){
+ const {state,workflow,action}=packageInfo.readiness;
+ lines.push(`  publisher readiness: ${state} (${workflow??"unknown workflow"})`);
+ if(action!=="none")lines.push(`  publisher next: ${action}`);
+ }
+ if(packageInfo.publisher_settings_reason)lines.push(`  settings: ${packageInfo.publisher_settings_reason}`);
   if (packageInfo.registry_state_reason) {
     lines.push(`  registry state: ${packageInfo.registry_state_reason}`);
   }
@@ -577,7 +564,7 @@ export function renderStatusText(report, options = {}) {
   if (repository.root && repository.name) {
     lines.push(`  ${repository.root}`);
   }
-  const release = report.release;
+ for(const release of report.releases?.length?report.releases:[report.release]){
   if (release.workflow) {
     lines.push(
       `Release: ${release.workflow}${
@@ -641,6 +628,7 @@ export function renderStatusText(report, options = {}) {
   if (release.wait_timeout) {
     lines.push("  wait timed out before the release finished");
   }
+  }
   lines.push("Packages:");
   if (!report.packages.length) {
     lines.push("  no matching packages");
@@ -655,7 +643,7 @@ export function renderStatusText(report, options = {}) {
     "missing",
     "failed",
     "not-published",
-    "unknown",
+    "unknown","excluded","staged",
   ]
     .filter((state) => summary[state])
     .map((state) => `${summary[state]} ${state}`);
@@ -676,14 +664,11 @@ export async function buildStatusReport(inspection, options = {}) {
       (!options.package || packageInfo.name === options.package),
   );
   const release = options.release ?? { state: "unavailable" };
-  const packages = options.expectedVersions
-    ? await addExpectedVersions(
-        filtered,
-        release.version,
-        options.probeOptions ?? {},
-      )
-    : filtered;
-  const statuses = packageStatuses(packages, release);
+  const statuses=await Promise.all(filtered.map(async item=>{
+ const current=options.releases?.find(r=>r.workflow===(options.workflow??item.workflow))??(options.releases?null:release);
+ const packages=options.expectedVersions?await addExpectedVersions([item],current?.version,options.probeOptions??{}):[item];
+ return packageStatuses(packages,current)[0];
+ }));
   return {
     schema_version: 1,
     repository: {
@@ -691,6 +676,8 @@ export async function buildStatusReport(inspection, options = {}) {
       name: repositorySlug(inspection.repository),
     },
     release,
+    ...(options.releases?{releases:options.releases}:{}),
+    readiness:summarizeReadiness(statuses),
     packages: statuses,
     summary: summarizeStatus(statuses),
   };

@@ -17,12 +17,12 @@ export async function rememberPublisher(item, options) {
   const file = receipt(item.name, options);
   try {
     await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
-    const { repository, workflow, environment } = item.configured_publishers[0];
+    const { repository, workflow, environment,permissions } = item.configured_publishers[0];
     await writeFile(
       file,
       JSON.stringify({
         created: Date.now(),
-        publisher: { repository, workflow, environment },
+        publisher: { repository, workflow, environment,permissions },
       }),
       { mode: 0o600 },
     );
@@ -55,7 +55,7 @@ export async function npmSettings(item, repository, output, options) {
     await rm(file, { force: true }).catch(() => {});
     return entries;
   }
-  try {
+  if(!options.liveSettings)try {
     const { created, publisher } = JSON.parse(await readFile(file, "utf8"));
     const age = Date.now() - created;
     if (
@@ -85,40 +85,19 @@ export async function npmSettings(item, repository, output, options) {
 
 // Reuse setup's TTY shim, browser watcher and fresh-link retries. npm with
 // --json buffers the approval link until exit, so parse human output.
-export async function approveNpmList(item, repository, options) {
-  const { SetupSession } = await import("./setup.mjs");
-  const session = new SetupSession(
-    { package: item, registry: "npm", steps: [] },
-    { ...options, repository: repository.root, log: console.error },
-  );
-  try {
-    const result = await session.runProcess(
-      {
-        id: "check-trust",
-        cwd: ".",
-        command: {
-          program: "npx",
-          args: [
-            "-y",
-            trustNpmSpec(process.versions.node),
-            "trust",
-            "list",
-            item.name,
-            "--browser=false",
-          ],
-        },
-      },
-      false,
-    );
-    if (result.code === 0) {
-      return parseNpmSettings(result.stdout);
-    }
-  } catch (error) {
-    if (options.verbose) {
-      console.error("npm publisher settings unavailable:", error.message);
-    }
-  } finally {
-    session.unregisterCleanup?.();
-    await session.cleanup();
-  }
+export async function approveNpmList(item, session, auth) {
+ const run=(program,args,id)=>session.runProcess({id,cwd:".",command:{program,args}},false,auth.env);
+ const list=()=>run("npx",["-y",trustNpmSpec(process.versions.node),"trust","list",item.name,"--browser=false"],"check-trust");
+ let result=await list();
+ if(result.code!==0&&/\bE401\b|\bENEEDAUTH\b/.test(result.stderr+" "+result.stdout)&&!auth.attempted){
+ auth.attempted=true;
+ const {mkdtemp}=await import("node:fs/promises");
+ const {tmpdir}=await import("node:os");
+ auth.directory=await mkdtemp(path.join(tmpdir(),"prm-npm-"));
+ auth.env={NPM_CONFIG_USERCONFIG:path.join(auth.directory,"npmrc"),NPM_CONFIG_REGISTRY:"https://registry.npmjs.org/"};
+ session.options.repository=auth.directory;
+ const login=await run("npm",["login","--auth-type=web","--browser=false"],"sign-in");
+ if(login.code===0)result=await list();
+ }
+ return result.code===0?parseNpmSettings(result.stdout):undefined;
 }

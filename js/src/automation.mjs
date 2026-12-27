@@ -194,7 +194,7 @@ export async function maximizeWindow(page) {
  * `evaluate`, `close`, and, for a launched profile, `clearCookies(domains)`.
  */
 export async function connectAutomation(
-  { browser, profile, verbose = false, domains = [], headless = false },
+  { browser, profile, verbose = false, domains = [], headless = false, passive=false, existingOnly=false },
   dependencies = {},
 ) {
   if (browser.keepOpen) {
@@ -231,6 +231,7 @@ export async function connectAutomation(
       options.remoteDebuggingPort,
     );
   }
+  if(existingOnly&&!endpoint)return undefined;
   const connection = endpoint
     ? await (dependencies.connectBrowser ?? connectBrowser)({
         engine: "playwright",
@@ -256,7 +257,7 @@ export async function connectAutomation(
   const close = () =>
     (closing ??= (async () => {
       if (endpoint || browser.keepOpen) {
-        if (page && !page.isClosed?.()) {
+        if (!passive && page && !page.isClosed?.()) {
           await closeExtraPages(page);
         }
         return connection.detach({ page: page ?? undefined });
@@ -266,12 +267,20 @@ export async function connectAutomation(
         await forgetEndpoint(profile, connection.remoteDebuggingPort);
       }
     })());
-  try {
-    await selectRealPage();
+  async function selectOrigin(url){
+ const origin=new URL(url).origin;
+ const existing=context.pages().find(tab=>!tab.isClosed?.()&&tab.url()?.startsWith(origin+"/"));
+ if(existing)page=existing;
+ else if(endpoint||page?.isClosed?.()||page?.url()?.startsWith("https://"))page=await context.newPage();
+ }
+ let focused=false;
+ try {
+    if(passive&&domains.length)await selectOrigin("https://"+domains[0]+"/");
+    else await selectRealPage();
     if (endpoint) {
-      page = await reuseNpmPage(page);
+      if(!passive){page = await reuseNpmPage(page);
       // A dedicated profile may keep tabs from an interrupted run; leave one.
-      await closeExtraPages(page);
+      await closeExtraPages(page);}
     } else {
       if (!browser.attach) {
         await rememberEndpoint(profile, connection.remoteDebuggingPort).catch(
@@ -284,18 +293,20 @@ export async function connectAutomation(
           },
         );
       }
-      await closeExtraPages(page);
+      if(!passive)await closeExtraPages(page);
     }
   } catch (error) {
-    await closeExtraPages(page).catch(() => {});
+    if(!passive)await closeExtraPages(page).catch(() => {});
     await close();
     throw error;
   }
-  if (!headless) {
+  if (!passive&&!headless) {
     await maximizeWindow(page).catch(() => {});
   }
   return {
-    headless,
+    headless:headless&&!endpoint,
+    selectOrigin,
+    async focus(){if(!focused){await page.bringToFront?.();focused=true;}},
     reused: Boolean(endpoint),
     async goto(url) {
       if (url === "about:blank") {
@@ -341,6 +352,7 @@ export async function connectAutomation(
       if (!previous) {
         return;
       }
+      if(passive){await previous.close();page=null;return;}
       // A retry can race a blank popup. Keep one real tab alive before
       // closing the expired tab so the batch does not lose its browser.
       const other = context

@@ -1,3 +1,4 @@
+import {selectedInspection} from "./readiness.mjs";
 import { markIdentityConflicts } from "./identity-conflicts.mjs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -49,6 +50,8 @@ export const SCAN_MATCHES = [
   ].map((name) => `**/${name}`),
   ".github/workflows/*.yml",
   ".github/workflows/*.yaml",
+  ".github/actions/**/action.yml",
+  ".github/actions/**/action.yaml",
   ".package-registry-manager.json",
 ];
 
@@ -261,7 +264,7 @@ export async function withAccountScan(options, callback) {
         const scripts = scriptReferences(
           files.flatMap((file) => (file.content ?? "").split(/\r?\n/)),
         )
-          .map((reference) => reference.replace(/^\.\//, ""))
+          .map((reference) => reference.replace(/^(?:\.{1,2}\/)+/, ""))
           .filter((reference) => !reference.split("/").includes(".."));
         if (scripts.length) {
           try {
@@ -287,6 +290,7 @@ export async function withAccountScan(options, callback) {
           includeSkipped: options.verbose,
           onError,
         });
+        if(options.statusOnly)discovered.packages=selectedInspection(discovered,options).packages;
         item.inspection = discovered;
         if (!options.offline) {
           // Probe packages independently so an unexpected failure retains peers.
@@ -299,7 +303,7 @@ export async function withAccountScan(options, callback) {
                   ...options,
                   onError,
                   runIdentity: async (program, args) =>
-                    program === "gh"
+                    program === "gh"&&args.includes(".full_name")
                       ? slug
                       : identityCommand(program, args, {
                           ...options,
@@ -323,7 +327,7 @@ export async function withAccountScan(options, callback) {
           item.inspection.packages = packages;
         }
         scan.findings.push(...packageFindings(item.inspection));
-        if (!options.offline) {
+        if (!options.offline&&!options.statusOnly) {
           await releaseHealth(github, item, scan.findings, onError);
         }
       } catch (error) {

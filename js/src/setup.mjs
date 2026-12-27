@@ -663,6 +663,7 @@ export class SetupSession extends SetupBrowserSession {
           {
             repository: `${expected.organization}/${expected.repository}`,
             workflow: expected.workflow,
+            permissions:["createPackage"],
             environment: expected.environment ?? null,
           },
         ];

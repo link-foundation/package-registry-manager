@@ -481,7 +481,7 @@ test("workflow overrides verify configured npm publishers across a batch (#127)"
   const direct = await probeRegistryState(inspection, {
     ...options,
     runIdentity: async (program) =>
-      program === "gh" ? current : JSON.stringify(evidence.publishers[1]),
+      program === "gh" ? current : JSON.stringify({...evidence.publishers[1],permissions:["createPackage"]}),
     fetch: async () =>
       response({ version: pkg.version, _npmUser: { trustedPublisher: {} } }),
   });
@@ -602,7 +602,7 @@ const handle=setInterval(()=>{
  if(!retries--)process.exit(1);
  if(fs.existsSync("approved")){
  clearInterval(handle);
- console.log("type: github\\nrepository: ${current}\\nfile: release.yml");
+ console.log("type: github\\nrepository: ${current}\\nfile: release.yml\\npermissions: publish");
  }
 },20);
 `,

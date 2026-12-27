@@ -85,7 +85,7 @@ test("status chooses a workflow from the repository or its packages", () => {
       repository: { release_workflow: "release.yml" },
       packages: [{ publishable: true, workflow: "other.yml" }],
     }),
-    "release.yml",
+    "other.yml",
   );
   assert.equal(
     selectStatusWorkflow({
