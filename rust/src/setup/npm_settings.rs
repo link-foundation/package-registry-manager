@@ -17,6 +17,27 @@ fn receipt(name: &str) -> Option<PathBuf> {
     )))
 }
 
+/// A permission mismatch is never a missing publisher or permission to replace it.
+pub(super) fn has_publisher(
+    plan: &SetupPlan,
+    entries: &[PublisherIdentity],
+) -> anyhow::Result<bool> {
+    let Some(target) = &plan.oidc_publisher else {
+        return Ok(false);
+    };
+    let mut found = false;
+    for entry in entries {
+        if crate::repository_identity::publisher_matches(entry, target) {
+            found = true;
+            if crate::repository_identity::grants_match(entry, &plan.package) == Some(true) {
+                return Ok(true);
+            }
+        }
+    }
+    anyhow::ensure!(!found,"Stored npm permissions differ or could not be verified. Review npm trust list before replacing this publisher.");
+    Ok(false)
+}
+
 pub(super) fn remember(plan: &SetupPlan, output: &str, created: bool) -> anyhow::Result<bool> {
     let Some(target) = &plan.oidc_publisher else {
         return Ok(false);

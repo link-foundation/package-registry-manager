@@ -839,6 +839,17 @@ test("only stored npm evidence verifies the approval, never the preview", async 
   const session = new SetupSession(plan, { receiptDirectory: root });
   const block = `type: github\nrepository: ${current}\nfile: release.yml\npermissions: publish`;
   const marker = "Trust configuration created successfully";
+  plan.package.configured_publishers = [
+    {
+      repository: current,
+      workflow: "release.yml",
+      permissions: ["createStagedPackage"],
+    },
+  ];
+  await assert.rejects(
+    session.check({ id: "check-trust" }),
+    /before replacing/,
+  );
   await session.confirmTrustCreated(`${block}\n${marker}`);
   assert.ok(session.conditions.has("trust-missing"));
   await assert.rejects(

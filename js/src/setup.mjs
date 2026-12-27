@@ -393,18 +393,32 @@ export class SetupSession extends SetupBrowserSession {
     );
   }
 
+  hasPublisher(entries) {
+    const expected = this.plan.trusted_publisher;
+    const matches = entries.filter((entry) =>
+      publisherMatches(entry, expected),
+    );
+    if (
+      matches.some((entry) =>
+        publisherMatches(entry, expected, this.plan.package),
+      )
+    ) {
+      return true;
+    }
+    if (matches.length) {
+      throw new Error(
+        "Stored npm permissions differ or could not be verified. Review npm trust list before replacing this publisher.",
+      );
+    }
+    return false;
+  }
+
   async check(step) {
     if (step.id === "inspect-release-run") {
       return this.inspectReleaseRun();
     }
     if (step.id === "check-trust" && this.plan.package.configured_publishers) {
-      const match = this.plan.package.configured_publishers.some((publisher) =>
-        publisherMatches(
-          publisher,
-          this.plan.trusted_publisher,
-          this.plan.package,
-        ),
-      );
+      const match = this.hasPublisher(this.plan.package.configured_publishers);
       toggle(this.conditions, "trust-missing", !match);
       return;
     }
@@ -440,13 +454,7 @@ export class SetupSession extends SetupBrowserSession {
         const trusted =
           result.code === 0 &&
           (this.plan.trusted_publisher
-            ? publisherIdentities(output).some((publisher) =>
-                publisherMatches(
-                  publisher,
-                  this.plan.trusted_publisher,
-                  this.plan.package,
-                ),
-              )
+            ? this.hasPublisher(publisherIdentities(output))
             : listsTrustedPublisher(output));
         if (
           step.id === "verify-trusted-publisher" &&
