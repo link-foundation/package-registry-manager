@@ -25,6 +25,12 @@ fn publish_array(args: &str) -> bool {
 }
 
 fn node_publishes(source: &str, registry: Registry) -> bool {
+    if registry == Registry::Npm
+        && regex(r#"\bnpm\s*\(\s*["']publish["']"#).is_match(source)
+        && regex(r#"execFile(?:Sync)?\(\s*["']npm["']"#).is_match(source)
+    {
+        return true;
+    }
     let functions = regex(r"\bfunction\s+(\w+)\s*\(\s*(\w+)[^\n]*?\)\s*\{");
     let functions: Vec<_> = functions.captures_iter(source).collect();
     let mut forwards = BTreeSet::new();

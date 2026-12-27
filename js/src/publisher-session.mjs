@@ -1,11 +1,11 @@
-import {rm} from "node:fs/promises";
+import { rm } from "node:fs/promises";
 import { parseRegistry } from "./model.mjs";
 import path from "node:path";
 import { approveNpmList } from "./npm-settings.mjs";
 import { defaultBrowserProfile } from "./profile.mjs";
 export function publisherSession(values, browser, connectPage) {
   const options = {
-    liveSettings:values["verify-publishers"],
+    liveSettings: values["verify-publishers"],
     probeReads: new Map(),
     verbose: values.verbose,
     workflow: values.workflow,
@@ -30,48 +30,94 @@ export function publisherSession(values, browser, connectPage) {
     (!values.registry?.length ||
       values.registry.map(parseRegistry).includes("npm"))
   ) {
-    options.readNpmPublishers = (item,repository)=>{
- if(values.package&&values.package!==item.name)return;
- const key="npm:"+item.name;
- if(!settings.has(key))settings.set(key,enqueue(async()=>{
- const {SetupSession}=await import("./setup.mjs");
- npm??=new SetupSession({package:item,registry:"npm",steps:[]},{publisherAudit:true,browserOptions:browser,browserProfile:profile,repository:repository.root,log:console.error,verbose:values.verbose,connectAutomation:()=>connect("www.npmjs.com",true)});
- try{return await approveNpmList(item,npm,auth);}
- catch{if(values.verbose)console.error("npm publisher settings unavailable");}
- }));
- return settings.get(key);
- };
- }
- let npm;
- const auth={};
- async function connect(domain="crates.io",interactive=false){
- const previous=await connection;
- if(previous?.closed?.()||(interactive&&previous?.headless)){
- await previous.close().catch(()=>{});connection=undefined;
- }
- const {connectAutomation}=await import("./automation.mjs");
- connection??=(connectPage??connectAutomation)({domains:[domain],browser,profile,verbose:values.verbose,passive:true,existingOnly:!values["verify-publishers"],headless:!interactive&&!browser.keepOpen}).catch(error=>{connection=undefined;throw error;});
- return connection;
- }
- if(values["verify-publishers"]){
- options.readWebPublishers=(item,repo)=>enqueue(async()=>{
- const {webSettings}=await import("./web-settings.mjs");
- const url=item.registry==="nuget"?"https://www.nuget.org/account/TrustedPublishing":`https://pypi.org/manage/project/${encodeURIComponent(item.name)}/settings/publishing/`;
- const page=await connect(new URL(url).hostname);
- if(page.url?.()!==url){
- await page.selectOrigin?.(url);
- if(page.url?.()!==url)await page.goto(url);
- }
- return webSettings(page,item,repo,options);
- }).catch(()=>({publisher_settings_reason:`sign in to ${item.registry} and check trusted publishing settings`}));
- }
+    options.readNpmPublishers = (item, repository) => {
+      if (values.package && values.package !== item.name) {
+        return;
+      }
+      const key = `npm:${item.name}`;
+      if (!settings.has(key)) {
+        settings.set(
+          key,
+          enqueue(async () => {
+            const { SetupSession } = await import("./setup.mjs");
+            npm ??= new SetupSession(
+              { package: item, registry: "npm", steps: [] },
+              {
+                publisherAudit: true,
+                browserOptions: browser,
+                browserProfile: profile,
+                repository: repository.root,
+                log: console.error,
+                verbose: values.verbose,
+                connectAutomation: () => connect("www.npmjs.com", true),
+              },
+            );
+            try {
+              return await approveNpmList(item, npm, auth);
+            } catch {
+              if (values.verbose) {
+                console.error("npm publisher settings unavailable");
+              }
+            }
+          }),
+        );
+      }
+      return settings.get(key);
+    };
+  }
+  let npm;
+  const auth = {};
+  async function connect(domain = "crates.io", interactive = false) {
+    const previous = await connection;
+    if (previous?.closed?.() || (interactive && previous?.headless)) {
+      await previous.close().catch(() => {});
+      connection = undefined;
+    }
+    const { connectAutomation } = await import("./automation.mjs");
+    connection ??= (connectPage ?? connectAutomation)({
+      domains: [domain],
+      browser,
+      profile,
+      verbose: values.verbose,
+      passive: true,
+      existingOnly: !values["verify-publishers"],
+      headless: !interactive && !browser.keepOpen,
+    }).catch((error) => {
+      connection = undefined;
+      throw error;
+    });
+    return connection;
+  }
+  if (values["verify-publishers"]) {
+    options.readWebPublishers = (item, repo) =>
+      enqueue(async () => {
+        const { webSettings } = await import("./web-settings.mjs");
+        const url =
+          item.registry === "nuget"
+            ? "https://www.nuget.org/account/TrustedPublishing"
+            : `https://pypi.org/manage/project/${encodeURIComponent(item.name)}/settings/publishing/`;
+        const page = await connect(new URL(url).hostname);
+        if (page.url?.() !== url) {
+          await page.selectOrigin?.(url);
+          if (page.url?.() !== url) {
+            await page.goto(url);
+          }
+        }
+        return webSettings(page, item, repo, options);
+      }).catch(() => ({
+        publisher_settings_reason: `sign in to ${item.registry} and check trusted publishing settings`,
+      }));
+  }
   async function read(name) {
     try {
-      if(browser.attach&&!values["verify-publishers"])return;
- const page=await connect();
- if(page){
- const {readCratesPublishers,ensureCratesPage}=await import("./crates-api.mjs");
- await ensureCratesPage(page);
+      if (browser.attach && !values["verify-publishers"]) {
+        return;
+      }
+      const page = await connect();
+      if (page) {
+        const { readCratesPublishers, ensureCratesPage } =
+          await import("./crates-api.mjs");
+        await ensureCratesPage(page);
         return await readCratesPublishers(page, name);
       }
     } catch (error) {
@@ -112,9 +158,11 @@ export function publisherSession(values, browser, connectPage) {
     options,
     async close() {
       await pending;
- npm?.unregisterCleanup?.();
- await npm?.cleanup({closeBrowser:false});
- if(auth.directory)await rm(auth.directory,{recursive:true,force:true});
+      npm?.unregisterCleanup?.();
+      await npm?.cleanup({ closeBrowser: false });
+      if (auth.directory) {
+        await rm(auth.directory, { recursive: true, force: true });
+      }
       await connection?.then(
         (page) => page?.close(),
         () => {},

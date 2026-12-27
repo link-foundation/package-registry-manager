@@ -255,6 +255,24 @@ pub(crate) fn scoped_workflows(
                                     return npm.members.contains(directory);
                                 }
                             }
+                            if package.registry == Registry::NuGet
+                                && workflow.contents.lines().any(|line| {
+                                    (line.contains("dotnet pack")
+                                        && line.contains(&package.manifest))
+                                        || (line.contains(&format!("{}.", package.name))
+                                            && line.contains(".nupkg"))
+                                })
+                            {
+                                return true;
+                            }
+                            if package.registry == Registry::CratesIo
+                                && text.contains(&format!(
+                                    "--rust-root {}",
+                                    directory.split('/').next().unwrap_or_default()
+                                ))
+                            {
+                                return true;
+                            }
                             if !match_directories {
                                 return true;
                             }

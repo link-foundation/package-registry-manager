@@ -1,6 +1,7 @@
 //! Job-aware detection of the workflow that publishes to a registry, so the
 //! trusted publisher names the workflow file CI actually publishes from.
 
+pub(crate) mod evidence;
 mod script_wrappers;
 
 use std::collections::BTreeMap;
@@ -93,7 +94,7 @@ static NUGET_JOB: LazyLock<Regex> = LazyLock::new(|| {
 static JSR_JOB: LazyLock<Regex> = LazyLock::new(|| regex(r"\b(?:deno|jsr)\s+publish\b"));
 static MAVEN_JOB: LazyLock<Regex> = LazyLock::new(|| {
     regex(
-        r"(?:\./|\b)mvnw?\s+(?:-\S+\s+)*deploy\b|(?:\./|\b)gradlew?\s+(?:-\S+\s+)*publish(?:ToMavenCentral|AndReleaseToMavenCentral|AllPublicationsTo\w+|ToSonatype)?\b",
+        r"(?:\./|\b)mvnw?\s+(?:-\S+\s+)*deploy\b|(?:\./|\b)(?:gradlew?|(?:bash\s+)?[\w./-]*gradle[\w-]*\.sh)\s+(?:-\S+\s+)*publish(?:ToMavenCentral|AndReleaseToMavenCentral|AllPublicationsTo\w+|ToSonatype)?\b",
     )
 });
 static VSCE_JOB: LazyLock<Regex> = LazyLock::new(|| regex(r"\bvsce\s+publish\b"));
@@ -267,7 +268,8 @@ pub struct TokenSecret {
 #[must_use]
 pub fn parse_workflow(contents: &str) -> ParsedWorkflow {
     let stripped = strip_comments(contents, "workflow.yml");
-    let lines = stripped
+    let resolved = evidence::permission_aliases(&stripped);
+    let lines = resolved
         .lines()
         .filter(|line| !line.trim_start().starts_with('#'))
         .map(str::to_owned)
@@ -757,7 +759,7 @@ pub fn script_references(lines: &[String]) -> Vec<String> {
 }
 
 fn working_directories<'a>(lines: impl Iterator<Item = &'a String>) -> Vec<String> {
-    let mut directories = vec![String::new()];
+    let mut directories = Vec::new();
     for line in lines {
         let Some(captures) = WORKING_DIRECTORY.captures(line) else {
             continue;
@@ -769,6 +771,9 @@ fn working_directories<'a>(lines: impl Iterator<Item = &'a String>) -> Vec<Strin
         {
             directories.push(directory.to_owned());
         }
+    }
+    if directories.is_empty() {
+        directories.push(String::new());
     }
     directories
 }

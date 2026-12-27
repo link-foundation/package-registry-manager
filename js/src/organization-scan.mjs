@@ -1,4 +1,4 @@
-import {selectedInspection} from "./readiness.mjs";
+import { selectedInspection } from "./readiness.mjs";
 import { markIdentityConflicts } from "./identity-conflicts.mjs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -290,7 +290,12 @@ export async function withAccountScan(options, callback) {
           includeSkipped: options.verbose,
           onError,
         });
-        if(options.statusOnly)discovered.packages=selectedInspection(discovered,options).packages;
+        if (options.statusOnly) {
+          discovered.packages = selectedInspection(
+            discovered,
+            options,
+          ).packages;
+        }
         item.inspection = discovered;
         if (!options.offline) {
           // Probe packages independently so an unexpected failure retains peers.
@@ -303,7 +308,7 @@ export async function withAccountScan(options, callback) {
                   ...options,
                   onError,
                   runIdentity: async (program, args) =>
-                    program === "gh"&&args.includes(".full_name")
+                    program === "gh" && args.includes(".full_name")
                       ? slug
                       : identityCommand(program, args, {
                           ...options,
@@ -327,7 +332,7 @@ export async function withAccountScan(options, callback) {
           item.inspection.packages = packages;
         }
         scan.findings.push(...packageFindings(item.inspection));
-        if (!options.offline&&!options.statusOnly) {
+        if (!options.offline && !options.statusOnly) {
           await releaseHealth(github, item, scan.findings, onError);
         }
       } catch (error) {

@@ -106,6 +106,29 @@ pub fn compare_repositories(package: &mut Package, repository: &RepositoryInfo, 
         .iter()
         .filter_map(|url| github_slug(url).map(|slug| ("manifest", slug)))
         .collect();
+    package.audit.remove("registry_identity");
+    if let Some(old) = package
+        .audit
+        .get("registry_repository")
+        .and_then(Value::as_str)
+        .and_then(github_slug)
+    {
+        if !old.eq_ignore_ascii_case(&slug) {
+            let related = old
+                .split('/')
+                .zip(slug.split('/'))
+                .any(|(a, b)| a.eq_ignore_ascii_case(b));
+            package.audit.insert(
+                "registry_identity".into(),
+                Value::from(if related {
+                    "possible transfer or rename"
+                } else {
+                    "possible foreign package collision"
+                }),
+            );
+            pairs.push(("registry", old));
+        }
+    }
     pairs.extend(
         package
             .provenance_repositories
@@ -160,7 +183,9 @@ pub fn inspect_manifest_repositories(inspection: &mut Inspection) {
         let readme = Path::new(&inspection.repository.root)
             .join(&package.manifest)
             .with_file_name("README.md");
-        if contents.contains("-ai-driven-development-pipeline-template")
+        if package.name.rsplit('/').next().is_some_and(|name| {
+            matches!(name, "example-package-name" | "my-package" | "my_package")
+        }) || contents.contains("-ai-driven-development-pipeline-template")
             || std::fs::read_to_string(readme).is_ok_and(|text| {
                 text.lines().any(|line| {
                     line.trim() == "# my-package"
@@ -267,6 +292,13 @@ pub fn publisher_identities(document: &Value) -> Vec<PublisherIdentity> {
         return Vec::new();
     };
     vec![PublisherIdentity {
+        permissions: document["permissions"].as_array().map(|values| {
+            values
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        }),
         id: document["id"]
             .as_str()
             .map(str::to_owned)
@@ -304,7 +336,19 @@ pub fn npm_publishers(output: &str) -> Vec<PublisherIdentity> {
                 &mut fields,
             ))));
         }
-        if ["id", "type", "repository", "file", "environment"].contains(&key) {
+        if key == "permissions" {
+            let grants = value
+                .split(',')
+                .map(|grant| {
+                    Value::from(match grant.trim() {
+                        "publish" => "createPackage",
+                        "stage publish" => "createStagedPackage",
+                        name => name,
+                    })
+                })
+                .collect();
+            fields.insert(key.into(), Value::Array(grants));
+        } else if ["id", "type", "repository", "file", "environment"].contains(&key) {
             fields.insert(key.to_owned(), Value::String(value.trim().to_owned()));
         }
     }
@@ -325,15 +369,38 @@ pub fn publisher_matches(
         && publisher.environment == expected.environment
 }
 
+/// Operations requested from npm for the selected workflow.
+pub(crate) fn required_grants(package: &Package) -> &'static [&'static str] {
+    match package
+        .audit
+        .get("publish_operation")
+        .and_then(Value::as_str)
+    {
+        Some("stage") => &["createStagedPackage"],
+        Some("direct-and-stage") => &["createPackage", "createStagedPackage"],
+        _ => &["createPackage"],
+    }
+}
+
+fn grants_match(entry: &PublisherIdentity, package: &Package) -> Option<bool> {
+    if package.registry != Registry::Npm {
+        return Some(true);
+    }
+    let grants = entry.permissions.as_ref()?;
+    Some(
+        required_grants(package)
+            .iter()
+            .all(|required| grants.iter().any(|s| s == *required)),
+    )
+}
+
 /// Compare current settings independently of the latest release's provenance.
 pub(crate) fn verify_publisher_settings(package: &mut Package, repository: &RepositoryInfo) {
     const WARNING: &str = "configured trusted publisher could not be verified; setup must check the repository, workflow and environment in registry settings";
-    let trusted = package.trusted_publishing == Some(true);
     if !matches!(
         package.registry,
         Registry::Npm | Registry::CratesIo | Registry::PyPi
-    ) || (!trusted && package.registry == Registry::PyPi)
-    {
+    ) {
         return;
     }
     let expected = TrustedPublisherPrefill {
@@ -344,24 +411,27 @@ pub(crate) fn verify_publisher_settings(package: &mut Package, repository: &Repo
         environment: package.environment.clone(),
         project: None,
     };
-    let verified = !expected.workflow.is_empty()
-        && package
-            .configured_publishers
-            .as_ref()
-            .is_some_and(|publishers| {
-                publishers
-                    .iter()
-                    .any(|publisher| publisher_matches(publisher, &expected))
-            });
-    // A token-first npm release may already have the requested trust attached.
-    let known = package
-        .configured_publishers
-        .as_ref()
-        .is_some_and(|items| trusted || !items.is_empty())
-        || package.registry == Registry::PyPi;
-    package.publisher_settings_verified = known.then_some(verified);
     package.warnings.retain(|warning| warning != WARNING);
-    if known && !verified {
+    package.publisher_settings_verified = None;
+    let Some(entries) = &package.configured_publishers else {
+        return;
+    };
+    let mut unknown = false;
+    let verified = entries.iter().any(|entry| {
+        if expected.workflow.is_empty() || !publisher_matches(entry, &expected) {
+            return false;
+        }
+        let result = grants_match(entry, package);
+        unknown |= result.is_none();
+        result == Some(true)
+    });
+    if !verified && unknown {
+        package.publisher_settings_reason =
+            Some("npm grant unknown; check npm trust list --json permissions".into());
+        return;
+    }
+    package.publisher_settings_verified = Some(verified);
+    if !verified {
         package.warnings.push(WARNING.into());
     }
 }
@@ -410,4 +480,38 @@ pub fn provenance_repositories(document: &Value) -> Vec<String> {
     repositories.sort();
     repositories.dedup();
     repositories
+}
+
+#[cfg(test)]
+mod grant_tests {
+    use super::*;
+
+    #[test]
+    fn direct_and_staged_permissions_are_independent() {
+        let mut package =
+            Package::new(Registry::Npm, "example".into(), None, "package.json".into());
+        for (text, direct, stage) in [
+            ("", None, None),
+            ("permissions: publish", Some(true), Some(false)),
+            ("permissions: stage publish", Some(false), Some(true)),
+            (
+                "permissions: publish, stage publish",
+                Some(true),
+                Some(true),
+            ),
+        ] {
+            let entries = npm_publishers(&format!(
+                "type: github\nrepository: org/name\nfile: js.yml\n{text}"
+            ));
+            let entry = &entries[0];
+            package.audit.remove("publish_operation");
+            assert_eq!(grants_match(entry, &package), direct);
+            package
+                .audit
+                .insert("publish_operation".into(), "stage".into());
+            assert_eq!(grants_match(entry, &package), stage);
+            let json = serde_json::to_string(entry).unwrap();
+            assert_eq!(npm_publishers(&json)[0].permissions, entry.permissions);
+        }
+    }
 }

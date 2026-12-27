@@ -89,11 +89,13 @@ export function errorDetail(body) {
   return String(body?.errors?.[0]?.detail ?? "no error detail");
 }
 
-export async function ensureCratesPage(page){
- if(!page.url?.()?.startsWith(CRATES_IO_URL)){
- await page.selectOrigin?.(CRATES_IO_URL);
- if(!page.url?.()?.startsWith(CRATES_IO_URL))await page.goto(CRATES_IO_URL);
- }
+export async function ensureCratesPage(page) {
+  if (!page.url?.()?.startsWith(CRATES_IO_URL)) {
+    await page.selectOrigin?.(CRATES_IO_URL);
+    if (!page.url?.()?.startsWith(CRATES_IO_URL)) {
+      await page.goto(CRATES_IO_URL);
+    }
+  }
 }
 
 /** Reads the crates.io session of the page from `GET /api/v1/me`. */

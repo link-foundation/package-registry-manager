@@ -68,7 +68,10 @@ pub fn inspect_repository_recovering(
             || !path.with_file_name("pyproject.toml").is_file()
     });
 
-    let workflows = read_workflows(&root)?;
+    let mut workflows = read_workflows(&root)?;
+    for workflow in &mut workflows {
+        crate::publishers::evidence::expand(&root, workflow);
+    }
     let ignore = read_ignore_list(&root)?;
     let config = crate::audit_config::read(&root)?;
     let mut skipped = Vec::new();
@@ -386,6 +389,7 @@ fn with_publisher(
     };
     item.workflow.clone_from(&publisher.workflow);
     item.workflow_jobs.clone_from(&publisher.jobs);
+    crate::publishers::evidence::operation(&mut item, workflows);
     // Reusable workflows publish under the caller's identity; the callee
     // jobs are kept so setup and recovery act on the actual publishing job.
     item.workflow_callees.clone_from(&publisher.callees);
@@ -687,6 +691,18 @@ fn parse_dotnet(contents: &str, path: &Path, manifest: String) -> Package {
         dotnet_version(contents),
         manifest,
     );
+    if xml_tag(contents, "IsTestProject").is_some_and(|v| v.eq_ignore_ascii_case("true"))
+        || (xml_tag(contents, "OutputType")
+            .is_some_and(|v| v.eq_ignore_ascii_case("exe") || v.eq_ignore_ascii_case("winexe"))
+            && xml_tag(contents, "PackageId").is_none()
+            && !xml_tag(contents, "IsPackable").is_some_and(|v| v.eq_ignore_ascii_case("true")))
+    {
+        item.publishable = false;
+        item.audit.insert(
+            "discovery_skip".into(),
+            "executable or test project without explicit package intent".into(),
+        );
+    }
     if xml_tag(contents, "IsPackable").is_some_and(|value| value.eq_ignore_ascii_case("false")) {
         item.publishable = false;
         item.audit.insert(

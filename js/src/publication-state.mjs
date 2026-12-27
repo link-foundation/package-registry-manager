@@ -61,14 +61,18 @@ export async function versionEvidence(item, document, url, options, getJson) {
       }
       break;
     case "docker-hub":
- if(expected){
- state.version_evidence_url=url+"/tags/"+encodeURIComponent(expected);
- const tag=await getJson(state.version_evidence_url,options);
- if(tag===null||tag?.name===expected)state.manifest_version_exists=tag!==null;
- else state.registry_state_reason="Docker Hub tag unavailable; check repository tags";
- }
- break;
- case "pypi":
+      if (expected) {
+        state.version_evidence_url = `${url}/tags/${encodeURIComponent(expected)}`;
+        const tag = await getJson(state.version_evidence_url, options);
+        if (tag === null || tag?.name === expected) {
+          state.manifest_version_exists = tag !== null;
+        } else {
+          state.registry_state_reason =
+            "Docker Hub tag unavailable; check repository tags";
+        }
+      }
+      break;
+    case "pypi":
       state.latest_version = document.info?.version;
       versions = Object.keys(document.releases ?? {});
       break;

@@ -70,10 +70,16 @@ fn commands_publish(
     let mut follows_publisher = |commands: &[String], script_lines: &mut Vec<String>| {
         for line in commands {
             for script in script_references(std::slice::from_ref(line)) {
-                let Some(contents) = followed
-                    .entry(script.clone())
-                    .or_insert_with(|| read_inside(root, directories, &script))
-                else {
+                let Some(contents) = followed.entry(script.clone()).or_insert_with(|| {
+                    if line
+                        .split_once(&script)
+                        .is_some_and(|(prefix, _)| prefix.ends_with('/') && prefix.contains('$'))
+                    {
+                        read_inside(root, &[String::new()], &script)
+                    } else {
+                        read_inside(root, directories, &script)
+                    }
+                }) else {
                     continue;
                 };
                 if line.contains("--dry-run")

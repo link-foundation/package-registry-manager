@@ -207,13 +207,31 @@ struct Tab {
     kind: String,
 }
 
-fn npm_page(url: &str) -> bool {
-    Url::parse(url).is_ok_and(|url| {
-        url.scheme() == "https"
-            && url
-                .host_str()
-                .is_some_and(|host| host == "npmjs.com" || host.ends_with(".npmjs.com"))
-    })
+fn same_origin(url: &str, start: &str) -> bool {
+    Url::parse(url)
+        .ok()
+        .zip(Url::parse(start).ok())
+        .is_some_and(|(page, target)| page.scheme() == "https" && page.origin() == target.origin())
+}
+
+impl AttachedBrowser {
+    /// Switch the active handle only. Keep other registries' tabs intact.
+    pub(super) async fn select_origin(&mut self, start: &str) -> Result<()> {
+        for page in self.browser.pages().await? {
+            if page
+                .url()
+                .await
+                .ok()
+                .flatten()
+                .is_some_and(|url| same_origin(&url, start))
+            {
+                self.page = page;
+                return Ok(());
+            }
+        }
+        self.page = self.browser.new_page(start).await?;
+        Ok(())
+    }
 }
 
 pub(super) async fn attach(
@@ -227,10 +245,7 @@ pub(super) async fn attach(
     };
     let client = cdp_client()?;
     let tabs = page_tabs(&client, port).await?;
-    let target = tabs
-        .iter()
-        .find(|tab| npm_page(&tab.url))
-        .or_else(|| tabs.iter().find(|tab| tab.url != "about:blank"));
+    let target = tabs.iter().find(|tab| same_origin(&tab.url, start));
     let connection = tokio::time::timeout(
         ATTACH_TIMEOUT,
         AttachedBrowser::connect(socket, target, start),
@@ -238,8 +253,6 @@ pub(super) async fn attach(
     .await
     .context("timed out attaching to the running browser")?
     .context("could not attach to the running browser")?;
-    close_duplicates(&client, port, tabs, connection.page.target_id().as_ref()).await;
-    let _ = connection.page.bring_to_front().await;
     if verbose {
         eprintln!("Attached to the running browser for the dedicated profile");
     }
@@ -261,7 +274,6 @@ pub(super) async fn clean_launched(
         {
             page.goto(start).await?;
         }
-        close_duplicates(&client, port, tabs, &selected).await;
     }
     Ok(())
 }
@@ -282,18 +294,6 @@ async fn page_tabs(client: &Client, port: u16) -> Result<Vec<Tab>> {
         .error_for_status()?;
     let tabs: Vec<Tab> = serde_json::from_slice(&response.bytes().await?)?;
     Ok(tabs.into_iter().filter(|tab| tab.kind == "page").collect())
-}
-
-async fn close_duplicates(client: &Client, port: u16, tabs: Vec<Tab>, selected: &str) {
-    for tab in tabs {
-        if tab.id != selected && tab.id.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
-            // The tab may have closed while the browser was attaching.
-            let _ = client
-                .get(format!("http://127.0.0.1:{port}/json/close/{}", tab.id))
-                .send()
-                .await;
-        }
-    }
 }
 
 /// A normal launched browser has a kill-on-drop owner. For an explicitly
@@ -370,4 +370,29 @@ pub(super) async fn start_slot(
         });
     }
     ready
+}
+
+#[cfg(test)]
+mod tests {
+    use super::same_origin;
+    #[test]
+    fn repeated_passive_checks_reuse_only_the_requested_origin() {
+        let tabs = [
+            "https://www.npmjs.com/settings",
+            "https://crates.io/me",
+            "https://crates.io.evil.example/",
+        ];
+        let mut created = 0;
+        for start in [
+            "https://crates.io/",
+            "https://www.npmjs.com/",
+            "https://crates.io/",
+        ] {
+            let matching = tabs.iter().filter(|url| same_origin(url, start)).count();
+            created += usize::from(matching == 0);
+            assert_eq!(matching, 1);
+        }
+        assert_eq!(created, 0);
+        assert!(!same_origin("https://crates.io:123/", "https://crates.io/"));
+    }
 }

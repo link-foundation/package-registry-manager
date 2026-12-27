@@ -163,10 +163,23 @@ export function packageWorkflows(
         }
       }
       const fallback = working(prefix) ?? working(parsed.header) ?? ".";
-      const nuget=packageInfo.registry==="nuget";
- const packaged=nuget&&new RegExp(escape(packageInfo.name)+"[.]([^/\\s]+[.])?nupkg","i").test(workflow.contents);
- const packed=nuget&&workflow.contents.split("\n").some(line=>/\bdotnet\s+pack\b/.test(line)&&line.includes(packageInfo.manifest));
- const matching = blocks.filter((block) => {
+      const nuget = packageInfo.registry === "nuget";
+      const packaged =
+        nuget &&
+        new RegExp(
+          `${escape(packageInfo.name)}[.]([^/\\s]+[.])?nupkg`,
+          "i",
+        ).test(workflow.contents);
+      const packed =
+        nuget &&
+        workflow.contents
+          .split("\n")
+          .some(
+            (line) =>
+              /\bdotnet\s+pack\b/.test(line) &&
+              line.includes(packageInfo.manifest),
+          );
+      const matching = blocks.filter((block) => {
         const commands = executableLines(block);
         if (!commands.length) {
           return false;
@@ -204,9 +217,23 @@ export function packageWorkflows(
             return npm.members.has(directory);
           }
         }
-        if(nuget&&(packaged||packed))return true;
- if(packageInfo.registry==="crates-io"&&text.includes("--rust-root "+directory.split("/")[0]))return true;
- if (!matchDirectories) {
+        if (
+          workflow.swiftScripts?.some((script) =>
+            text.includes(`${script} publish`),
+          )
+        ) {
+          return true;
+        }
+        if (nuget && (packaged || packed)) {
+          return true;
+        }
+        if (
+          packageInfo.registry === "crates-io" &&
+          text.includes(`--rust-root ${directory.split("/")[0]}`)
+        ) {
+          return true;
+        }
+        if (!matchDirectories) {
           return true;
         }
         if (/--workspaces|--recursive|\bpublish\s+--all\b/.test(text)) {

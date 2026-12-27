@@ -61,7 +61,11 @@ pub fn container_step(package: &Package, options: &ContainerOptions) -> Result<S
         "auto" if package.registry == Registry::Ghcr => "oidc",
         "auto" if options.docker_available => "local",
         "auto"
-            if package.trusted_publishing == Some(true)
+            if (package
+                .audit
+                .get("workflow_oidc")
+                .is_some_and(|v| v == true)
+                || package.trusted_publishing == Some(true))
                 && package
                     .publishing_policy
                     .as_deref()

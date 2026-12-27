@@ -1,4 +1,4 @@
-import {permissionAliases} from "./workflow-evidence.mjs";
+import { permissionAliases } from "./workflow-evidence.mjs";
 import { swiftReleaseEvidence } from "./swift-distribution.mjs";
 import { authenticationFacts, publishingPolicy } from "./publishing-state.mjs";
 import { readFile, realpath, stat } from "node:fs/promises";
@@ -181,13 +181,15 @@ export async function detectPublisher(root, workflows, registry) {
     ["crates-io", "npm", "pypi", "nuget"].includes(registry) &&
     (result.workflow || result.candidates.length)
   ) {
-    const { policy, gates,operations } = await publishingPolicies(
+    const { policy, gates, operations } = await publishingPolicies(
       root,
       workflows,
       registry,
     );
     result.policy = policy;
-    if(operations.size)result.operation=operations.size===1?"stage":"direct-and-stage";
+    if (operations.size) {
+      result.operation = operations.size === 1 ? "stage" : "direct-and-stage";
+    }
     if (gates.length) {
       result.gate = gates[0].gate;
       if (gates.some((facts) => facts.passwordAlwaysToken)) {
@@ -208,24 +210,41 @@ export async function detectPublisher(root, workflows, registry) {
       );
     }
   }
-  if(result.workflow){
- const selected=parseWorkflow(workflows.find(w=>w.name===result.workflow).contents).jobs.filter(j=>result.jobs.includes(j.name));
- const names=selected.map(j=>childBlock(j.lines,childIndent(j.lines),"name")?.inline).filter(Boolean).map(unquote);
- if(names.length)result.jobNames=names;
- if(registry==="maven-central"&&selected.some(j=>/\bpublishToMavenCentral\b/.test(executableLines(j.lines).join(" "))))result.operation="stage";
- }
- return result;
+  if (result.workflow) {
+    const selected = parseWorkflow(
+      workflows.find((w) => w.name === result.workflow).contents,
+    ).jobs.filter((j) => result.jobs.includes(j.name));
+    const names = selected
+      .map((j) => childBlock(j.lines, childIndent(j.lines), "name")?.inline)
+      .filter(Boolean)
+      .map(unquote);
+    if (names.length) {
+      result.jobNames = names;
+    }
+    if (
+      registry === "maven-central" &&
+      selected.some((j) =>
+        /\bpublishToMavenCentral\b/.test(executableLines(j.lines).join(" ")),
+      )
+    ) {
+      result.operation = "stage";
+    }
+  }
+  return result;
 }
 
 async function publishingPolicies(root, workflows, registry) {
   const parsed = new Map(
     workflows.map((workflow) => [
       workflow.name,
-      parseWorkflow(workflow.contents),
+      {
+        ...parseWorkflow(workflow.contents),
+        swiftScripts: workflow.swiftScripts,
+      },
     ]),
   );
   const policies = [];
-  const operations=new Set();
+  const operations = new Set();
   const gates = [];
   const visit = async (name, callerGrant, seen = new Set()) => {
     if (seen.has(name) || !parsed.has(name)) {
@@ -275,12 +294,16 @@ async function publishingPolicies(root, workflows, registry) {
             }
           }
         }
-        if(registry==="npm"){
- const commands=executableLines(job.lines).join("\n");
- if(/\bnpm\s+stage\s+publish\b/.test(commands))operations.add("stage");
- if(/\b(?:npm|pnpm|changeset)\s+publish\b/.test(commands))operations.add("direct");
- }
- const facts = authenticationFacts(text, registry);
+        if (registry === "npm") {
+          const commands = executableLines(job.lines).join("\n");
+          if (/\bnpm\s+stage\s+publish\b/.test(commands)) {
+            operations.add("stage");
+          }
+          if (/\b(?:npm|pnpm|changeset)\s+publish\b/.test(commands)) {
+            operations.add("direct");
+          }
+        }
+        const facts = authenticationFacts(text, registry);
         if (facts.gate) {
           gates.push(facts);
         }
@@ -300,14 +323,20 @@ async function publishingPolicies(root, workflows, registry) {
       : unique.length
         ? "mixed-authentication"
         : "authentication-unverified";
-  if(!operations.has("stage"))operations.clear();return { policy, gates,operations };
+  if (!operations.has("stage")) {
+    operations.clear();
+  }
+  return { policy, gates, operations };
 }
 
 async function detectPublisherDetails(root, workflows, registry) {
   const parsedWorkflows = new Map(
     workflows.map((workflow) => [
       workflow.name,
-      parseWorkflow(workflow.contents),
+      {
+        ...parseWorkflow(workflow.contents),
+        swiftScripts: workflow.swiftScripts,
+      },
     ]),
   );
   const found = [];
@@ -511,23 +540,43 @@ export async function jobPublishes(root, parsed, job, registry) {
   const pattern = JOB_PATTERNS.get(registry);
   const executable = executableLines(job.lines);
   const evidence = RELEASE_EVIDENCE.get(registry);
+  if (
+    registry === "swiftpm" &&
+    parsed.swiftScripts?.some((script) =>
+      executable.some((line) => line.includes(`${script} publish`)),
+    )
+  ) {
+    return true;
+  }
   if (evidence) {
     return evidence.test(executable.join("\n"));
   }
-  const commands = job.lines.some((line) => /changesets\/action@/.test(line))
-    ? job.lines
-        .map((line) => CHANGESETS_PUBLISH.exec(line)?.[1])
-        .filter(Boolean)
-        .map(unquote)
-    : [];
-  const directories = workingDirectories([...parsed.header, ...job.lines]);
-  return commandsPublish(
-    root,
-    directories,
-    [...executable, ...commands],
-    registry,
-    pattern,
-  );
+  const start = job.lines.findIndex((line) => /^\s*steps:/.test(line));
+  const defaults = [...parsed.header, ...job.lines.slice(0, start + 1)];
+  const steps = job.lines
+    .slice(start + 1)
+    .join("\n")
+    .split(/(?=^[ \t]*-\s+[\w-]+\s*:)/m);
+  for (const step of steps) {
+    const lines = step.split("\n");
+    const commands = executableLines(lines);
+    if (/changesets\/action@/.test(step)) {
+      commands.push(
+        ...lines
+          .map((line) => CHANGESETS_PUBLISH.exec(line)?.[1])
+          .filter(Boolean)
+          .map(unquote),
+      );
+    }
+    if (!commands.length) {
+      continue;
+    }
+    const directories = workingDirectories([...defaults, ...lines]);
+    if (await commandsPublish(root, directories, commands, registry, pattern)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 const WORKSPACE_PUBLISH =
@@ -553,7 +602,14 @@ async function commandsPublish(
     for (const line of commands) {
       for (const script of scriptReferences([line])) {
         if (!followed.has(script)) {
-          followed.set(script, await readInside(root, directories, script));
+          const fromRoot =
+            /\$(?:\{\w+\}|\w+|\{\{\s*github\.workspace\s*\}\})\/$/.test(
+              line.slice(0, line.indexOf(script)),
+            );
+          followed.set(
+            script,
+            await readInside(root, fromRoot ? [""] : directories, script),
+          );
         }
         const contents = followed.get(script);
         if (
@@ -564,7 +620,14 @@ async function commandsPublish(
           continue;
         }
         const lines = codeLines(contents, script);
- if(registry==="npm"&&pattern!==WORKSPACE_PUBLISH&&/\bnpm\s*\(\s*["']publish["']/.test(lines.join("\n"))&&/execFile(?:Sync)?\(\s*["']npm["']/.test(contents))return true;
+        if (
+          registry === "npm" &&
+          pattern !== WORKSPACE_PUBLISH &&
+          /\bnpm\s*\(\s*["']publish["']/.test(lines.join("\n")) &&
+          /execFile(?:Sync)?\(\s*["']npm["']/.test(contents)
+        ) {
+          return true;
+        }
         if (
           pattern === WORKSPACE_PUBLISH
             ? publishingLine(lines, pattern)
@@ -635,7 +698,7 @@ function publishingLine(lines, pattern) {
   if (!pattern) {
     return false;
   }
-  const matcher = new RegExp(pattern.source, pattern.ignoreCase?"gi":"g");
+  const matcher = new RegExp(pattern.source, pattern.ignoreCase ? "gi" : "g");
   return lines.some(
     (line) =>
       !line.includes("--dry-run") &&
@@ -792,7 +855,7 @@ function workingDirectories(lines) {
       directories.push(directory);
     }
   }
-  return directories.length?directories:[""];
+  return [directories.at(-1) ?? ""];
 }
 
 export async function readInside(root, directories, file) {

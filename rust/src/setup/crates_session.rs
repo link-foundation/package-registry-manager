@@ -54,7 +54,19 @@ impl CratesHost for PublishHost<'_, '_> {
     }
 
     async fn goto(&mut self, url: &str) -> Result<()> {
-        self.session.automated().await?.goto(url).await
+        if self
+            .session
+            .automated()
+            .await?
+            .ensure_registry(url)
+            .await
+            .is_err()
+        {
+            let browser = self.session.launch_browser().await?;
+            self.session.connect(&browser).await?;
+            self.session.automated().await?.ensure_registry(url).await?;
+        }
+        Ok(())
     }
 
     async fn advance_sign_in(&mut self) -> Duration {
@@ -124,10 +136,18 @@ impl Session<'_> {
         match step.id.as_str() {
             "crates-sign-in" => {
                 let mut host = PublishHost::new(self, step);
-                host.goto(CRATES_IO_URL).await?;
-                if host.session.holds("crates-verified") {
+                if host.session.holds("crates-verified")
+                    && host
+                        .session
+                        .automated()
+                        .await?
+                        .evaluate("location.origin")
+                        .await
+                        .is_ok_and(|v| v == "https://crates.io")
+                {
                     return Ok(());
                 }
+                host.goto(CRATES_IO_URL).await?;
                 let saved = read_session(&mut host).await?;
                 if saved.signed_in && saved.email_verified {
                     self.toggle("crates-verified", true);
@@ -139,6 +159,7 @@ impl Session<'_> {
                     self.conditions.insert("crates-signed-in");
                     self.offer_sign_in_import(domains).await?;
                 }
+                self.automated().await?.focus().await;
                 let interval = self.options.poll_interval;
                 let mut host = PublishHost::new(self, step);
                 sign_in(&mut host, interval, SIGN_IN_TIMEOUT).await?;
@@ -228,6 +249,10 @@ impl Session<'_> {
             previous.close().await;
         }
         self.toggle("crates-verified", false);
+        let mut domains = self.domains.clone();
+        if self.plan.registry == Registry::CratesIo {
+            domains.sort_by_key(|domain| *domain != "crates.io");
+        }
         self.browser = Some(
             Automation::connect_with_visibility(
                 browser,
@@ -235,11 +260,14 @@ impl Session<'_> {
                     .last()
                     .map_or(self.options.browser_profile, tempfile::TempDir::path),
                 self.options.verbose && !self.options.quiet_browser,
-                &self.domains,
+                &domains,
                 self.browser_headless,
             )
             .await?,
         );
+        if matches!(self.browser, Some(Automation::Attached(_))) {
+            self.browser_headless = false;
+        }
         Ok(())
     }
 

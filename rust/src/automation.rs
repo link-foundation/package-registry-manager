@@ -239,7 +239,7 @@ impl Automation {
         ensure_profile_ignored(profile, verbose).await?;
         let port = browser_cdp::configured_port()?;
         options.remote_debugging_port = port;
-        let start = domains.first().filter(|_| !headless).map_or_else(
+        let start = domains.first().map_or_else(
             || "chrome://version/".to_owned(),
             |domain| format!("https://{domain}/"),
         );
@@ -268,7 +268,7 @@ impl Automation {
         .await
         {
             if verbose {
-                eprintln!("Could not close restored npm tabs: {error:#}");
+                eprintln!("Could not initialize browser tab: {error:#}");
             }
         }
         Ok(Self::Launched(Box::new(launched)))
@@ -280,6 +280,24 @@ impl Automation {
             Self::Snapshot(launched) => Some(launched.launch.page.as_ref()),
             Self::Attached(_) | Self::Extension { .. } | Self::WebDriver(_) => None,
         }
+    }
+
+    /// Reuse the loaded registry page. Approval links always use goto instead.
+    pub(crate) async fn ensure_registry(&mut self, url: &str) -> Result<()> {
+        if let Self::Attached(browser) = self {
+            return browser.select_origin(url).await;
+        }
+        if self
+            .evaluate("location.origin")
+            .await
+            .ok()
+            .and_then(|v| v.as_str().map(str::to_owned))
+            .as_deref()
+            == Some(url.trim_end_matches('/'))
+        {
+            return Ok(());
+        }
+        self.goto(url).await
     }
 
     /// Opens `url`; the extension opens a new tab first, then navigates it.

@@ -25,7 +25,7 @@ pub(super) fn remember(plan: &SetupPlan) {
         &file,
         &serde_json::json!({
             "repository":format!("{}/{}",target.organization,target.repository),
-            "workflow":target.workflow,"environment":target.environment
+            "permissions":crate::repository_identity::required_grants(&plan.package), "workflow":target.workflow,"environment":target.environment
         }),
     );
 }
@@ -75,6 +75,23 @@ pub async fn verify_npm_publishers(
     verbose: bool,
     selected: Option<&str>,
 ) {
+    if let Some(page) = npm_publisher_session(inspection, browser, profile, verbose, selected).await
+    {
+        page.close().await;
+    }
+}
+
+/// Retain a single connection across npm approvals and subsequent crate reads.
+#[allow(clippy::future_not_send)]
+pub async fn npm_publisher_session(
+    inspection: &mut Inspection,
+    browser: &BrowserOptions,
+    profile: &Path,
+    verbose: bool,
+    selected: Option<&str>,
+) -> Option<crate::automation::Automation> {
+    let mut shared = None;
+    let mut settings = std::collections::BTreeMap::new();
     let root = Path::new(&inspection.repository.root);
     let options = ExecuteOptions {
         repository: root,
@@ -105,36 +122,43 @@ pub async fn verify_npm_publishers(
         {
             continue;
         }
-        let node = identity_command("node", &["--version"], root, verbose).await;
-        let spec = crate::prerequisites::trust_npm_spec(node.as_deref());
-        let plan = crate::plan::base_plan(inspection, package, vec![]);
-        let step = SetupStep::new("check-trust", "Check npm publishing", StepKind::Check, "")
-            .cwd(".")
-            .command(
-                "npx",
-                &[
-                    "-y",
-                    spec,
-                    "trust",
-                    "list",
-                    &package.name,
-                    "--browser=false",
-                ],
-            );
-        let mut session = Session::new(&plan, &options);
-        let result = session.run_process(&step, false).await;
-        session.cleanup(false, true).await;
+        let entries = if let Some(entries) = settings.get(&package.name) {
+            Some(Vec::clone(entries))
+        } else {
+            let node = identity_command("node", &["--version"], root, verbose).await;
+            let spec = crate::prerequisites::trust_npm_spec(node.as_deref());
+            let plan = crate::plan::base_plan(inspection, package, vec![]);
+            let step = SetupStep::new("check-trust", "Check npm publishing", StepKind::Check, "")
+                .cwd(".")
+                .command(
+                    "npx",
+                    &[
+                        "-y",
+                        spec,
+                        "trust",
+                        "list",
+                        &package.name,
+                        "--browser=false",
+                    ],
+                );
+            let mut session = Session::new(&plan, &options);
+            session.browser = shared.take();
+            let result = session.run_process(&step, false).await;
+            shared = session.browser.take();
+            session.cleanup(false, true).await;
+            result
+                .ok()
+                .filter(|r| r.code == 0)
+                .and_then(|r| parse(&r.stdout))
+        };
         let package = &mut inspection.packages[index];
-        let entries = result
-            .ok()
-            .filter(|r| r.code == 0)
-            .and_then(|r| parse(&r.stdout));
         if let Some(entries) = entries {
+            settings.insert(package.name.clone(), entries.clone());
             if let ([entry], Some(file)) = (entries.as_slice(), receipt(&package.name)) {
                 save(
                     &file,
                     &serde_json::json!({
-                        "repository":entry.repository, "workflow":entry.workflow, "environment":entry.environment
+                        "permissions":entry.permissions, "repository":entry.repository, "workflow":entry.workflow, "environment":entry.environment
                     }),
                 );
             }
@@ -149,6 +173,7 @@ pub async fn verify_npm_publishers(
             );
         }
     }
+    shared
 }
 
 pub fn parse(output: &str) -> Option<Vec<PublisherIdentity>> {

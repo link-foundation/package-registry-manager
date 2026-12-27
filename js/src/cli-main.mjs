@@ -22,9 +22,9 @@ import {
 import { importSources, preloadCredentialDatabase } from "./sign-in-import.mjs";
 import { accountCommand } from "./organization-setup.mjs";
 import { defaultScope } from "./default-scope.mjs";
-import {renderStatusText} from "./status.mjs";
-import {workflowReport} from "./status-workflows.mjs";
-import {selectedInspection} from "./readiness.mjs";
+import { renderStatusText } from "./status.mjs";
+import { workflowReport } from "./status-workflows.mjs";
+import { selectedInspection } from "./readiness.mjs";
 const HELP = `Usage: package-registry-manager-js [global options] <command>
 
 Commands:
@@ -156,7 +156,7 @@ export async function main(args = process.argv.slice(2)) {
       wait: { type: "boolean", default: false },
       "interval-ms": { type: "string" },
       "timeout-ms": { type: "string" },
-      "require-ready": {type:"boolean",default:false},
+      "require-ready": { type: "boolean", default: false },
       "require-published": { type: "boolean", default: false },
       "no-release": { type: "boolean", default: false },
       environment: { type: "string" },
@@ -241,9 +241,19 @@ export async function main(args = process.argv.slice(2)) {
 }
 
 async function runCommand(values, command, browserOptions, probeOptions) {
-  if(command==="status"&&values.offline&&(values.org||values.user||values.wait||values.run||values.ref))throw new Error("offline status requires a local checkout without --wait or --run");
- if(command==="status")probeOptions.statusOnly=true;
- if (!values.org && !values.user) {
+  if (
+    command === "status" &&
+    values.offline &&
+    (values.org || values.user || values.wait || values.run || values.ref)
+  ) {
+    throw new Error(
+      "offline status requires a local checkout without --wait or --run",
+    );
+  }
+  if (command === "status") {
+    probeOptions.statusOnly = true;
+  }
+  if (!values.org && !values.user) {
     Object.assign(values, await defaultScope(values));
   }
   const roots = [
@@ -295,7 +305,8 @@ async function runCommand(values, command, browserOptions, probeOptions) {
       "wait",
       "interval-ms",
       "timeout-ms",
-      "require-published","require-ready",
+      "require-published",
+      "require-ready",
       "no-release",
     ]) {
       if (values[option] !== undefined && values[option] !== false) {
@@ -370,7 +381,9 @@ async function runCommand(values, command, browserOptions, probeOptions) {
       command,
       {
         ...probeOptions,
-        noRelease:values["no-release"],requireReady:values["require-ready"],requirePublished:values["require-published"],
+        noRelease: values["no-release"],
+        requireReady: values["require-ready"],
+        requirePublished: values["require-published"],
         org: values.org,
         user: values.user,
         format: values.format,
@@ -414,18 +427,45 @@ async function runCommand(values, command, browserOptions, probeOptions) {
         includeSkipped: values.verbose,
       })
     : await inspectRepository(repository, { includeSkipped: values.verbose });
-const registries = (values.registry ?? []).map(parseRegistry);
- const probeSelection=command==="status"?selectedInspection(discovered,{registries,package:values.package}):discovered;
- if(command==="status"&&values.package&&!probeSelection.packages.length)throw new Error(`package '${values.package}' was not found`);
- const inspection = values.offline||!probeSelection.packages.length?probeSelection:await probeRegistryState(probeSelection,probeOptions);
+  const registries = (values.registry ?? []).map(parseRegistry);
+  const probeSelection =
+    command === "status"
+      ? selectedInspection(discovered, { registries, package: values.package })
+      : discovered;
+  if (
+    command === "status" &&
+    values.package &&
+    !probeSelection.packages.length
+  ) {
+    throw new Error(`package '${values.package}' was not found`);
+  }
+  const inspection =
+    values.offline || !probeSelection.packages.length
+      ? probeSelection
+      : await probeRegistryState(probeSelection, probeOptions);
   if (command === "inspect") {
     outputInspection(inspection, values.format);
     return;
   }
 
- if (command==="status"){
- const report=await workflowReport(inspection,{...probeOptions,workflow:await workflowOverride(repository,values.workflow),runId,wait:values.wait,noRelease:values["no-release"],offline:values.offline,intervalMs,timeoutMs,onPoll:values.verbose?s=>console.error(`status: run ${s.run?.id??"pending"} ${s.state}`):undefined});
- if(values["require-ready"]&&!report.readiness.ok)process.exitCode=1;
+  if (command === "status") {
+    const report = await workflowReport(inspection, {
+      ...probeOptions,
+      workflow: await workflowOverride(repository, values.workflow),
+      runId,
+      wait: values.wait,
+      noRelease: values["no-release"],
+      offline: values.offline,
+      intervalMs,
+      timeoutMs,
+      onPoll: values.verbose
+        ? (s) =>
+            console.error(`status: run ${s.run?.id ?? "pending"} ${s.state}`)
+        : undefined,
+    });
+    if (values["require-ready"] && !report.readiness.ok) {
+      process.exitCode = 1;
+    }
     if (values.format === "json") {
       process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
     } else {
@@ -438,7 +478,7 @@ const registries = (values.registry ?? []).map(parseRegistry);
     }
     if (
       values.wait &&
-      report.releases.some(r=>r.state==="failed"||r.wait_timeout)
+      report.releases.some((r) => r.state === "failed" || r.wait_timeout)
     ) {
       process.exitCode = 1;
     }

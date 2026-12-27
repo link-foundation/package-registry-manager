@@ -55,7 +55,8 @@ pub fn container_packages(
             .collect();
         if registry == Registry::DockerHub {
             if let Some(authentication) = docker_hub_authentication(&workflow.contents) {
-                item.trusted_publishing = Some(authentication.trusted);
+                item.audit
+                    .insert("workflow_oidc".into(), authentication.trusted.into());
                 item.publishing_policy = Some(authentication.policy.into());
                 if !authentication.id_token {
                     item.warnings.push(format!(

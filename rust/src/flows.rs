@@ -368,7 +368,14 @@ pub fn npm_flow(package: &Package, context: &FlowContext<'_>) -> Vec<SetupStep> 
         if let Some(environment) = context.environment.as_deref() {
             trust_args.extend(["--env", environment]);
         }
-        trust_args.extend(["--allow-publish", "--yes", "--browser=false"]);
+        for grant in crate::repository_identity::required_grants(package) {
+            trust_args.push(if *grant == "createPackage" {
+                "--allow-publish"
+            } else {
+                "--allow-stage-publish"
+            });
+        }
+        trust_args.extend(["--yes", "--browser=false"]);
         steps.extend([
             step(
                 "attach-trusted-publisher",

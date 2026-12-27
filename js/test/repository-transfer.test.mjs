@@ -481,7 +481,12 @@ test("workflow overrides verify configured npm publishers across a batch (#127)"
   const direct = await probeRegistryState(inspection, {
     ...options,
     runIdentity: async (program) =>
-      program === "gh" ? current : JSON.stringify({...evidence.publishers[1],permissions:["createPackage"]}),
+      program === "gh"
+        ? current
+        : JSON.stringify({
+            ...evidence.publishers[1],
+            permissions: ["createPackage"],
+          }),
     fetch: async () =>
       response({ version: pkg.version, _npmUser: { trustedPublisher: {} } }),
   });

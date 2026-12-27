@@ -202,7 +202,10 @@ export class SetupBrowserSession {
     }
     const page = await this.visiblePage();
     try {
-      if(this.options.publisherAudit){await page.selectOrigin?.(url);await page.focus?.();}
+      if (this.options.publisherAudit) {
+        await page.selectOrigin?.(url);
+        await page.focus?.();
+      }
       await page.goto(url);
     } catch (error) {
       // A browser closed during navigation must not swallow the link.
@@ -226,7 +229,10 @@ export class SetupBrowserSession {
   ) {
     quiet ||= this.options.quietBrowser;
     await this.waitForScreenUnlock();
-    if(this.automation?.closed?.()){await this.automation.close().catch(()=>{});this.automation=null;}
+    if (this.automation?.closed?.()) {
+      await this.automation.close().catch(() => {});
+      this.automation = null;
+    }
     if (!this.automation) {
       const domains = this.options.domains ?? signInDomains(this.plan.registry);
       this.automation = await (
@@ -237,7 +243,8 @@ export class SetupBrowserSession {
           verbose: quiet ? false : this.options.verbose,
           ...this.options.importDiscovery,
         }),
-        headless,passive:headless||this.plan.registry==="crates-io",
+        headless,
+        passive: headless || this.plan.registry === "crates-io",
         profile: this.options.browserProfile,
         verbose: quiet ? false : this.options.verbose,
         domains,

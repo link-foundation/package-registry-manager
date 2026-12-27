@@ -663,7 +663,12 @@ export class SetupSession extends SetupBrowserSession {
           {
             repository: `${expected.organization}/${expected.repository}`,
             workflow: expected.workflow,
-            permissions:["createPackage"],
+            permissions: publisherIdentities(output)[0]?.permissions ?? [
+              ...(item.publish_operation === "stage" ? [] : ["createPackage"]),
+              ...(["stage", "direct-and-stage"].includes(item.publish_operation)
+                ? ["createStagedPackage"]
+                : []),
+            ],
             environment: expected.environment ?? null,
           },
         ];

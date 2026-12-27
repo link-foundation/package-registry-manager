@@ -460,6 +460,9 @@ pub struct RepositoryMismatch {
 /// Public settings of a registry's GitHub trusted publisher.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PublisherIdentity {
+    /// npm operation grants. Older responses omit the field entirely.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permissions: Option<Vec<String>>,
     /// Registry identifier, used only after verifying the replacement.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,

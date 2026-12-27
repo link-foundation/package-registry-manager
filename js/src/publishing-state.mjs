@@ -12,7 +12,9 @@ export function publishingPolicy(contents, registry, grantOverride, native) {
         /id-token:\s*write|permissions:\s*write-all/.test(text)) &&
       /NuGet\/login@/.test(text);
     const fallback = /PRM_NUGET_FALLBACK:\s*\$\{\{\s*secrets\.[\w]+/.test(text);
-    return oidc && ((fallback && /continue-on-error:\s*true/.test(text)) || /outputs\.NUGET_API_KEY\s*\|\|\s*(?:inputs|secrets)\./i.test(text))
+    return oidc &&
+      ((fallback && /continue-on-error:\s*true/.test(text)) ||
+        /outputs\.NUGET_API_KEY\s*\|\|\s*(?:inputs|secrets)\./i.test(text))
       ? "oidc-with-token-fallback"
       : oidc
         ? "oidc-only"
@@ -93,7 +95,9 @@ export function authenticationFacts(contents, registry) {
   if (gate) {
     facts.gate = { variable: gate, value: "true" };
   }
-  facts.shellFallback = /outputs\.token\s*\|\|\s*\(*\s*secrets\./.test(text)||/\$\{\w*OIDC\w*:-\$\w+\}/.test(text);
+  facts.shellFallback =
+    /outputs\.token\s*\|\|\s*\(*\s*secrets\./.test(text) ||
+    /\$\{\w*OIDC\w*:-\$\w+\}/.test(text);
   if (registry === "pypi") {
     const password = /^\s*password\s*:\s*(.+)$/m.exec(text)?.[1] ?? "";
     const flag =

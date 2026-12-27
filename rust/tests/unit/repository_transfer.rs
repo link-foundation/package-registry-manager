@@ -177,7 +177,9 @@ fn workflow_override_verifies_the_requested_npm_publisher() {
     let package = &mut inspection.packages[0];
     package.repository_mismatches.clear();
     package.workflow = None;
-    package.configured_publishers = Some(publisher_identities(&evidence()["publishers"][1]));
+    let mut settings = evidence()["publishers"][1].clone();
+    settings["permissions"] = serde_json::json!(["createPackage"]);
+    package.configured_publishers = Some(publisher_identities(&settings));
     package.publisher_settings_verified = Some(false);
     package.warnings.push("configured trusted publisher could not be verified; setup must check the repository, workflow and environment in registry settings".into());
     let mut options = PlanOptions {

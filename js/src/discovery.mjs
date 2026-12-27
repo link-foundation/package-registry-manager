@@ -31,7 +31,7 @@ import {
   testDirectoryReason,
 } from "./skips.mjs";
 import { pagesWorkflow } from "./pages.mjs";
-import {workflowEvidence, swiftWorkflows} from "./workflow-evidence.mjs";
+import { workflowEvidence, swiftWorkflows } from "./workflow-evidence.mjs";
 import { readWorkflows } from "./workflows.mjs";
 
 const IGNORED_DIRECTORIES = new Set([
@@ -77,7 +77,7 @@ export async function inspectRepository(repository, options = {}) {
       path.basename(manifest) !== "setup.py" ||
       !manifests.includes(path.join(path.dirname(manifest), "pyproject.toml")),
   );
-  const workflows = await workflowEvidence(root,await readWorkflows(root));
+  const workflows = await workflowEvidence(root, await readWorkflows(root));
   const ignore = await readIgnoreList(root);
   const config = await auditConfig(root);
   const skipped = [];
@@ -261,7 +261,14 @@ export async function inspectRepository(repository, options = {}) {
                     item.registry,
                     await detectPublisher(
                       root,
-                      packageWorkflows(item.registry==="swiftpm"?await swiftWorkflows(root,workflows,item):workflows, item, matchDirectories, npm),
+                      packageWorkflows(
+                        item.registry === "swiftpm"
+                          ? await swiftWorkflows(root, workflows, item)
+                          : workflows,
+                        item,
+                        matchDirectories,
+                        npm,
+                      ),
                       item.registry,
                     ),
                   ],
@@ -406,8 +413,12 @@ function withPublisher(item, workflows, publishers) {
     return item;
   }
   const result = { ...item };
-  if(publisher.operation)result.publish_operation=publisher.operation;
-  if(publisher.jobNames?.length)result.workflow_job_names=publisher.jobNames;
+  if (publisher.operation) {
+    result.publish_operation = publisher.operation;
+  }
+  if (publisher.jobNames?.length) {
+    result.workflow_job_names = publisher.jobNames;
+  }
   if (publisher.policy) {
     result.publishing_policy = publisher.policy;
   }
@@ -657,10 +668,20 @@ function parsePyproject(contents, manifest) {
 }
 
 function parseDotnet(contents, manifestPath, manifest) {
-  if((/^(?:win)?exe$/i.test(xmlTag(contents,"OutputType"))&&/<ProjectReference\b/i.test(contents)&&!xmlTag(contents,"PackageId")&&!/^true$/i.test(xmlTag(contents,"IsPackable")))||/^true$/i.test(xmlTag(contents,"IsTestProject"))){
- return {manifest,publishable:false,discovery_skip:"MSBuild test or executable consumer"};
- }
- if (xmlTag(contents, "IsPackable")?.toLowerCase() === "false") {
+  if (
+    (/^(?:win)?exe$/i.test(xmlTag(contents, "OutputType")) &&
+      /<ProjectReference\b/i.test(contents) &&
+      !xmlTag(contents, "PackageId") &&
+      !/^true$/i.test(xmlTag(contents, "IsPackable"))) ||
+    /^true$/i.test(xmlTag(contents, "IsTestProject"))
+  ) {
+    return {
+      manifest,
+      publishable: false,
+      discovery_skip: "MSBuild test or executable consumer",
+    };
+  }
+  if (xmlTag(contents, "IsPackable")?.toLowerCase() === "false") {
     return {
       manifest,
       publishable: false,

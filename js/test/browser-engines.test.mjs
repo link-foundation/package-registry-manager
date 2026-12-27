@@ -397,14 +397,10 @@ test("two setup batches share a dedicated browser and check the saved session on
   assert.deepEqual(events, [
     "launch",
     "goto",
-    "goto",
     "me",
-    "goto",
     "detach",
     "attach",
-    "goto",
     "me",
-    "goto",
     "detach",
   ]);
 });

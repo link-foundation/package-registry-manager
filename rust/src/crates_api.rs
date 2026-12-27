@@ -511,20 +511,48 @@ pub async fn verify_inspection(
     profile: &Path,
     verbose: bool,
 ) -> Result<()> {
+    verify_selected(inspection, browser, profile, verbose, None, None).await
+}
+
+/// Share the authenticated browser with npm in a mixed verification batch.
+#[allow(clippy::future_not_send)]
+pub async fn verify_selected(
+    inspection: &mut crate::model::Inspection,
+    browser: &crate::browser_options::BrowserOptions,
+    profile: &Path,
+    verbose: bool,
+    selected: Option<&str>,
+    mut shared: Option<crate::automation::Automation>,
+) -> Result<()> {
     let mut packages = inspection
         .packages
         .iter_mut()
         .filter(|p| {
-            p.registry == crate::model::Registry::CratesIo && p.exists_on_registry == Some(true)
+            selected.is_none_or(|name| name == p.name)
+                && p.registry == crate::model::Registry::CratesIo
+                && p.exists_on_registry == Some(true)
         })
         .peekable();
     if packages.peek().is_none() {
+        if let Some(page) = shared.take() {
+            page.close().await;
+        }
         return Ok(());
     }
-    let mut page =
-        crate::automation::Automation::connect(browser, profile, verbose, &["crates.io"]).await?;
+    let mut page = if let Some(page) = shared {
+        page
+    } else {
+        crate::automation::Automation::connect_with_visibility(
+            browser,
+            profile,
+            verbose,
+            &["crates.io"],
+            !browser.keep_open,
+        )
+        .await?
+    };
     let result = async {
-        page.goto(CRATES_IO_URL).await?;
+        page.ensure_registry(CRATES_IO_URL).await?;
         let mut cache = BTreeMap::new();
         for package in packages {
             let entries = match cache.entry(package.name.clone()) {

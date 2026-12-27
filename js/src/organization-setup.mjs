@@ -11,9 +11,9 @@ import { listCratesTokens, tokenExpiryFindings } from "./crates-tokens.mjs";
 import { SetupSession } from "./setup.mjs";
 import { runCratesApiStep } from "./crates-api.mjs";
 import { readWorkflows } from "./workflows.mjs";
-import {renderStatusText,summarizeReports} from "./status.mjs";
-import {workflowReport} from "./status-workflows.mjs";
-import {summarizeReadiness} from "./readiness.mjs";
+import { renderStatusText, summarizeReports } from "./status.mjs";
+import { workflowReport } from "./status-workflows.mjs";
+import { summarizeReadiness } from "./readiness.mjs";
 async function prepareRepository(item) {
   const root = item.inspection.repository.root;
   await rm(`${root}/.git`, { recursive: true, force: true });
@@ -76,7 +76,7 @@ export async function accountCommand(command, options, outputPlans) {
     }
   }
   const scanOptions = {
-    statusOnly:command==="status",
+    statusOnly: command === "status",
     ...options,
     scanProgress: options.scanProgress ?? console.error,
     onRepository: async (item, findings, index, total) => {
@@ -122,7 +122,10 @@ export async function accountCommand(command, options, outputPlans) {
         if (!item.inspection) {
           continue;
         }
-        const report=await workflowReport(item.inspection,{...options,branch:item.default_branch});
+        const report = await workflowReport(item.inspection, {
+          ...options,
+          branch: item.default_branch,
+        });
         report.repository.root = `https://github.com/${item.repository}`;
         reports.push(report);
         if (options.format !== "json") {
@@ -131,17 +134,22 @@ export async function accountCommand(command, options, outputPlans) {
           );
         }
       }
-const summary = summarizeReports(reports);
- const readiness=summarizeReadiness(reports.flatMap(r=>r.packages));
- if(scan.repositories.some(item=>item.error))readiness.ok=false;
- if(options.requireReady&&!readiness.ok)process.exitCode=1;
+      const summary = summarizeReports(reports);
+      const readiness = summarizeReadiness(reports.flatMap((r) => r.packages));
+      if (scan.repositories.some((item) => item.error)) {
+        readiness.ok = false;
+      }
+      if (options.requireReady && !readiness.ok) {
+        process.exitCode = 1;
+      }
       if (options.format === "json") {
         process.stdout.write(
           `${JSON.stringify(
             {
               schema_version: 1,
               account: scan.account,
-              repositories: reports,readiness,
+              repositories: reports,
+              readiness,
               summary,
               ...(scan.repositories.some((item) => item.error)
                 ? {

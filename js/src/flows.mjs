@@ -431,7 +431,14 @@ export function npmFlow(packageInfo, context) {
             "--file",
             context.workflow,
             ...(context.environment ? ["--env", context.environment] : []),
-            "--allow-publish",
+            ...(packageInfo.publish_operation === "stage"
+              ? []
+              : ["--allow-publish"]),
+            ...(["stage", "direct-and-stage"].includes(
+              packageInfo.publish_operation,
+            )
+              ? ["--allow-stage-publish"]
+              : []),
             "--yes",
             "--browser=false",
           ]),
