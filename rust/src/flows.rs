@@ -127,7 +127,7 @@ fn verify_release_steps(context: &FlowContext<'_>, workflow: &str, url: String) 
             "trigger-release",
             "Trigger the release workflow",
             StepKind::Command,
-            "Start the release workflow; if it has no workflow_dispatch trigger, the latest run is watched instead.",
+            "Validate the release job at the current head and dispatch it only if release conditions match.",
         )
         .command("gh", &run)
         .when("release-dispatch")
@@ -136,7 +136,7 @@ fn verify_release_steps(context: &FlowContext<'_>, workflow: &str, url: String) 
             "find-release-run",
             "Find the release run",
             StepKind::Check,
-            "Look up the newest run of the release workflow.",
+            "Use the run ID returned by the release dispatch.",
         )
         .command("gh", &list)
         .when("release-dispatch")

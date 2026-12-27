@@ -46,14 +46,17 @@ struct State {
 
 #[derive(Default)]
 pub(crate) struct Prompt {
+    #[cfg(target_os = "macos")]
     seen: bool,
     retried: bool,
     dismissed: bool,
 }
 
 impl Prompt {
+    #[cfg_attr(not(target_os = "macos"), allow(clippy::unused_async))]
     pub(crate) async fn observe(&mut self, pending: &mut bool, dismissed: bool) {
-        if *pending && !self.seen && cfg!(target_os = "macos") {
+        #[cfg(target_os = "macos")]
+        if *pending && !self.seen {
             self.seen = crate::session_lock::mac_command(
                 "/usr/bin/osascript",
                 &["-l", "JavaScript", "-e", include_str!("../npm-prompt.js")],
@@ -64,7 +67,10 @@ impl Prompt {
         if *pending && dismissed && !self.dismissed && !self.retried {
             *pending = false;
             self.retried = true;
-            self.seen = false;
+            #[cfg(target_os = "macos")]
+            {
+                self.seen = false;
+            }
         }
         self.dismissed = dismissed;
     }

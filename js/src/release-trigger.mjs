@@ -1,0 +1,380 @@
+// Shared with the Rust CLI. All GitHub traffic goes through its host gateway.
+// Interpret only event, ref and declared input predicates. Never execute YAML.
+function enabled(condition, context) {
+  if (condition === undefined || condition === true) {
+    return true;
+  }
+  if (typeof condition !== "string") {
+    return false;
+  }
+  const expression = condition
+    .trim()
+    .replace(/^\$\{\{([\s\S]*)\}\}$/, "$1")
+    .trim();
+  // A condition on a preceding successful step is checked again after the run.
+  const atoms = expression.replace(
+    /!contains\(needs\.\*\.result,\s*'(failure|cancelled)'\)|!cancelled\(\)|success\(\)|always\(\)/g,
+    "true",
+  );
+  function evaluate(text) {
+    let depth = 0;
+    for (const op of ["||", "&&"]) {
+      for (let i = 0; i < text.length; i++) {
+        if (text[i] === "(") {
+          depth++;
+        }
+        if (text[i] === ")") {
+          depth--;
+        }
+        if (depth === 0 && text.startsWith(op, i)) {
+          const left = evaluate(text.slice(0, i).trim()),
+            right = evaluate(text.slice(i + 2).trim());
+          return op === "||" ? left || right : left && right;
+        }
+      }
+    }
+    if (text.startsWith("(") && text.endsWith(")")) {
+      return evaluate(text.slice(1, -1).trim());
+    }
+    if (text === "true") {
+      return true;
+    }
+    if (/^(?:needs|steps)\.[\w.-]+\s*(?:==|!=)\s*'[^']*'$/.test(text)) {
+      return true;
+    }
+    const match = text.match(
+      /^([\w.-]+)(?:\s*(==|!=)\s*(?:'([^']*)'|"(.*?)"|(true|false)))?$/,
+    );
+    if (!match) {
+      return false;
+    }
+    const key = match[1].replace(/^github\.event\.inputs\./, "inputs.");
+    if (!Object.hasOwn(context, key)) {
+      return false;
+    }
+    if (!match[2]) {
+      return String(context[key]) === "true";
+    }
+    return (
+      (String(context[key]) === (match[3] ?? match[4] ?? match[5])) ===
+      (match[2] === "==")
+    );
+  }
+  return evaluate(atoms);
+}
+
+export function releaseJobs(document, branch, event, { jobs, registry }) {
+  const triggers = document.on;
+  const configured =
+    typeof triggers === "string"
+      ? triggers === event
+      : Array.isArray(triggers)
+        ? triggers.includes(event)
+        : Object.hasOwn(triggers ?? {}, event);
+  if (!configured) {
+    return [];
+  }
+  const config = triggers[event] ?? {};
+  const context = {
+    "github.ref": `refs/heads/${branch}`,
+    "github.ref_name": branch,
+    "github.event_name": event,
+  };
+  if (event === "push") {
+    if (
+      config.paths ||
+      config["paths-ignore"] ||
+      config["branches-ignore"] ||
+      (config.tags && !config.branches)
+    ) {
+      return [];
+    }
+    if (
+      config.branches &&
+      ![branch, "**", "*"].some((b) => config.branches.includes(b))
+    ) {
+      return [];
+    }
+  } else {
+    for (const [name, input] of Object.entries(config.inputs ?? {})) {
+      if (
+        input.required &&
+        (input.default === undefined || input.default === null)
+      ) {
+        return [];
+      }
+      if (
+        input.default !== undefined &&
+        input.default !== null &&
+        input.options &&
+        !input.options.includes(input.default)
+      ) {
+        return [];
+      }
+      context[`inputs.${name}`] = input.default ?? "";
+    }
+    // Instant publishing can bypass changeset consumption.
+    if (
+      /^(checks?|instant|changeset-pr|preview|dry-run)$/i.test(
+        context["inputs.release_mode"] ?? "",
+      )
+    ) {
+      return [];
+    }
+  }
+  const result = [];
+  for (const [id, job] of Object.entries(document.jobs ?? {})) {
+    const selected = jobs.some((name) =>
+      [job.name, id].includes(name.split(" / ")[0]),
+    );
+    if (jobs.length && !selected) {
+      continue;
+    }
+    if (!enabled(job.if, context) || /preflight|preview|dry.run/i.test(id)) {
+      continue;
+    }
+    const steps = (job.steps ?? []).filter(
+      (s) =>
+        /publish|upload|deploy|release|push-action|git push .*tag|twine|semantic-release/i.test(
+          [s.name, s.run, s.uses].join(" "),
+        ) && !/dry.run|preflight|smoke.test/i.test([s.name, s.run].join(" ")),
+    );
+    if (!steps.length && !(job.uses && selected)) {
+      continue;
+    }
+    if (
+      steps.length &&
+      !steps.some(
+        (step) => enabled(step.if, context) && step.with?.push !== false,
+      )
+    ) {
+      continue;
+    }
+    if (
+      !selected &&
+      !JSON.stringify([id, steps])
+        .toLowerCase()
+        .includes(registry.split("-")[0])
+    ) {
+      continue;
+    }
+    result.push(job.name ?? id);
+  }
+  return result;
+}
+
+function requireEvidence(ok, message) {
+  if (!ok) {
+    throw new Error(`Release blocked. ${message}`);
+  }
+}
+
+export async function triggerRelease(options, io) {
+  const { slug, workflow, version, authorize, registry, name } = options;
+  const { request, parse, probe, sleep } = io;
+  requireEvidence(
+    /^[\w.-]+\/[\w.-]+$/.test(slug) && /^[\w.-]+\.ya?ml$/.test(workflow),
+    "Select a repository and publishing workflow.",
+  );
+  const base = `/repos/${slug}`;
+  const api = (suffix, method = "GET", body) =>
+    request(base + suffix, { method, body });
+  const branch = (await api("")).default_branch;
+  const readHead = async () =>
+    (await api(`/commits/${encodeURIComponent(branch)}`)).sha;
+  const parent = await readHead();
+  requireEvidence(
+    /^[0-9a-f]{40}$/.test(parent),
+    "Cannot determine the current default branch.",
+  );
+  const file = `.github/workflows/${workflow}`;
+  const source = await api(`/contents/${file}?ref=${parent}`);
+  const document = await parse(
+    Buffer.from(source.content, "base64").toString("utf8"),
+  );
+  let event = "workflow_dispatch";
+  let jobs = releaseJobs(document, branch, event, options);
+  if (!jobs.length) {
+    event = "push";
+    jobs = releaseJobs(document, branch, event, options);
+    requireEvidence(
+      jobs.length,
+      "No validated release job. Check job conditions and required inputs in GitHub Actions → Run workflow.",
+    );
+    requireEvidence(
+      version && authorize === parent,
+      `A push to ${branch} is required. Review ${parent} and use setup --recover-release VERSION --allow-release-push ${parent} to authorize one empty commit.`,
+    );
+  }
+  if (authorize) {
+    requireEvidence(
+      authorize === parent && event === "push",
+      "Push authorization does not match this trigger and current head.",
+    );
+  }
+  const workflowPath = `/actions/workflows/${workflow}`;
+  const recent = await api(
+    `${workflowPath}/runs?branch=${encodeURIComponent(branch)}&per_page=10`,
+  );
+  requireEvidence(
+    !recent.workflow_runs.some(
+      (r) =>
+        ["push", "workflow_dispatch"].includes(r.event) &&
+        r.status !== "completed",
+    ),
+    "A release is in progress. Wait for it before triggering another.",
+  );
+  if (version) {
+    const before = await probe();
+    requireEvidence(
+      before.manifest_version_exists === false || before.exists === false,
+      `Cannot establish that ${name}@${version} is unpublished. An existing version cannot verify a new release.`,
+    );
+  }
+  const guard = async () =>
+    requireEvidence(
+      (await api("")).default_branch === branch &&
+        (await readHead()) === parent,
+      "Default branch changed. Review the new head.",
+    );
+  let sha = parent,
+    id;
+  if (event === "push") {
+    const { tree } = await api(`/git/commits/${parent}`);
+    requireEvidence(
+      /^[a-f0-9]{40}$/.test(tree?.sha),
+      "Parent tree unavailable.",
+    );
+    await guard();
+    const commit = await api("/git/commits", "POST", {
+      message: `Trigger release of ${name}@${version}`,
+      tree: tree.sha,
+      parents: [parent],
+    });
+    requireEvidence(
+      commit.tree?.sha === tree.sha &&
+        commit.parents?.length === 1 &&
+        commit.parents[0].sha === parent &&
+        /^[a-f0-9]{40}$/.test(commit.sha),
+      "Unexpected commit tree or parent.",
+    );
+    sha = commit.sha;
+    await guard();
+    await api(
+      `/git/refs/heads/${branch.split("/").map(encodeURIComponent).join("/")}`,
+      "PATCH",
+      { sha, force: false },
+    );
+  } else {
+    await guard();
+    const response = await api(`${workflowPath}/dispatches`, "POST", {
+      ref: branch,
+      return_run_details: true,
+    });
+    id = response?.workflow_run_id;
+    requireEvidence(
+      Number.isSafeInteger(id) && id > 0,
+      "Dispatch returned no run ID. Check Actions before retrying.",
+    );
+  }
+  for (let attempt = 0; attempt < 240; attempt++) {
+    if (attempt) {
+      await sleep(5000);
+    }
+    if (!id) {
+      const runs = (
+        await api(`${workflowPath}/runs?event=push&head_sha=${sha}&per_page=2`)
+      ).workflow_runs;
+      if (!runs.length) {
+        continue;
+      }
+      requireEvidence(runs.length === 1, "Ambiguous push run.");
+      id = runs[0].id;
+    }
+    const run = await api(`/actions/runs/${id}`);
+    requireEvidence(
+      run.id === id &&
+        run.head_sha === sha &&
+        run.head_branch === branch &&
+        run.event === event &&
+        run.path === file,
+      "Run does not match the trigger, workflow or head.",
+    );
+    if (!version) {
+      return id;
+    }
+    if (run.status !== "completed") {
+      continue;
+    }
+    requireEvidence(
+      run.conclusion === "success",
+      `Run ${id} ended with ${run.conclusion}.`,
+    );
+    const finished = (await api(`/actions/runs/${id}/jobs?per_page=100`)).jobs;
+    const passed = finished.filter(
+      (job) =>
+        job.conclusion === "success" &&
+        jobs.some(
+          (j) =>
+            job.name === j ||
+            job.name.startsWith(`${j} (`) ||
+            job.name.startsWith(`${j} / `),
+        ),
+    );
+    requireEvidence(
+      passed.length,
+      `Run ${id} ran checks without a successful release job.`,
+    );
+    if (registry === "npm") {
+      let uploaded = false;
+      for (const job of passed.slice(0, 8)) {
+        const log = await io.log(job.id);
+        if (
+          log
+            .split(/\s+/)
+            .some(
+              (token, i, parts) =>
+                token === `${name}@${version}` &&
+                ["Published", "+"].includes(parts[i - 1]),
+            )
+        ) {
+          uploaded = true;
+        }
+      }
+      requireEvidence(
+        uploaded,
+        `Run ${id} did not publish ${name}@${version}.`,
+      );
+    }
+    for (const delay of [0, 1000, 3000, 5000, 10000]) {
+      if (delay) {
+        await sleep(delay);
+      }
+      const after = await probe();
+      if (after.manifest_version_exists !== true) {
+        continue;
+      }
+      if (
+        registry === "npm" &&
+        (!after.version_trusted ||
+          !after.version_provenance ||
+          !after.version_commit ||
+          (options.publisherId &&
+            after.version_publisher !== options.publisherId))
+      ) {
+        continue;
+      }
+      if (
+        ["crates-io", "pypi"].includes(registry) &&
+        (!after.trusted || after.latest_version !== version)
+      ) {
+        continue;
+      }
+      return id;
+    }
+    throw new Error(
+      `Release blocked. Run ${id} did not establish fresh publication and provenance for ${name}@${version}.`,
+    );
+  }
+  throw new Error(`Release blocked. Timed out waiting for ${id ?? sha}.`);
+}

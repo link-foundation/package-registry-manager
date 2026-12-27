@@ -290,6 +290,17 @@ impl<'a> Session<'a> {
     }
 
     async fn run_step(&mut self, step: &SetupStep) -> Result<()> {
+        if matches!(step.id.as_str(), "trigger-release" | "recover-release") {
+            let id = Box::pin(crate::release_recovery::trigger(
+                self.plan,
+                step,
+                self.options,
+            ))
+            .await?;
+            self.values.insert("run_id".into(), id.to_string());
+            self.conditions.remove("release-dispatch");
+            return Ok(());
+        }
         if matches!(
             step.id.as_str(),
             "attach-trusted-publisher" | "configure-trusted-publisher"

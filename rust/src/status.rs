@@ -41,39 +41,7 @@ static TAG: LazyLock<regex::Regex> = LazyLock::new(|| {
     regex::Regex::new(r"^v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$").unwrap()
 });
 
-async fn gh(args: &[&str]) -> Result<Value, &'static str> {
-    let output = timeout(
-        Duration::from_secs(30),
-        tokio::process::Command::new("gh")
-            .args(args)
-            .kill_on_drop(true)
-            .output(),
-    )
-    .await
-    .map_err(|_| "temporary GitHub failure")?
-    .map_err(|_| "install and authenticate gh")?;
-    if !output.status.success() {
-        let text = String::from_utf8_lossy(&output.stderr).to_lowercase();
-        return Err(
-            if [
-                "http 5",
-                "http 429",
-                "temporar",
-                "timed out",
-                "timeout",
-                "econnreset",
-            ]
-            .iter()
-            .any(|word| text.contains(word))
-            {
-                "temporary GitHub failure"
-            } else {
-                "check GitHub permissions, repository and run selection"
-            },
-        );
-    }
-    serde_json::from_slice(&output.stdout).map_err(|_| "invalid GitHub response")
-}
+use package_registry_manager::version_probe::gh;
 
 async fn poll(
     slug: &str,

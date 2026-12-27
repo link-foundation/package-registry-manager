@@ -176,6 +176,14 @@ enum Commands {
         #[arg(long)]
         verify_release: bool,
 
+        /// Reconcile setup and verify a new release from the current head.
+        #[arg(long,requires="execute",conflicts_with_all=["all","offline","verify_release","migrate"])]
+        recover_release: Option<String>,
+
+        /// Authorize one empty commit on this exact default-branch head.
+        #[arg(long, requires = "recover_release")]
+        allow_release_push: Option<String>,
+
         #[command(flatten)]
         publisher: PublisherArgs,
 
@@ -425,6 +433,16 @@ fn verification_browser(args: &Args) -> Result<(BrowserOptions, PathBuf)> {
 #[tokio::main]
 async fn main() -> Result<()> {
     let mut args = Args::parse();
+    if matches!(
+        &args.command,
+        Commands::Setup {
+            recover_release: Some(_),
+            no_browser: false,
+            ..
+        }
+    ) {
+        args.verify_publishers = true;
+    }
     if args.verify_publishers
         && matches!(
             args.command,
@@ -651,6 +669,8 @@ async fn main() -> Result<()> {
             dry_run: _,
             execute,
             verify_release,
+            recover_release,
+            allow_release_push,
             publisher,
             yes,
             no_browser,
@@ -758,7 +778,7 @@ async fn main() -> Result<()> {
                 extra.workflow = publisher.workflow(root)?;
                 plans.extend(build_plans_with(&local, &selected, &extra));
             }
-            let selected_plans = if all || (args.migrate && package.is_none()) {
+            let mut selected_plans = if all || (args.migrate && package.is_none()) {
                 plans
                     .into_iter()
                     .filter(|plan| plan.package.publishable)
@@ -766,6 +786,13 @@ async fn main() -> Result<()> {
             } else {
                 vec![select_plan(&plans, package.as_deref())?.clone()]
             };
+            if let Some(version) = recover_release {
+                package_registry_manager::release_recovery::plan_recovery(
+                    &mut selected_plans[0],
+                    &version,
+                    allow_release_push.as_deref(),
+                )?;
+            }
             output_plans(&selected_plans, args.format)?;
             execute_plans_with_output(
                 &selected_plans,

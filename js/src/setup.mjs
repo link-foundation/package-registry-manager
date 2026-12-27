@@ -229,6 +229,19 @@ export class SetupSession extends SetupBrowserSession {
   }
 
   async runStep(step) {
+    if (["trigger-release", "recover-release"].includes(step.id)) {
+      const { recoverRelease } = await import("./release-recovery.mjs");
+      this.values.run_id = String(
+        await recoverRelease(
+          this.plan,
+          this.options,
+          step.version,
+          step.authorize,
+        ),
+      );
+      this.conditions.delete("release-dispatch");
+      return;
+    }
     if (
       ["attach-trusted-publisher", "configure-trusted-publisher"].includes(
         step.id,

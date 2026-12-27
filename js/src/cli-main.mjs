@@ -54,6 +54,8 @@ Global options:
                                   list the manifests inspection skipped
 
 Plan and setup options:
+  --recover-release <version>     Reconcile setup and verify a new release from the current head
+  --allow-release-push <sha>      Authorize one empty commit on that exact default-branch head
   --verify-release                Also watch the release workflow and confirm
                                   that the next version has provenance
   --workflow <file>               Trusted-publisher workflow file in
@@ -150,6 +152,8 @@ export async function main(args = process.argv.slice(2)) {
       verbose: { type: "boolean", default: false },
       "scan-checkpoint": { type: "string" },
       offline: { type: "boolean", default: false },
+      "recover-release": { type: "string" },
+      "allow-release-push": { type: "string" },
       "verify-release": { type: "boolean", default: false },
       workflow: { type: "string" },
       "add-publish-job": { type: "boolean", default: false },
@@ -227,6 +231,39 @@ export async function main(args = process.argv.slice(2)) {
   }
   if (!values.verbose && (values.execute || values["verify-publishers"])) {
     preloadCredentialDatabase();
+  }
+  if (
+    values["recover-release"] !== undefined ||
+    values["allow-release-push"] !== undefined
+  ) {
+    if (
+      positionals[0] !== "setup" ||
+      !values.execute ||
+      values.all ||
+      values.org ||
+      values.user ||
+      values.offline ||
+      values.migrate ||
+      values["verify-release"] ||
+      !/^[a-zA-Z0-9][a-zA-Z0-9.+_-]{0,127}$/.test(
+        values["recover-release"] ?? "",
+      )
+    ) {
+      throw new Error(
+        "--recover-release VERSION requires online setup --execute for a single package without --verify-release or --migrate",
+      );
+    }
+    if (
+      values["allow-release-push"] !== undefined &&
+      !/^[a-f0-9]{40}$/.test(values["allow-release-push"])
+    ) {
+      throw new Error(
+        "--allow-release-push requires the full reviewed commit SHA",
+      );
+    }
+    if (!values["no-browser"]) {
+      values["verify-publishers"] = true;
+    }
   }
   const session = publisherSession(values, browserOptions);
   try {
@@ -577,6 +614,14 @@ async function runCommand(values, command, browserOptions, probeOptions) {
     values.all || (values.migrate && !values.package)
       ? plans.filter((plan) => plan.package.publishable)
       : [selectPlan(plans, values.package)];
+  if (values["recover-release"]) {
+    const { planRecovery } = await import("./release-recovery.mjs");
+    planRecovery(
+      selected[0],
+      values["recover-release"],
+      values["allow-release-push"],
+    );
+  }
   outputPlans(selected, values.format);
   await executePlans(
     selected,

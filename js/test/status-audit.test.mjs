@@ -117,7 +117,7 @@ for (const verify of [false, true]) {
 test("expired npm trust uses one isolated web login and one read per package", async (t) => {
   const root = await temporary(t);
   const batch = publisherSession(
-    { "verify-publishers": true, "browser-profile": root },
+    { "verify-publishers": true, "browser-profile": root, "sign-out": true },
     browser,
   );
   const calls = [];

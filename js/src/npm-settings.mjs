@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { defaultBrowserProfile } from "./profile.mjs";
@@ -141,7 +142,9 @@ export async function approveNpmList(item, session, auth) {
     auth.attempted = true;
     await isolatedLogin(auth);
     session.options.repository = auth.directory;
-    result = await list();
+    if (existsSync(auth.env.NPM_CONFIG_USERCONFIG)) {
+      result = await list();
+    }
     if (result.code === 0) {
       return parseNpmSettings(result.stdout);
     }

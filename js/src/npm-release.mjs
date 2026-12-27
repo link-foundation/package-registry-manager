@@ -103,8 +103,9 @@ export async function resolveRunVersions(release, names, slug, capture) {
     if (
       result.code !== 0 &&
       result.stderr?.includes("--allow-escape-sequences")
-    )
+    ) {
       result = await read(["--allow-escape-sequences"]);
+    }
     if (result.code !== 0) {
       continue;
     }
