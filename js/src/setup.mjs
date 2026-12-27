@@ -1,6 +1,16 @@
+import {
+  prepareBuild,
+  validateExports,
+  artifactDigest,
+} from "./npm-artifact.mjs";
 import { rememberPublisher } from "./npm-settings.mjs";
 import { SetupBrowserSession } from "./setup-browser.mjs";
-import { recordPack, reportPackWarnings } from "./pack-review.mjs";
+import {
+  readManifest,
+  packedEntry,
+  recordPack,
+  reportPackWarnings,
+} from "./pack-review.mjs";
 export {
   packedEntry,
   packWarnings,
@@ -68,6 +78,7 @@ export class SetupSession extends SetupBrowserSession {
   constructor(plan, options) {
     super();
     this.plan = plan;
+    this.plannedPublishers = plan.package.configured_publishers;
     this.options = options;
     this.conditions = new Set(["verify-release", "release-dispatch"]);
     if (plan.package.exists_on_registry === false) {
@@ -295,6 +306,11 @@ export class SetupSession extends SetupBrowserSession {
           ? setupCredential(this)
           : runCratesApiStep(this, step);
       default:
+        if (this.plan.package.version_state === "processing") {
+          throw new Error(
+            "npm is processing this version. Wait for public integrity metadata before retrying setup.",
+          );
+        }
         console.log(step.description);
         if (step.id === "confirm-oidc-cleanup") {
           if (this.conditions.has("oidc-release-verified")) {
@@ -319,6 +335,9 @@ export class SetupSession extends SetupBrowserSession {
 
   async checkRegistry() {
     const state = await probePackage(this.plan.package, this.options);
+    if (state.version_state === "processing") {
+      throw new Error(state.registry_state_reason);
+    }
     if (state.exists === undefined) {
       throw new Error(
         `could not determine whether ${this.plan.package.name} exists on ${this.plan.registry}`,
@@ -577,6 +596,12 @@ export class SetupSession extends SetupBrowserSession {
         `  Re-running failed release jobs: ${this.releaseSelection.run.url}`,
       );
     }
+    if (step.id === "pack") {
+      prepareBuild(this.cwd(step), this.values.worktree);
+    }
+    if (step.id === "first-publish" && this.values.tarball) {
+      await artifactDigest(this.values.tarball, this.packDigest);
+    }
     // Pack output is captured so npm's warnings can be reviewed.
     const result =
       step.id === "pack"
@@ -640,6 +665,16 @@ export class SetupSession extends SetupBrowserSession {
     } else if (step.id === "pack") {
       reportPackWarnings(result.stderr);
       this.recordPack(result.stdout);
+      const packed = packedEntry(result.stdout);
+      const manifest = await readManifest(
+        path.join(this.cwd(step), "package.json"),
+      );
+      validateExports(manifest.exports, packed.files ?? []);
+      this.packDigest = await artifactDigest(
+        this.values.tarball,
+        packed.integrity,
+      );
+      console.log(`  ${this.packDigest}`);
     } else if (step.id === "rerun-release") {
       console.log("  Re-running the failed release jobs.");
       this.values.run_id = this.values.failed_run_id;
@@ -701,11 +736,36 @@ export class SetupSession extends SetupBrowserSession {
   async wait(step) {
     const url = this.expandText(step.url);
     const deadline = Date.now() + (this.options.waitTimeoutMs ?? 20 * 60_000);
-    const interval = this.options.pollIntervalMs ?? 5_000;
+    let interval = this.options.pollIntervalMs ?? 5_000;
+    const upload =
+      step.id === "wait-for-registry" && this.plan.registry === "npm";
     for (;;) {
-      const document = await getJson(url, this.options);
+      const document = await getJson(url, {
+        ...this.options,
+        probeReads: undefined,
+      });
+      if (
+        upload &&
+        document &&
+        document.version !== "0.0.0-stage" &&
+        (document.version !== this.values.version ||
+          document.name !== this.plan.package.name ||
+          !this.packDigest ||
+          document.dist?.integrity !== this.packDigest)
+      ) {
+        throw new Error(
+          "Public npm package identity, version or integrity does not match the reviewed archive",
+        );
+      }
+      if (upload && (!document || document.version === "0.0.0-stage")) {
+        console.error(
+          `Waiting for npm to process ${this.plan.package.name}@${this.values.version}`,
+        );
+        interval = Math.min(30000, interval * 2);
+      }
       if (
         document &&
+        (!upload || document.version !== "0.0.0-stage") &&
         (step.id !== "confirm-provenance" ||
           isTrustedRelease(document, this.values))
       ) {

@@ -128,11 +128,17 @@ impl Session<'_> {
         }
         let page = self.visible_automated().await?;
         page.goto(&url).await?;
-        prompt("Generate the user token in this browser and leave its username and password dialog open, then press Enter (never paste the values)...")?;
         let pair = self
-            .visible_automated()
-            .await?
-            .evaluate(&read_central_pair_script())
+            .wait_for_page(
+                &read_central_pair_script(),
+                |p| {
+                    ["username", "password"]
+                        .iter()
+                        .all(|key| p[*key].as_str().is_some_and(|v| !v.is_empty()))
+                },
+                "Generate the Central token and leave the dialog open. Never paste credentials.",
+                None,
+            )
             .await?;
         let (Some(username), Some(password)) = (
             pair["username"].as_str().filter(|value| !value.is_empty()),

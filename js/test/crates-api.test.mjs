@@ -59,11 +59,11 @@ const websiteOnly = {
 
 /** Reads the method, path, and body a page-side fetch script sends. */
 function pageCall(script) {
-  const match = /fetch\(("[^"]*"), (\{.*\})\);/.exec(script);
+  const match = /fetch\(("[^"]*"), request\);/.exec(script);
   if (!match) {
     return { click: true };
   }
-  const init = JSON.parse(match[2]);
+  const init = JSON.parse(/const request = (.*);/.exec(script)[1]);
   return {
     method: init.method,
     path: JSON.parse(match[1]),

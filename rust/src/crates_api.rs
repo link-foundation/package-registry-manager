@@ -74,7 +74,7 @@ pub fn page_fetch_script(method: &str, path: &str, body: Option<&Value>) -> Stri
         init["body"] = json!(body.to_string());
     }
     format!(
-        "(async () => {{\n  const response = await fetch({}, {init});\n  const body = await response.json().catch(() => null);\n  return {{ status: response.status, body }};\n}})()",
+        "(async () => {{\n  const response = await fetch({}, {init});\n  const body = await response.json().catch(() => null);\n  return {{ status: response.status, body, retryAfter: response.headers.get(\"retry-after\") }};\n}})()",
         json!(path)
     )
 }
@@ -287,7 +287,21 @@ pub(crate) async fn settings(
     );
     let mut seen = std::collections::BTreeSet::new();
     while !query.is_empty() {
-        if !query.starts_with('?') || seen.len() >= 100 || !seen.insert(query.clone()) {
+        let parsed = reqwest::Url::parse(&format!("https://crates.io/{query}"))?;
+        let mut filters = parsed.query_pairs().filter(|(key, _)| key == "crate");
+        if let Some((_, name)) = filters.next() {
+            if name != crate_name || filters.next().is_some() {
+                bail!("invalid crates.io publisher pagination");
+            }
+        } else {
+            query.push_str("&crate=");
+            query.push_str(&crate::registry_state::encode_uri_component(crate_name));
+        }
+        if parsed.fragment().is_some()
+            || !query.starts_with('?')
+            || seen.len() >= 100
+            || !seen.insert(query.clone())
+        {
             bail!("invalid crates.io publisher pagination");
         }
         let script = page_fetch_script(
@@ -297,23 +311,64 @@ pub(crate) async fn settings(
         );
         let mut attempt = 0;
         let response = loop {
-            if let Ok(response) = evaluate(script.clone()).await {
+            crate::request_policy::crates_permit().await;
+            let mut delay = crate::request_policy::retry_delay(None, attempt);
+            if let Ok(Ok(response)) =
+                tokio::time::timeout(Duration::from_secs(10), evaluate(script.clone())).await
+            {
                 if response["status"] == 200 && response["body"]["github_configs"].is_array() {
                     break response;
                 }
+                if response["status"] == 410 {
+                    bail!("crates.io settings page unavailable or cancelled");
+                }
                 if response["status"] == 401 || response["status"] == 403 {
                     bail!("not signed in to crates.io or access denied; run package-registry-manager inspect --verify-publishers --keep-browser-open and sign in with GitHub in that profile");
+                }
+                if !matches!(
+                    response["status"].as_u64(),
+                    Some(408 | 429 | 500 | 502 | 503 | 504)
+                ) {
+                    bail!(
+                        "invalid crates.io publisher settings response (HTTP {})",
+                        response["status"]
+                    );
+                }
+                delay =
+                    crate::request_policy::retry_delay(response["retryAfter"].as_str(), attempt);
+                if delay > Duration::from_secs(60) {
+                    bail!("crates.io retry delay exceeds one minute");
                 }
             }
             attempt += 1;
             if attempt == 3 {
                 bail!("crates.io publisher settings temporarily unavailable after three attempts; retry shortly");
             }
-            tokio::time::sleep(Duration::from_millis(attempt * 150)).await;
+            tokio::time::sleep(delay).await;
         };
-        publishers.extend(crate::repository_identity::publisher_identities(
-            &response["body"],
-        ));
+        for row in response["body"]["github_configs"]
+            .as_array()
+            .expect("checked array")
+        {
+            let entries = crate::repository_identity::publisher_identities(row);
+            if !row.is_object()
+                || ["crate", "crate_id"]
+                    .iter()
+                    .any(|key| row.get(*key).is_some_and(|value| value != crate_name))
+                || entries.len() != 1
+                || entries[0]
+                    .workflow
+                    .as_deref()
+                    .is_none_or(|s| s.trim().is_empty())
+            {
+                bail!("invalid crates.io publisher settings");
+            }
+            publishers.extend(entries);
+        }
+        let next = &response["body"]["meta"]["next_page"];
+        if !next.is_null() && !next.is_string() {
+            bail!("invalid crates.io publisher pagination");
+        }
         response["body"]["meta"]["next_page"]
             .as_str()
             .unwrap_or_default()
@@ -517,6 +572,12 @@ pub async fn verify_inspection(
     profile: &Path,
     verbose: bool,
 ) -> Result<()> {
+    for item in &mut inspection.packages {
+        if item.registry == crate::model::Registry::CratesIo {
+            item.configured_publishers = None;
+            item.publisher_settings_verified = None;
+        }
+    }
     verify_selected(inspection, browser, profile, verbose, None, None).await
 }
 
@@ -535,6 +596,7 @@ pub async fn verify_selected(
         .iter_mut()
         .filter(|p| {
             selected.is_none_or(|name| name == p.name)
+                && p.configured_publishers.is_none()
                 && p.registry == crate::model::Registry::CratesIo
                 && p.exists_on_registry == Some(true)
         })
@@ -545,9 +607,7 @@ pub async fn verify_selected(
         }
         return Ok(());
     }
-    let mut page = if let Some(page) = shared {
-        page
-    } else {
+    let connect = || {
         crate::automation::Automation::connect_with_visibility(
             browser,
             profile,
@@ -555,24 +615,46 @@ pub async fn verify_selected(
             &["crates.io"],
             !browser.keep_open,
         )
-        .await?
     };
-    let result = async {
-        page.ensure_registry(CRATES_IO_URL).await?;
-        verify_batch(packages, &inspection.repository, async |script: String| {
-            let result = page.evaluate(&script).await;
-            if result.is_err() {
-                // The settings reader retries GETs. Select a live tab before that retry.
-                page.ensure_registry(CRATES_IO_URL).await?;
-            }
-            result
-        })
-        .await;
-        anyhow::Ok(())
+    if shared.is_none() {
+        shared = Some(connect().await?);
     }
+    let mut recovered = false;
+    let mut initialized = false;
+    verify_batch(packages, &inspection.repository, async |script: String| {
+        // Only settings GETs use this path. Recover at most once per batch.
+        loop {
+            let Some(page) = shared.as_mut() else {
+                return Ok(json!({"status":410}));
+            };
+            if initialized || page.ensure_registry(CRATES_IO_URL).await.is_ok() {
+                initialized = true;
+                match page.evaluate(&script).await {
+                    Ok(response) => return Ok(response),
+                    Err(error) if error.to_string().to_lowercase().contains("cancel") => {
+                        return Ok(json!({"status":410}));
+                    }
+                    Err(_) => {}
+                }
+            }
+            if recovered {
+                return Ok(json!({"status":410}));
+            }
+            recovered = true;
+            if page.ensure_registry(CRATES_IO_URL).await.is_err() {
+                if let Some(dead) = shared.take() {
+                    dead.close().await;
+                }
+                shared = connect().await.ok();
+                initialized = false;
+            }
+        }
+    })
     .await;
-    page.close().await;
-    result
+    if let Some(page) = shared {
+        page.close().await;
+    }
+    Ok(())
 }
 
 #[allow(clippy::future_not_send)]
@@ -582,7 +664,14 @@ async fn verify_batch<'a>(
     mut evaluate: impl AsyncFnMut(String) -> Result<Value>,
 ) {
     let mut cache = BTreeMap::new();
+    let mut denied = None;
     for package in packages {
+        if denied.is_some() {
+            package.configured_publishers = None;
+            package.publisher_settings_verified = None;
+            package.publisher_settings_reason.clone_from(&denied);
+            continue;
+        }
         let entries = match cache.entry(package.name.clone()) {
             std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
             std::collections::btree_map::Entry::Vacant(entry) => {
@@ -592,6 +681,13 @@ async fn verify_batch<'a>(
                         package.configured_publishers = None;
                         package.publisher_settings_verified = None;
                         package.publisher_settings_reason = Some(error.to_string());
+                        if error.to_string().starts_with("not signed in")
+                            || error
+                                .to_string()
+                                .starts_with("crates.io settings page unavailable")
+                        {
+                            denied.clone_from(&package.publisher_settings_reason);
+                        }
                         continue;
                     }
                 }
@@ -645,9 +741,9 @@ mod settings_tests {
             Ok(json!({"status":200,"body":{"github_configs":[]}}))
         })
         .await;
-        assert_eq!(attempts, 3);
+        assert_eq!(attempts, 1);
         assert!(packages[0].configured_publishers.is_none());
-        assert_eq!(packages[1].configured_publishers, Some(vec![]));
+        assert!(packages[1].configured_publishers.is_none());
     }
 
     #[tokio::test]

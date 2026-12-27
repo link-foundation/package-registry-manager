@@ -184,3 +184,72 @@ test("gates GitHub login by registry and NuGet sign-in route", () => {
   assert.equal(supportsGithubSignIn("maven-central"), false);
   assert.equal(supportsGithubSignIn(undefined), false);
 });
+
+test("unlock time cannot consume a passkey attempt or override cancellation", async () => {
+  const page = fakePage({
+    url: "https://example.org",
+    passkey: "key",
+    github: "github",
+  });
+  let time = 0;
+  const options = {
+    registry: "npm",
+    state: {},
+    now: () => time,
+    waitForUnlock: async () => {
+      time += 60000;
+    },
+  };
+  await activateSignInStrategy(page, options);
+  await activateSignInStrategy(page, options);
+  const controller = new globalThis.AbortController();
+  await activateSignInStrategy(page, {
+    ...options,
+    state: {},
+    signal: controller.signal,
+    waitForUnlock: async () => controller.abort(),
+  });
+  assert.deepEqual(page.clicks, ["key"]);
+});
+
+test("locked time does not advance passkey fallback and abort prevents the click", async () => {
+  const page = fakePage({ url: "login", passkey: "key", github: "github" });
+  let clock = 0;
+  const options = {
+    state: {},
+    registry: "npm",
+    now: () => clock,
+    waitForUnlock: async () => {
+      clock += 60000;
+    },
+  };
+  await activateSignInStrategy(page, options);
+  clock += 4000;
+  await activateSignInStrategy(page, options);
+  assert.deepEqual(page.clicks, ["key"]);
+  clock += 4001;
+  await activateSignInStrategy(page, options);
+  assert.deepEqual(page.clicks, ["key", "github"]);
+  const controller = new globalThis.AbortController();
+  await activateSignInStrategy(page, {
+    signal: controller.signal,
+    waitForUnlock: () => controller.abort(),
+  });
+  assert.equal(page.clicks.length, 2);
+});
+
+test("an external approval owner retains GitHub fallback without a duplicate passkey click", async () => {
+  const page = fakePage({ url: "login", passkey: "key", github: "github" });
+  let clock = 0;
+  const options = {
+    state: {},
+    registry: "npm",
+    externalPasskey: true,
+    now: () => clock,
+  };
+  await activateSignInStrategy(page, options);
+  assert.deepEqual(page.clicks, []);
+  clock = 9000;
+  await activateSignInStrategy(page, options);
+  assert.deepEqual(page.clicks, ["github"]);
+});

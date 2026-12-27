@@ -112,10 +112,24 @@ export function publisherSession(values, browser, connectPage) {
         publisher_settings_reason: `sign in to ${item.registry} and check trusted publishing settings`,
       }));
   }
+  let reconnects = 0,
+    unavailable;
   async function read(name) {
+    if (
+      unavailable?.reason?.startsWith("not signed in") &&
+      (await connection)?.closed?.()
+    ) {
+      unavailable = undefined;
+    }
+    if (unavailable) {
+      return unavailable;
+    }
     try {
       if (browser.attach && !values["verify-publishers"]) {
         return;
+      }
+      if ((await connection)?.closed?.() && reconnects++ >= 1) {
+        return (unavailable = { reason: "crates.io browser tab closed" });
       }
       const page = await connect();
       if (page) {
@@ -125,6 +139,25 @@ export function publisherSession(values, browser, connectPage) {
         return await readCratesPublishers(page, name);
       }
     } catch (error) {
+      if (
+        error.name !== "AbortError" &&
+        !error.message.startsWith("not signed in") &&
+        (await connection)?.closed?.() &&
+        reconnects === 0
+      ) {
+        return read(name);
+      }
+      if (
+        error.message.startsWith("not signed in") ||
+        error.message.startsWith("invalid crates.io") ||
+        error.name === "AbortError"
+      ) {
+        const result = { reason: error.message };
+        if (!error.message.startsWith("invalid")) {
+          unavailable = result;
+        }
+        return result;
+      }
       if (values.verbose) {
         console.error("Publisher settings unavailable:", error.message);
       }
@@ -160,6 +193,12 @@ export function publisherSession(values, browser, connectPage) {
   }
   return {
     options,
+    authenticationChanged() {
+      unavailable = undefined;
+      reconnects = 0;
+      options.probeReads.clear();
+      settings.clear();
+    },
     async close() {
       await pending;
       npm?.unregisterCleanup?.();

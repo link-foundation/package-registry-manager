@@ -2,7 +2,9 @@
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
+use std::sync::Arc;
 use std::time::Duration;
+use tokio::sync::{Mutex, OnceCell};
 
 use serde_json::{json, Value};
 
@@ -228,12 +230,17 @@ fn invalid_version_metadata(package: &Package, url: &str, reason: &str) -> BTree
     audit
 }
 
+type Document = (Result<Option<Vec<u8>>, String>, Option<u16>);
+type PendingReads = Arc<Mutex<BTreeMap<String, Arc<OnceCell<Document>>>>>;
+
 /// HTTP client for registry lookups.
 #[derive(Debug, Clone)]
 pub struct RegistryClient {
     pub(crate) client: reqwest::Client,
     endpoints: Endpoints,
     verbose: bool,
+    reads: PendingReads,
+    batch: bool,
 }
 
 impl RegistryClient {
@@ -247,6 +254,8 @@ impl RegistryClient {
             .unwrap_or_default();
         Self {
             client,
+            reads: PendingReads::default(),
+            batch: false,
             endpoints,
             verbose,
         }
@@ -288,8 +297,41 @@ impl RegistryClient {
         accept: &str,
         parse: fn(&[u8]) -> T,
     ) -> (Result<Option<T>, String>, Option<u16>) {
+        let key = format!("{accept} {url}");
+        let read = self
+            .reads
+            .lock()
+            .await
+            .entry(key.clone())
+            .or_default()
+            .clone();
+        let (result, status) = read.get_or_init(|| self.fetch_document(url, accept)).await;
+        // Outside a discovery batch only share concurrent reads. Polls must
+        // observe changes, including a newly visible version after a 404.
+        if !self.batch || !matches!(result, Ok(Some(_))) {
+            let mut reads = self.reads.lock().await;
+            if reads
+                .get(&key)
+                .is_some_and(|current| Arc::ptr_eq(current, &read))
+            {
+                reads.remove(&key);
+            }
+        }
+        (
+            result
+                .as_ref()
+                .map(|body| body.as_deref().map(parse))
+                .map_err(Clone::clone),
+            *status,
+        )
+    }
+
+    async fn fetch_document(&self, url: &str, accept: &str) -> Document {
         const ATTEMPTS: u32 = 4;
-        let crates = reqwest::Url::parse(url).is_ok_and(|url| url.host_str() == Some("crates.io"));
+        let crates = self
+            .endpoints()
+            .base(Registry::CratesIo)
+            .is_some_and(|base| url.starts_with(&format!("{base}/crates/")));
         for attempt in 0..ATTEMPTS {
             if crates {
                 crate::request_policy::crates_permit().await;
@@ -304,11 +346,8 @@ impl RegistryClient {
                     if status == reqwest::StatusCode::NOT_FOUND {
                         return (Ok(None), None);
                     }
-                    let retry_status = if accept == "application/json" {
-                        matches!(status.as_u16(), 403 | 429)
-                    } else {
-                        matches!(status.as_u16(), 408 | 429 | 500 | 502 | 503 | 504)
-                    };
+                    let retry_status = (crates && status.as_u16() == 403)
+                        || matches!(status.as_u16(), 408 | 429 | 500 | 502 | 503 | 504);
                     if retry_status && attempt + 1 < ATTEMPTS {
                         let delay = crate::request_policy::retry_delay(
                             response
@@ -317,6 +356,12 @@ impl RegistryClient {
                                 .and_then(|value| value.to_str().ok()),
                             attempt,
                         );
+                        if delay > Duration::from_secs(60) {
+                            return (
+                                Err(format!("HTTP {status} retry delay exceeds one minute")),
+                                Some(status.as_u16()),
+                            );
+                        }
                         drop(response);
                         tokio::time::sleep(delay).await;
                         continue;
@@ -326,7 +371,7 @@ impl RegistryClient {
                     }
                     match response.bytes().await {
                         Ok(body) => {
-                            return (Ok(Some(parse(&body))), Some(status.as_u16()));
+                            return (Ok(Some(body.to_vec())), Some(status.as_u16()));
                         }
                         Err(error) => (error, Some(status.as_u16())),
                     }
@@ -471,7 +516,7 @@ impl RegistryClient {
                 }
             }
         }
-        let document = match lookup {
+        let mut document = match lookup {
             Lookup::Unknown => {
                 return PackageState {
                     registry_http_status,
@@ -509,6 +554,45 @@ impl RegistryClient {
             }
             Lookup::Found(document) => document,
         };
+        if !valid_metadata(package, &document) {
+            return PackageState {
+                audit: invalid_version_metadata(package, &url, "invalid registry metadata"),
+                ..PackageState::default()
+            };
+        }
+        if package.registry == Registry::Npm && document["version"] == "0.0.0-stage" {
+            if let Some(version) = package.version.as_deref().filter(|v| *v != "0.0.0-stage") {
+                let target = format!(
+                    "{}{}",
+                    url.trim_end_matches("latest"),
+                    encode_uri_component(version)
+                );
+                for ms in [0, 500, 1500] {
+                    tokio::time::sleep(Duration::from_millis(ms)).await;
+                    match self.get_json(&target).await{
+                        Lookup::Found(found) if found["name"]==package.name && found["version"]==version && valid_integrity(&found)=>{
+                            document=found;
+                            exact_url=Some(target);
+                            break;
+                        }
+                        Lookup::Unknown=>break,
+                        _=>eprintln!("npm is processing {}@{version}. Waiting for public integrity metadata.",package.name),
+                    }
+                }
+            }
+        }
+        if package.registry == Registry::Npm && document["version"] == "0.0.0-stage" {
+            let mut audit = invalid_version_metadata(
+                package,
+                &url,
+                "npm is processing the first release; wait before publishing again",
+            );
+            audit.insert("version_state".into(), json!("processing"));
+            return PackageState {
+                audit,
+                ..PackageState::default()
+            };
+        }
         if package.registry == Registry::Packagist
             && document["packages"][&package.name]
                 .as_array()
@@ -593,8 +677,10 @@ impl RegistryClient {
                 let provenance = self.pypi_provenance(&document).await;
                 PackageState {
                     exists: Some(true),
-                    trusted: Some(truthy(&provenance)),
-                    provenance_repositories: provenance_repositories(&provenance),
+                    trusted: provenance.as_ref().map(|doc| !doc.is_null()),
+                    provenance_repositories: provenance
+                        .as_ref()
+                        .map_or_default(provenance_repositories),
                     ..PackageState::default()
                 }
             }
@@ -609,25 +695,50 @@ impl RegistryClient {
         state
     }
 
-    async fn pypi_provenance(&self, document: &Value) -> Value {
-        let (Some(file), Some(version), Some(base)) = (
-            document["urls"][0]["filename"].as_str(),
-            document["info"]["version"].as_str(),
-            self.endpoints.base(Registry::PyPi),
-        ) else {
-            return Value::Null;
-        };
-        let name = document["info"]["name"].as_str().unwrap_or_default();
-        let url = format!(
-            "{base}/integrity/{}/{}/{}/provenance",
-            encode_uri_component(name),
-            encode_uri_component(version),
-            encode_uri_component(file)
-        );
-        match self.get_json(&url).await {
-            Lookup::Found(value) => value,
-            _ => Value::Null,
+    async fn pypi_provenance(&self, document: &Value) -> Option<Value> {
+        let files: std::collections::BTreeSet<_> = document["urls"]
+            .as_array()?
+            .iter()
+            .filter_map(|row| row["filename"].as_str())
+            .filter(|name| !name.is_empty())
+            .collect();
+        let base = self.endpoints.base(Registry::PyPi)?;
+        let name = encode_uri_component(document["info"]["name"].as_str()?);
+        let version = encode_uri_component(document["info"]["version"].as_str()?);
+        let mut complete = !files.is_empty() && files.len() <= 8;
+        for file in files.into_iter().take(8) {
+            let url = format!(
+                "{base}/integrity/{name}/{version}/{}/provenance",
+                encode_uri_component(file)
+            );
+            match self.get_json(&url).await {
+                Lookup::Missing => {}
+                Lookup::Found(doc)
+                    if doc["attestation_bundles"]
+                        .as_array()
+                        .is_some_and(|bundles| {
+                            bundles.iter().any(|bundle| {
+                                let publisher = &bundle["publisher"];
+                                publisher["kind"] == "GitHub"
+                                    && publisher["workflow"]
+                                        .as_str()
+                                        .is_some_and(|s| !s.is_empty())
+                                    && publisher["repository"].as_str().is_some_and(|s| {
+                                        s.split_once('/').is_some_and(|(owner, repo)| {
+                                            !owner.is_empty()
+                                                && !repo.is_empty()
+                                                && !repo.contains('/')
+                                        })
+                                    })
+                            })
+                        }) =>
+                {
+                    return Some(doc)
+                }
+                _ => complete = false,
+            }
         }
+        complete.then_some(Value::Null)
     }
 
     /// Look up every publishable package concurrently. Unknown state is left
@@ -652,98 +763,121 @@ impl RegistryClient {
         }
         inspect_manifest_repositories(&mut probed);
         let mut tasks = tokio::task::JoinSet::new();
-        let mut reads = BTreeMap::new();
-        for (index, package) in probed.packages.iter().enumerate() {
-            if package.publishable {
-                let client = self.clone();
-                let package = package.clone();
-                let key = (
-                    package.registry,
-                    package.name.clone(),
-                    package.version.clone(),
-                );
-                let read = reads
-                    .entry(key)
-                    .or_insert_with(|| std::sync::Arc::new(tokio::sync::OnceCell::new()))
-                    .clone();
+        let mut queues = BTreeMap::new();
+        for (index, package) in probed
+            .packages
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| p.publishable)
+        {
+            queues
+                .entry(package.registry)
+                .or_insert_with(BTreeMap::new)
+                .entry((package.name.clone(), package.version.clone()))
+                .or_insert_with(Vec::new)
+                .push(index);
+        }
+        // A fixed number of workers per provider. Duplicate manifests share a single lookup.
+        let batch = Self {
+            reads: PendingReads::default(),
+            batch: true,
+            ..self.clone()
+        };
+        for queue in queues.into_values() {
+            let mut workers: [Vec<_>; 4] = std::array::from_fn(|_| Vec::new());
+            for (position, indices) in queue.into_values().enumerate() {
+                workers[position % 4].push((probed.packages[indices[0]].clone(), indices));
+            }
+            for worker in workers.into_iter().filter(|w| !w.is_empty()) {
+                let client = batch.clone();
                 tasks.spawn(async move {
-                    (
-                        index,
-                        read.get_or_init(|| client.probe_package(&package))
-                            .await
-                            .clone(),
-                    )
+                    let mut results = Vec::new();
+                    for (package, indices) in worker {
+                        let state = client.probe_package(&package).await;
+                        results.extend(indices.into_iter().map(|index| (index, state.clone())));
+                    }
+                    results
                 });
             }
         }
         let mut npm_account = None;
         let mut trust = BTreeMap::new();
         while let Some(result) = tasks.join_next().await {
-            let Ok((index, state)) = result else {
-                continue;
-            };
-            let package = &mut probed.packages[index];
-            package.audit.remove("manifest_version_exists");
-            package.audit.remove("version_state");
-            package.audit.extend(state.audit);
-            package.registry_http_status = state.registry_http_status;
-            package.publisher_settings_reason = state.publisher_settings_reason;
-            if state.exists.is_some() {
+            for (index, state) in result.unwrap_or_default() {
+                let package = &mut probed.packages[index];
+                for key in [
+                    "manifest_version_exists",
+                    "version_state",
+                    "registry_state_reason",
+                    "latest_version",
+                    "registry_owners",
+                    "registry_account",
+                    "publisher_receipt",
+                    "registry_repository",
+                    "version_evidence_url",
+                    "registry_evidence_url",
+                    "stable_tag",
+                    "tagged_release_exists",
+                    "registry_identity",
+                ] {
+                    package.audit.remove(key);
+                }
+                package.audit.extend(state.audit);
+                package.registry_http_status = state.registry_http_status;
+                package.publisher_settings_reason = state.publisher_settings_reason;
+                package.publisher_settings_verified = None;
                 package.exists_on_registry = state.exists;
-            }
-            if state.trusted.is_some() {
                 package.trusted_publishing = state.trusted;
-            }
-            package.provenance_repositories = state.provenance_repositories;
-            package.configured_publishers = state.configured_publishers;
-            if package.registry == Registry::Npm && state.exists == Some(true) {
-                if package
-                    .audit
-                    .get("registry_owners")
-                    .and_then(Value::as_array)
-                    .is_some_and(|v| !v.is_empty())
-                {
-                    if npm_account.is_none() {
-                        npm_account = Some(
+                package.provenance_repositories = state.provenance_repositories;
+                package.configured_publishers = state.configured_publishers;
+                if package.registry == Registry::Npm && state.exists == Some(true) {
+                    if package
+                        .audit
+                        .get("registry_owners")
+                        .and_then(Value::as_array)
+                        .is_some_and(|v| !v.is_empty())
+                    {
+                        if npm_account.is_none() {
+                            npm_account = Some(
+                                identity_command(
+                                    "npm",
+                                    &["whoami", "--browser=false"],
+                                    std::path::Path::new(&inspection.repository.root),
+                                    self.verbose,
+                                )
+                                .await,
+                            );
+                        }
+                        if let Some(Some(account)) = &npm_account {
+                            package
+                                .audit
+                                .insert("registry_account".into(), Value::from(account.trim()));
+                        }
+                    }
+                    let publishers = match trust.entry(package.name.clone()) {
+                        std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
+                        std::collections::btree_map::Entry::Vacant(entry) => entry.insert(
                             identity_command(
                                 "npm",
-                                &["whoami", "--browser=false"],
+                                &["trust", "list", &package.name, "--browser=false"],
                                 std::path::Path::new(&inspection.repository.root),
                                 self.verbose,
                             )
-                            .await,
-                        );
-                    }
-                    if let Some(Some(account)) = &npm_account {
-                        package
-                            .audit
-                            .insert("registry_account".into(), Value::from(account.trim()));
+                            .await
+                            .and_then(|output| crate::setup::npm_settings::parse(&output)),
+                        ),
+                    };
+                    package.configured_publishers.clone_from(publishers);
+                    if let Some(entry) =
+                        crate::setup::npm_settings::recent(package, &probed.repository)
+                    {
+                        package.configured_publishers = Some(vec![entry]);
+                        package.publisher_settings_reason =
+                            Some("recently confirmed npm publisher".into());
                     }
                 }
-                let publishers = match trust.entry(package.name.clone()) {
-                    std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
-                    std::collections::btree_map::Entry::Vacant(entry) => entry.insert(
-                        identity_command(
-                            "npm",
-                            &["trust", "list", &package.name, "--browser=false"],
-                            std::path::Path::new(&inspection.repository.root),
-                            self.verbose,
-                        )
-                        .await
-                        .and_then(|output| crate::setup::npm_settings::parse(&output)),
-                    ),
-                };
-                package.configured_publishers.clone_from(publishers);
-                if let Some(entry) = crate::setup::npm_settings::recent(package, &probed.repository)
-                {
-                    package.configured_publishers = Some(vec![entry]);
-                    package.publisher_settings_reason =
-                        Some("recently confirmed npm publisher".into());
-                }
-            }
-            let urls = package.manifest_urls.clone();
-            compare_repositories(package, &probed.repository, &urls);
-            if state.exists == Some(true) {
+                let urls = package.manifest_urls.clone();
+                compare_repositories(package, &probed.repository, &urls);
                 verify_publisher_settings(package, &probed.repository);
             }
         }
@@ -767,4 +901,63 @@ pub fn truthy(value: &Value) -> bool {
         Value::String(text) => !text.is_empty(),
         Value::Array(_) | Value::Object(_) => true,
     }
+}
+
+fn valid_metadata(package: &Package, doc: &Value) -> bool {
+    let name = package.name.as_str();
+    let matches = |value: &Value| value.is_null() || value == name;
+    let text = |value: &Value| value.as_str().is_some_and(|s| !s.trim().is_empty());
+    match package.registry {
+        Registry::Npm | Registry::RubyGems => doc["name"] == name && text(&doc["version"]),
+        Registry::CratesIo => {
+            (doc["crate"]["name"] == name || doc["crate"]["id"] == name)
+                && matches(&doc["crate"]["name"])
+                && matches(&doc["crate"]["id"])
+                && doc["versions"].as_array().is_some_and(|rows| {
+                    rows.iter().all(|v| text(&v["num"]) && matches(&v["crate"]))
+                })
+        }
+        Registry::PyPi => {
+            let normalize = |s: &str| {
+                s.split(['-', '_', '.'])
+                    .filter(|s| !s.is_empty())
+                    .collect::<Vec<_>>()
+                    .join("-")
+                    .to_lowercase()
+            };
+            doc["info"]["name"]
+                .as_str()
+                .is_some_and(|n| normalize(n) == normalize(name))
+                && text(&doc["info"]["version"])
+                && doc["releases"].is_object()
+                && doc.get("urls").is_none_or(Value::is_array)
+        }
+        Registry::DockerHub => doc["name"].as_str().is_some_and(|n| {
+            n == name
+                || doc["namespace"]
+                    .as_str()
+                    .is_some_and(|owner| format!("{owner}/{n}") == name)
+        }),
+        Registry::Jsr => {
+            doc["versions"].is_object()
+                && (doc["name"] == name
+                    || doc["scope"]
+                        .as_str()
+                        .zip(doc["name"].as_str())
+                        .is_some_and(|(scope, n)| format!("@{scope}/{n}") == name))
+        }
+        _ => true,
+    }
+}
+
+fn valid_integrity(doc: &Value) -> bool {
+    use base64::Engine as _;
+    doc["dist"]["integrity"]
+        .as_str()
+        .and_then(|hash| hash.strip_prefix("sha512-"))
+        .is_some_and(|s| {
+            base64::engine::general_purpose::STANDARD
+                .decode(s)
+                .is_ok_and(|bytes| bytes.len() == 64)
+        })
 }

@@ -479,7 +479,7 @@ async fn connect_extension() -> Result<Automation> {
         ..RelayOptions::default()
     })
     .await?;
-    println!("{}", extension_instructions(&directory));
+    eprintln!("{}", extension_instructions(&directory));
     relay.wait_for_extension().await?;
     Ok(Automation::Extension {
         relay,

@@ -20,11 +20,17 @@ pub fn published_versions(source: &str, names: &[String]) -> BTreeMap<String, St
 /// Extract all exact missing names from the npm owner-setup diagnostic.
 #[must_use]
 pub fn bootstrap_names(log: &str) -> Vec<String> {
-    let diagnostic = Regex::new(r"(?i)npm owner setup required for ([^:\n]+):").expect("regex");
+    let diagnostic =
+        Regex::new(r"(?i)npm owner setup required for ([^:\n]+):|npm has no package (\S+) yet\b")
+            .expect("regex");
     let valid = Regex::new(r"^(?:@[a-z0-9._-]+/)?[a-z0-9][a-z0-9._-]*$").expect("regex");
     let mut names = Vec::new();
     for capture in diagnostic.captures_iter(log) {
-        for name in capture[1]
+        for name in capture
+            .get(1)
+            .or_else(|| capture.get(2))
+            .expect("matched diagnostic")
+            .as_str()
             .split(|c: char| c == ',' || c.is_whitespace())
             .filter(|s| !s.is_empty())
         {
@@ -44,6 +50,10 @@ mod tests {
     use super::*;
     #[test]
     fn separates_bootstrap_from_unrelated_build_failures() {
+        assert_eq!(
+            bootstrap_names("npm has no package @org/ui yet"),
+            ["@org/ui"]
+        );
         assert_eq!(
             bootstrap_names("npm owner setup required for root, @org/alias: first publish"),
             ["root", "@org/alias"]

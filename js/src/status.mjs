@@ -1,3 +1,4 @@
+import { mapRegistryPackages } from "./request-policy.mjs";
 import { exclusion, readiness, summarizeReadiness } from "./readiness.mjs";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -214,7 +215,7 @@ function releaseRecord({ workflow, branch, run, jobs = [], error }) {
   return {
     workflow,
     default_branch: branch ?? null,
-    state: runState(run),
+    state: error ? "unavailable" : runState(run),
     run: normalizedRun(run),
     jobs: summarized,
     active_jobs: summarized.filter(
@@ -266,9 +267,16 @@ export async function collectReleaseStatus(options) {
     };
   }
   const branch =
-    options.branch === undefined
+    options.branch === undefined && runId === undefined
       ? await readDefaultBranch({ slug, capture })
       : options.branch;
+  if (!branch && runId === undefined) {
+    return releaseRecord({
+      workflow,
+      branch,
+      error: "Cannot resolve the default branch. Check repository access.",
+    });
+  }
   let selected = runId;
   if (selected === undefined) {
     const history = await listRuns({ slug, workflow, capture });
@@ -308,11 +316,27 @@ export async function waitForReleaseStatus(options) {
   } = options;
   const started = Date.now();
   let runId = options.runId;
+  let branch = options.branch;
+  let previous;
+  let failures = 0;
   for (;;) {
-    const status = await collectReleaseStatus({ ...options, runId });
+    let status = await collectReleaseStatus({ ...options, branch, runId });
+    branch ??= status.default_branch;
+    const transient =
+      status.error &&
+      /timeout|timed out|ECONNRESET|temporar|HTTP (?:429|5\d\d)|network is unreachable/i.test(
+        status.error,
+      );
+    failures = transient ? failures + 1 : 0;
+    if (status.run) {
+      previous = status;
+    }
+    if (status.error && previous) {
+      status = { ...previous, state: "unavailable", error: status.error };
+    }
     onPoll?.(status);
     runId ??= status.run?.id;
-    if (!["running", "missing"].includes(status.state)) {
+    if (!transient && !["running", "missing"].includes(status.state)) {
       return { ...status, waited_ms: Date.now() - started };
     }
     const remaining = timeoutMs - (Date.now() - started);
@@ -323,7 +347,9 @@ export async function waitForReleaseStatus(options) {
         waited_ms: Date.now() - started,
       };
     }
-    await sleep(Math.max(1, Math.min(intervalMs, remaining)));
+    await sleep(
+      Math.max(1, Math.min(intervalMs * 2 ** Math.min(failures, 4), remaining)),
+    );
   }
 }
 
@@ -342,66 +368,101 @@ export async function addExpectedVersions(
   options = {},
 ) {
   const probe = options.probePackage ?? probePackage;
-  return Promise.all(
-    packages.map(async (packageInfo) => {
-      const expected = expectedVersion ?? packageInfo.version ?? null;
-      const result = { ...packageInfo, expected_version: expected };
-      if (exclusion(packageInfo) || !expected || options.offline) {
-        return result;
-      }
-      if (packageInfo.version === expected) {
-        result.expected_version_exists =
-          packageInfo.manifest_version_exists ??
-          (confirmedAbsent(packageInfo, packageInfo.exists_on_registry)
-            ? false
-            : undefined);
-        return result;
-      }
-      const errors = [];
-      try {
-        const state = await probe(
-          { ...packageInfo, version: expected },
-          {
-            ...options,
-            onError: (error) => {
-              errors.push(error);
-              options.onError?.(error);
-            },
-          },
-        );
-        if (state.exists !== undefined) {
-          result.exists_on_registry = state.exists;
-        }
-        if (state.latest_version !== undefined) {
-          result.latest_version = state.latest_version;
-        }
-        if (state.manifest_version_exists !== undefined) {
-          result.expected_version_exists = state.manifest_version_exists;
-        } else if (
-          confirmedAbsent(
-            { ...state, registry: packageInfo.registry },
-            state.exists,
-          )
-        ) {
-          result.expected_version_exists = false;
-        }
-        if (state.version_state !== undefined) {
-          result.expected_version_state = state.version_state;
-        }
-        if (state.version_evidence_url !== undefined) {
-          result.expected_version_evidence_url = state.version_evidence_url;
-        }
-        if (state.registry_state_reason !== undefined) {
-          result.registry_state_reason = state.registry_state_reason;
-        } else if (errors.length) {
-          result.registry_state_reason = errors.at(-1).message;
-        }
-      } catch (error) {
-        result.expected_version_error = error.message;
-      }
+  return mapRegistryPackages(packages, async (packageInfo) => {
+    let expected = expectedVersion ?? packageInfo.version ?? null;
+    if (
+      packageInfo.registry === "go-modules" &&
+      expected &&
+      /^\d/.test(expected)
+    ) {
+      expected = `v${expected}`;
+    }
+    const result = { ...packageInfo, expected_version: expected };
+    if (exclusion(packageInfo) || !expected || options.offline) {
       return result;
-    }),
-  );
+    }
+    if (
+      packageInfo.version === expected &&
+      (!options.refresh || packageInfo.manifest_version_exists === true)
+    ) {
+      result.expected_version_exists =
+        packageInfo.manifest_version_exists ??
+        (confirmedAbsent(packageInfo, packageInfo.exists_on_registry)
+          ? false
+          : undefined);
+      return result;
+    }
+    const sameVersion = packageInfo.version === expected;
+    delete result.expected_version_exists;
+    if (sameVersion) {
+      for (const key of [
+        "exists_on_registry",
+        "manifest_version_exists",
+        "version_state",
+        "registry_state_reason",
+        "latest_version",
+        "version_evidence_url",
+        "registry_http_status",
+      ]) {
+        delete result[key];
+      }
+    }
+    const errors = [];
+    try {
+      const state = await probe(
+        { ...packageInfo, version: expected },
+        {
+          ...options,
+          onError: (error) => {
+            errors.push(error);
+            options.onError?.(error);
+          },
+        },
+      );
+      if (sameVersion) {
+        for (const key of [
+          "manifest_version_exists",
+          "version_state",
+          "version_evidence_url",
+          "registry_http_status",
+        ]) {
+          if (state[key] !== undefined) {
+            result[key] = state[key];
+          }
+        }
+      }
+      if (state.exists !== undefined) {
+        result.exists_on_registry = state.exists;
+      }
+      if (state.latest_version !== undefined) {
+        result.latest_version = state.latest_version;
+      }
+      if (state.manifest_version_exists !== undefined) {
+        result.expected_version_exists = state.manifest_version_exists;
+      } else if (
+        confirmedAbsent(
+          { ...state, registry: packageInfo.registry },
+          state.exists,
+        )
+      ) {
+        result.expected_version_exists = false;
+      }
+      if (state.version_state !== undefined) {
+        result.expected_version_state = state.version_state;
+      }
+      if (state.version_evidence_url !== undefined) {
+        result.expected_version_evidence_url = state.version_evidence_url;
+      }
+      if (state.registry_state_reason !== undefined) {
+        result.registry_state_reason = state.registry_state_reason;
+      } else if (errors.length) {
+        result.registry_state_reason = errors.at(-1).message;
+      }
+    } catch (error) {
+      result.expected_version_error = error.message;
+    }
+    return result;
+  });
 }
 
 // Job ids can be replaced by display names or prefixed by a reusable caller.
@@ -450,6 +511,8 @@ function matchingRelease(item, release) {
 
 const ACTIONS = {
   published: "none",
+  processing:
+    "wait for npm to publish this version and its integrity metadata. Do not publish again",
   pending: "wait for the release workflow to finish",
   failed: "read the failed jobs, then retry the release",
   missing: "the release finished without this version; inspect its publish job",
@@ -471,6 +534,12 @@ export function packageStatuses(packages, release) {
       state = "not-publishable";
     } else if (reason) {
       state = "excluded";
+    } else if (
+      (packageInfo.expected_version_state ?? packageInfo.version_state) ===
+        "processing" &&
+      !packageInfo.expected_version_exists
+    ) {
+      state = "processing";
     } else if (!expected || packageInfo.expected_version_exists === undefined) {
       state = "unknown";
     } else if (packageInfo.expected_version_exists === true) {
@@ -502,6 +571,14 @@ export function packageStatuses(packages, release) {
             ? "check staging and approve public release"
             : ACTIONS[state],
       readiness: readiness(packageInfo),
+      capabilities: {
+        publisher_settings: ["npm", "crates-io", "pypi", "nuget"].includes(
+          packageInfo.registry,
+        ),
+        publication: ["swiftpm", "go-modules"].includes(packageInfo.registry)
+          ? "tag"
+          : "registry",
+      },
       workflow_intent: {
         workflow: packageInfo.workflow ?? null,
         policy: packageInfo.publishing_policy ?? null,
@@ -567,7 +644,7 @@ export function summarizeReports(reports) {
     ]) {
       summary[key] += report.summary[key] ?? 0;
     }
-    for (const state of ["excluded", "staged"]) {
+    for (const state of ["excluded", "staged", "processing"]) {
       if (report.summary[state]) {
         summary[state] = (summary[state] ?? 0) + report.summary[state];
       }
@@ -576,6 +653,7 @@ export function summarizeReports(reports) {
     summary.publishable += report.summary.publishable;
     summary.ok &&= report.summary.ok;
   }
+  summary.ok &&= summary.publishable > 0;
   return summary;
 }
 
@@ -589,7 +667,9 @@ export function summarizeStatus(packages) {
     ...counts,
     total: packages.length,
     publishable: publishable.length,
-    ok: publishable.every((item) => PUBLISHABLE_STATES.has(item.state)),
+    ok:
+      publishable.length > 0 &&
+      publishable.every((item) => PUBLISHABLE_STATES.has(item.state)),
   };
 }
 
@@ -677,6 +757,9 @@ export function renderStatusText(report, options = {}) {
   const lines = [];
   const repository = report.repository;
   lines.push(`Repository: ${repository.name ?? repository.root}`);
+  if (report.branch_protection) {
+    lines.push(report.branch_protection.summary);
+  }
   if (repository.root && repository.name) {
     lines.push(`  ${repository.root}`);
   }
@@ -764,6 +847,7 @@ export function renderStatusText(report, options = {}) {
     "unknown",
     "excluded",
     "staged",
+    "processing",
   ]
     .filter((state) => summary[state])
     .map((state) => `${summary[state]} ${state}`);
@@ -784,25 +868,64 @@ export async function buildStatusReport(inspection, options = {}) {
       (!options.package || packageInfo.name === options.package),
   );
   const release = options.release ?? { state: "unavailable" };
-  const statuses = await Promise.all(
-    filtered.map(async (item) => {
-      const current =
-        options.releases?.find(
-          (r) => r.workflow === (options.workflow ?? item.workflow),
-        ) ?? (options.releases ? null : release);
-      const packages = options.expectedVersions
-        ? await addExpectedVersions(
-            [item],
-            item.version_source === "--container-tag" ||
-              (current?.workflow && current.workflow !== item.workflow)
-              ? undefined
-              : current?.version,
-            options.probeOptions ?? {},
-          )
-        : [item];
-      return packageStatuses(packages, current)[0];
-    }),
-  );
+  const refreshes = new Map();
+  const probeReads = new Map();
+  const refresh = (pkg, opts) => {
+    const key = JSON.stringify([pkg.registry, pkg.name, pkg.version]);
+    if (!refreshes.has(key)) {
+      refreshes.set(
+        key,
+        (async () => {
+          let state;
+          for (const ms of [0, 500, 1500]) {
+            if (ms) {
+              await (
+                opts.sleep ??
+                ((duration) =>
+                  new Promise((resolve) => setTimeout(resolve, duration)))
+              )(ms);
+            }
+            state = await (options.probeOptions?.probePackage ?? probePackage)(
+              pkg,
+              { ...opts, probeReads: new Map() },
+            );
+            if (
+              state.manifest_version_exists !== false &&
+              state.exists !== false
+            ) {
+              break;
+            }
+          }
+          return state;
+        })(),
+      );
+    }
+    return refreshes.get(key);
+  };
+  const statuses = await mapRegistryPackages(filtered, async (item) => {
+    const current =
+      options.releases?.find(
+        (r) => r.workflow === (options.workflow ?? item.workflow),
+      ) ?? (options.releases ? null : release);
+    const packages = options.expectedVersions
+      ? await addExpectedVersions(
+          [item],
+          item.version_source === "--container-tag" ||
+            (current?.workflow && current.workflow !== item.workflow)
+            ? undefined
+            : current?.version,
+          {
+            ...options.probeOptions,
+            probeReads,
+            offline: options.offline ?? options.probeOptions?.offline,
+            ...(options.wait && current?.state === "succeeded"
+              ? { refresh: true, probePackage: refresh }
+              : {}),
+          },
+        )
+      : [item];
+    return packageStatuses(packages, current)[0];
+  });
   return {
     schema_version: 1,
     repository: {

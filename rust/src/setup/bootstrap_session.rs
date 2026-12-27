@@ -95,6 +95,14 @@ impl Session<'_> {
         if !self.values.contains_key("verified_recovery_change") {
             bail!("no verified configuration change in this setup; CI was not restarted");
         }
+        let latest = self
+            .release_history(&slug, &publisher.workflow, &selection.branch)
+            .await?;
+        if latest.first().is_none_or(|current| {
+            current["databaseId"] != run["databaseId"] || current["conclusion"] != "failure"
+        }) {
+            bail!("The failed bootstrap run was superseded or changed. No jobs were restarted.");
+        }
         let request = serde_json::json!({"repo":slug,"workflow":publisher.workflow,"runId":run["databaseId"],"jobIds":ids,"changes":[{"kind":"setting","changed":true,"verified":true}],"timeout":self.options.wait_timeout.as_millis()});
         let directory = tempfile::tempdir()?;
         let file = directory.path().join("repair.json");

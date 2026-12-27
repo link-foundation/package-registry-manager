@@ -599,6 +599,11 @@ jobs:
           bash scripts/run-with-budget-warning.sh "$TEST_BUDGET_SECONDS" "Test suite"
           cargo test --manifest-path rust/Cargo.toml --all-features --verbose
 
+      - name: Measure links-notation inspection and NuGet proposal
+        run: >-
+          cargo test --manifest-path rust/Cargo.toml --all-features --test unit
+          links_notation_nuget_migration_keeps_pack_guard_fallback_and_id_token -- --nocapture
+
       - name: Run doc tests
         shell: bash
         env:
@@ -630,9 +635,9 @@ jobs:
         # Reserve scarce cross-platform runners for full verification.
         # New commits to an already-ready PR still get the complete matrix.
         os: ${{ fromJSON(github.event.pull_request.draft && '["ubuntu-24.04"]' || '["ubuntu-24.04","macos-26","windows-2025"]') }}
-        node: [24, 26]
+        node: ['^26.14.0']
         include:
-          - { os: ubuntu-24.04, node: 22 }
+          - { os: ubuntu-24.04, node: '26.14.0' }
     steps:
       - uses: actions/checkout@v7
         with:
@@ -640,24 +645,15 @@ jobs:
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: '^26.14.0'
+          node-version: ${{ matrix.node }}
           cache: npm
           cache-dependency-path: js/package-lock.json
 
       - name: Install locked dependencies
         run: npm ci --engine-strict --ignore-scripts --prefix js
 
-      # Install with the toolchain required by browser-commander. Keep testing
-      # the CLI on the older runtimes supported by this project.
-      - name: Select compatibility runtime
-        if: matrix.node != 26
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: ${{ matrix.node }}
-          package-manager-cache: false
-
       - name: Check JavaScript sources
-        if: matrix.os == 'ubuntu-24.04' && matrix.node == 26
+        if: matrix.os == 'ubuntu-24.04' && matrix.node == '^26.14.0'
         run: npm run check --prefix js
 
       - name: Test JavaScript implementation
@@ -669,11 +665,11 @@ jobs:
           npm test --prefix js
 
       - name: Audit JavaScript dependencies
-        if: matrix.os == 'ubuntu-24.04' && matrix.node == 26
+        if: matrix.os == 'ubuntu-24.04' && matrix.node == '^26.14.0'
         run: npm run audit --prefix js
 
       - name: Verify JavaScript package contents
-        if: matrix.os == 'ubuntu-24.04' && matrix.node == 26
+        if: matrix.os == 'ubuntu-24.04' && matrix.node == '^26.14.0'
         run: npm run pack:check --prefix js
 
   # === BROWSER PARITY SMOKE TEST ===

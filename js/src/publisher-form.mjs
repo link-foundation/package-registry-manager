@@ -356,6 +356,7 @@ export async function submitPrefilledSignIn(
     pressKeys,
     click,
     strategyClick,
+    externalPasskey,
     registry,
     route,
     savedLogin,
@@ -364,6 +365,7 @@ export async function submitPrefilledSignIn(
     state = {},
     passkeyWaitMs,
     githubWaitMs,
+    wait = waitForScreenUnlock,
     locked,
     log = () => {},
   } = {},
@@ -387,13 +389,16 @@ export async function submitPrefilledSignIn(
       : undefined);
   while (!signal?.aborted) {
     const started = Date.now();
-    const lockedFor = await waitForScreenUnlock({
+    const lockedFor = await wait({
       signal,
       log,
       locked,
       focus: () => focusApplication({ app, pid }),
     });
     if (lockedFor > 0) {
+      if (state.signInStrategy?.changedAt !== undefined) {
+        state.signInStrategy.changedAt += lockedFor;
+      }
       deadline += lockedFor;
       formDeadline += lockedFor;
       attemptedAutofill = false;
@@ -410,12 +415,13 @@ export async function submitPrefilledSignIn(
           route,
           state: strategyState,
           click: selectStrategy,
+          externalPasskey,
           log,
           signal,
           passkeyWaitMs,
           githubWaitMs,
           waitForUnlock: () =>
-            waitForScreenUnlock({
+            wait({
               signal,
               log,
               focus: () => focusApplication({ app, pid }),
@@ -457,12 +463,12 @@ export async function submitPrefilledSignIn(
         await focusApplication({ app, pid }).catch(() => {});
       }
       // A human needs time to pass the check; do not spend the form grace on it.
-      const spent = Date.now() - started;
-      deadline += spent;
-      formDeadline += spent;
       await delay(Math.min(pollIntervalMs, 250), undefined, { signal }).catch(
         () => {},
       );
+      const spent = Math.max(0, Date.now() - started - lockedFor);
+      deadline += spent;
+      formDeadline += spent;
       continue;
     }
     if (sawChallenge) {
@@ -477,7 +483,7 @@ export async function submitPrefilledSignIn(
       log(
         "  Submitted the prefilled sign-in form; complete passkey or 2FA if prompted.",
       );
-      const twoFactorDeadline = Date.now() + twoFactorGraceMs;
+      let twoFactorDeadline = Date.now() + twoFactorGraceMs;
       for (;;) {
         if (signal?.aborted || state.remembered || state.confirmed) {
           return { ...signIn, strategy: "password" };
@@ -488,6 +494,13 @@ export async function submitPrefilledSignIn(
         await delay(Math.min(pollIntervalMs, 250), undefined, { signal }).catch(
           () => {},
         );
+        twoFactorDeadline +=
+          (await wait({
+            signal,
+            log,
+            locked,
+            focus: () => focusApplication({ app, pid }),
+          })) ?? 0;
         if (signal?.aborted) {
           return { ...signIn, strategy: "password" };
         }
@@ -580,7 +593,7 @@ export async function fillPublisherForm(
 ) {
   const page = session.automation;
   const script = npmPrefillScript(session.plan.trusted_publisher, false);
-  const deadline = Date.now() + (session.options.waitTimeoutMs ?? 10 * 60_000);
+  let deadline = Date.now() + (session.options.waitTimeoutMs ?? 10 * 60_000);
   console.log(
     "  Waiting for the trusted-publisher form; a prefilled sign-in form is submitted automatically.",
   );
@@ -595,6 +608,11 @@ export async function fillPublisherForm(
   const passwordConfirmation = {};
   const signInStrategy = {};
   for (;;) {
+    const paused = (await session.waitForScreenUnlock?.()) ?? 0;
+    deadline += paused;
+    if (signInStrategy.changedAt !== undefined) {
+      signInStrategy.changedAt += paused;
+    }
     await prepareLoginDevice(page, { log: console.log, state: loginDevice });
     const strategy = await activateSignInStrategy(page, {
       registry: session.plan.registry,
@@ -718,6 +736,7 @@ export async function fillPublisherForm(
     }
     if (session.plan.registry === "pypi") {
       for (;;) {
+        deadline += (await session.waitForScreenUnlock?.()) ?? 0;
         const state = await page
           .evaluate(
             publisherConfirmationScript(

@@ -506,6 +506,9 @@ export function planMode(packageInfo) {
 }
 
 function versionPlanMode(packageInfo) {
+  if (packageInfo.version_state === "processing") {
+    return "unknown-version";
+  }
   if (
     packageInfo.version_state === "manifest-version-unknown" &&
     packageInfo.registry_state_reason !==

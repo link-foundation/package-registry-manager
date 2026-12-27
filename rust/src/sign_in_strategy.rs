@@ -125,7 +125,7 @@ impl SignIn {
         if let Some(strategy) = self.choose(&state, Instant::now()) {
             if !self.logged.contains(&strategy) {
                 self.logged.push(strategy);
-                println!("{}", strategy.message());
+                eprintln!("{}", strategy.message());
             }
             let _ = page.click(strategy.selector()).await;
         } else if self.waiting.is_none() && state.form && !self.focused {

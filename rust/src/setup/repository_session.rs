@@ -10,7 +10,7 @@ use crate::repository_identity::{
     npm_publishers, publisher_identities, publisher_matches, repository_slug,
 };
 
-const PYPI_PUBLISHERS_SCRIPT: &str = r##"(() => [...document.querySelectorAll(".table--publisher-list tbody tr")].flatMap(row => {
+pub const PYPI_PUBLISHERS_SCRIPT: &str = r##"(() => [...document.querySelectorAll(".table--publisher-list tbody tr")].flatMap(row => {
   const details = row.querySelector("small");
   const link = details?.querySelector('a[href^="https://github.com/"]');
   const remove = row.querySelector('a[href^="#remove-publisher-"]');
@@ -61,16 +61,28 @@ impl Session<'_> {
                     "https://pypi.org/manage/project/{}/settings/publishing/",
                     crate::registry_state::encode_uri_component(&self.plan.package.name)
                 );
-                self.open(&url, true).await?;
-                prompt("Sign in and show the project's trusted publishers, then press Enter...")?;
-                let rows = self
-                    .automated()
-                    .await?
-                    .evaluate(PYPI_PUBLISHERS_SCRIPT)
-                    .await?;
-                if !rows.is_array() {
-                    bail!("could not read PyPI trusted publishers");
+                if self.options.no_browser {
+                    bail!("PyPI publisher verification requires an automated browser");
                 }
+                let script = format!(
+                    r##"location.href.split("?")[0].split("#")[0] === {} && document.querySelector(".table--publisher-list, #github-publisher-form") ? {PYPI_PUBLISHERS_SCRIPT} : null"##,
+                    serde_json::to_string(&url)?
+                );
+                if let Some(page) = &self.browser {
+                    let rows = page.evaluate(&script).await?;
+                    if rows.is_array() {
+                        return Ok(publisher_identities(&rows));
+                    }
+                }
+                self.open(&url, true).await?;
+                let rows = self
+                    .wait_for_page(
+                        &script,
+                        serde_json::Value::is_array,
+                        "Sign in to view the project's PyPI publishers.",
+                        Some(""),
+                    )
+                    .await?;
                 Ok(publisher_identities(&rows))
             }
         }
@@ -101,15 +113,46 @@ impl Session<'_> {
         }
         let publishers = self.verify_repository_publisher().await?;
         let current = repository_slug(&self.plan.repository).unwrap_or_default();
-        let old: std::collections::BTreeSet<_> = publishers
+        let pkg = &self.plan.package;
+        let former: std::collections::BTreeSet<_> = pkg
+            .repository_mismatches
             .iter()
-            .filter(|publisher| !publisher.repository.eq_ignore_ascii_case(&current))
-            .map(|publisher| publisher.repository.to_lowercase())
+            .filter(|m| {
+                matches!(m.source.as_str(), "registry" | "manifest" | "provenance")
+                    && !m.repository.eq_ignore_ascii_case(&current)
+            })
+            .map(|m| m.repository.to_lowercase())
             .collect();
-        for publisher in publishers
+        if former.len() != 1 {
+            bail!("cannot identify a unique former repository");
+        }
+        let expected = self
+            .plan
+            .oidc_publisher
+            .clone()
+            .ok_or_else(|| anyhow!("missing publisher"))?;
+        let matches = |p: &PublisherIdentity| {
+            former.contains(&p.repository.to_lowercase())
+                && p.workflow.as_ref() == Some(&expected.workflow)
+                && p.environment == expected.environment
+        };
+        let planned: Vec<_> = pkg
+            .configured_publishers
+            .as_ref()
+            .ok_or_else(|| anyhow!("missing planned settings"))?
             .iter()
-            .filter(|publisher| old.contains(&publisher.repository.to_lowercase()))
+            .filter(|p| matches(p))
+            .collect();
+        let live: Vec<_> = publishers.iter().filter(|p| matches(p)).collect();
+        if planned != live
+            || live.len() > 1
+            || live
+                .iter()
+                .any(|item| publishers.iter().filter(|p| p.id == item.id).count() != 1)
         {
+            bail!("publisher settings changed or ambiguous; refresh the repair plan");
+        }
+        for publisher in live {
             let id = publisher
                 .id
                 .as_deref()
@@ -190,6 +233,11 @@ impl Session<'_> {
                     {
                         bail!("PyPI did not remove the old publisher");
                     }
+                    let url = format!(
+                        "https://pypi.org/manage/project/{}/settings/publishing/",
+                        crate::registry_state::encode_uri_component(&self.plan.package.name)
+                    );
+                    self.automated().await?.goto(&url).await?;
                 }
             }
         }
@@ -197,7 +245,7 @@ impl Session<'_> {
             .verify_repository_publisher()
             .await?
             .iter()
-            .any(|publisher| old.contains(&publisher.repository.to_lowercase()))
+            .any(matches)
         {
             bail!("the old repository still has a trusted publisher; release retry stopped");
         }

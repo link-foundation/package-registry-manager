@@ -1,3 +1,4 @@
+import { waitForCompletion } from "./browser-completion.mjs";
 import { selectReleaseRun } from "./release-runs.mjs";
 import { pageFetchScript, readCratesPublishers } from "./crates-api.mjs";
 import {
@@ -137,16 +138,28 @@ export function pypiRemovalScript(id) {
   })()`;
 }
 
+function publishingUrl(session) {
+  return `https://pypi.org/manage/project/${encodeURIComponent(session.plan.package.name)}/settings/publishing/`;
+}
 async function pypiPublishers(session) {
-  const url = `https://pypi.org/manage/project/${encodeURIComponent(session.plan.package.name)}/settings/publishing/`;
-  await session.open(url, true);
-  await session.submitPrefilledSignIn?.({ formGraceMs: 5_000 });
-  await session.prompt(
-    "Sign in and show the project's trusted publishers, then press Enter...",
-  );
-  const rows = await session.automation?.evaluate(PYPI_PUBLISHERS_SCRIPT);
+  const url = publishingUrl(session);
+  const script = `location.href.split("?")[0].split("#")[0] === ${JSON.stringify(url)} && document.querySelector(".table--publisher-list, #github-publisher-form") ? ${PYPI_PUBLISHERS_SCRIPT} : null`;
+  const read = () => session.automation?.evaluate(script);
+  let rows = await read();
   if (!Array.isArray(rows)) {
-    throw new Error("could not read PyPI trusted publishers");
+    await session.open(url, true);
+    if (!session.automation) {
+      throw new Error(
+        "PyPI publisher verification requires an automated browser",
+      );
+    }
+    rows = await waitForCompletion(
+      session,
+      read,
+      Array.isArray,
+      "Sign in to view the project's PyPI publishers.",
+      () => session.submitPrefilledSignIn?.({ formGraceMs: 5000 }),
+    );
   }
   return publisherIdentities(rows);
 }
@@ -191,14 +204,42 @@ async function removeOldPublishers(session) {
   }
   const publishers = await verifyPublisher(session);
   const current = repositorySlug(session.plan.repository).toLowerCase();
-  const old = new Set(
-    publishers
-      .filter((publisher) => publisher.repository.toLowerCase() !== current)
-      .map((publisher) => publisher.repository.toLowerCase()),
+  const pkg = session.plan.package;
+  const former = new Set(
+    (pkg.repository_mismatches ?? [])
+      .filter(({ source }) =>
+        ["registry", "manifest", "provenance"].includes(source),
+      )
+      .map((item) => item.repository.toLowerCase())
+      .filter((name) => name !== current),
   );
-  for (const publisher of publishers.filter((item) =>
-    old.has(item.repository.toLowerCase()),
-  )) {
+  const initial = session.plannedPublishers ?? pkg.configured_publishers;
+  if (former.size !== 1 || !initial) {
+    throw new Error(
+      "cannot identify a unique former repository and planned publisher",
+    );
+  }
+  const expected = session.plan.trusted_publisher;
+  const matches = (item) =>
+    former.has(item.repository.toLowerCase()) &&
+    item.workflow === expected.workflow &&
+    (item.environment ?? null) === (expected.environment ?? null);
+  const planned = initial.filter(matches);
+  const live = publishers.filter(matches);
+  if (
+    planned.length !== live.length ||
+    live.length > 1 ||
+    live.some(
+      (item) =>
+        item.id !== planned[0].id ||
+        publishers.filter((p) => p.id === item.id).length !== 1,
+    )
+  ) {
+    throw new Error(
+      "publisher settings changed or ambiguous; refresh the repair plan",
+    );
+  }
+  for (const publisher of live) {
     if (!publisher.id || !/^[\w-]+$/.test(publisher.id)) {
       throw new Error("the old publisher has no usable registry identifier");
     }
@@ -244,13 +285,10 @@ async function removeOldPublishers(session) {
       if (result.status < 200 || result.status >= 300) {
         throw new Error("PyPI did not remove the old publisher");
       }
+      await session.automation.goto(publishingUrl(session));
     }
   }
-  if (
-    (await verifyPublisher(session)).some((publisher) =>
-      old.has(publisher.repository.toLowerCase()),
-    )
-  ) {
+  if ((await verifyPublisher(session)).some(matches)) {
     throw new Error(
       "the old repository still has a trusted publisher; release retry stopped",
     );

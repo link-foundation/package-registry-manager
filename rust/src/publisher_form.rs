@@ -11,10 +11,17 @@ use std::time::{Duration, Instant};
 /// Page access for deterministic tests and the live automated browser.
 #[allow(async_fn_in_trait)]
 pub trait PublisherPage {
+    /// Pause interaction and restore the owned page after unlock.
+    async fn pause(&self) -> Duration {
+        Duration::ZERO
+    }
     /// Evaluate a script without logging page secrets.
     async fn evaluate(&self, script: &str) -> Result<Value>;
 }
 impl PublisherPage for crate::automation::Automation {
+    async fn pause(&self) -> Duration {
+        ConsoleLock::default().wait(self.focus()).await
+    }
     async fn evaluate(&self, script: &str) -> Result<Value> {
         Self::evaluate(self, script).await
     }
@@ -109,15 +116,17 @@ pub async fn submit_form(
     interval: Duration,
     timeout: Duration,
 ) -> Result<()> {
+    page.pause().await;
     if page.evaluate(&npm_prefill_script(config, true)?).await?["submitted"] != true {
         bail!("the form was not submitted; review the visible browser");
     }
     if !pypi {
         return Ok(());
     }
-    let deadline = Instant::now() + timeout;
+    let mut deadline = Instant::now() + timeout;
     let script = confirmation_script(config, pending)?;
     loop {
+        deadline += page.pause().await;
         if let Ok(state) = page.evaluate(&script).await {
             if let Some(error) = state["error"].as_str().filter(|error| !error.is_empty()) {
                 bail!("PyPI refused the pending publisher: {error}");

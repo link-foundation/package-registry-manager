@@ -106,6 +106,8 @@ test("online inspection follows the canonical redirect and reads npm provenance/
       response(
         url.endsWith("/latest")
           ? {
+              name: inspection.packages[0].name,
+              version: "1.0.0",
               _npmUser: { trustedPublisher: {} },
               dist: {
                 attestations: { url: "https://registry.test/attestations" },
@@ -139,6 +141,7 @@ test("PyPI provenance names its publisher; unavailable configuration never means
           ? evidence.pypi_provenance
           : {
               info: { name: "disk-space-saviour", version: "1" },
+              releases: { 1: [] },
               urls: [{ filename: "tool.whl" }],
             },
       ),
@@ -166,7 +169,7 @@ test("crates.io uses latest-version provenance and reads configured publishers i
               ],
             }
           : {
-              crate: { max_version: "2" },
+              crate: { name: "tool", max_version: "2" },
               versions: [
                 { num: "2", trustpub_data: null },
                 { num: "1", trustpub_data: { repository: old } },
@@ -213,6 +216,7 @@ function sessionWith(publishers) {
   }));
   const commands = [];
   const plan = buildPlans(fixture)[0];
+  plan.package.configured_publishers = publisherIdentities(stored);
   return {
     plan,
     options: { yes: true },
@@ -458,6 +462,7 @@ test("workflow overrides verify configured npm publishers across a batch (#127)"
         : `type: github\nid: new-id\nfile: release.yml\nrepository: ${current}\npermissions: publish, stage publish`,
     fetch: async (url) =>
       response({
+        name: url.includes("token-first") ? "token-first" : pkg.name,
         version: pkg.version,
         _npmUser: url.includes("token-first") ? {} : { trustedPublisher: {} },
       }),
@@ -491,7 +496,11 @@ test("workflow overrides verify configured npm publishers across a batch (#127)"
             permissions: ["createPackage"],
           }),
     fetch: async () =>
-      response({ version: pkg.version, _npmUser: { trustedPublisher: {} } }),
+      response({
+        name: pkg.name,
+        version: pkg.version,
+        _npmUser: { trustedPublisher: {} },
+      }),
   });
   assert.equal(direct.packages[0].publisher_settings_verified, true);
   assert.equal(buildPlans(direct)[0].mode, "complete");
@@ -509,7 +518,11 @@ test("unknown npm settings preserve verified trust and foreign ownership blocks 
   const result = await probeRegistryState(input, {
     runIdentity: async () => undefined,
     fetch: async () =>
-      response({ version: item.version, _npmUser: { trustedPublisher: {} } }),
+      response({
+        name: item.name,
+        version: item.version,
+        _npmUser: { trustedPublisher: {} },
+      }),
   });
   assert.equal(result.packages[0].publisher_settings_verified, undefined);
   assert.equal(buildPlans(result)[0].mode, "complete");
@@ -538,8 +551,8 @@ test("configured crates publisher is independent of the latest token release", a
       readCratesPublishers: async () => settings,
       fetch: async () =>
         response({
-          version: { num: "1.0.0" },
-          crate: { max_version: "1.0.0" },
+          version: { crate: input.packages[0].name, num: "1.0.0" },
+          crate: { name: input.packages[0].name, max_version: "1.0.0" },
           versions: [{ num: "1.0.0" }],
         }),
     });
@@ -567,7 +580,11 @@ test("repeat probes share registry, GitHub and npm trust reads while malformed o
   const checked = await probeRegistryState(input, {
     fetch: async (url) => {
       calls.push(url);
-      return response({ version: "1.0.0", _npmUser: { trustedPublisher: {} } });
+      return response({
+        name: input.packages[0].name,
+        version: "1.0.0",
+        _npmUser: { trustedPublisher: {} },
+      });
     },
     runIdentity: async (program) => {
       calls.push(program);
@@ -630,7 +647,7 @@ const handle=setInterval(()=>{
     item.trusted_publishing = false;
     const options = {
       receiptDirectory: root,
-      fetch: async () => response({ version: item.version }),
+      fetch: async () => response({ name: item.name, version: item.version }),
     };
     const session = publisherSession(
       { "verify-publishers": true, registry: ["npm"] },
@@ -698,3 +715,81 @@ test("repair cannot remove a publisher using a stage-only replacement", async ()
   );
   assert.ok(!session.conditions.has("repository-publisher-verified"));
 });
+
+test("automatic transfer cleanup preserves unrelated publishers and stops on changed IDs", async () => {
+  const extra = {
+    ...evidence.publishers[0],
+    repository: "acme/release-tools",
+    id: "extra",
+  };
+  for (const changed of [false, true]) {
+    const session = sessionWith([...evidence.publishers, extra]);
+    const planned = session.plan.package.configured_publishers;
+    if (changed) {
+      planned[0].id = "different";
+    }
+    await runRepositoryRepair(session, { id: "verify-repository-publisher" });
+    const cleanup = runRepositoryRepair(session, {
+      id: "remove-old-publisher",
+    });
+    if (changed) {
+      await assert.rejects(cleanup);
+    } else {
+      await cleanup;
+    }
+    assert.deepEqual(
+      session.commands
+        .filter((args) => args.includes("revoke"))
+        .map((args) => args.at(-2)),
+      changed ? [] : ["old-id"],
+    );
+  }
+});
+
+for (const registry of ["pypi", "crates-io"]) {
+  test(`${registry} transfer cleanup preserves concurrent additions and checks the planned ID`, async () => {
+    for (const changed of [false, true]) {
+      const session = sessionWith(evidence.publishers);
+      session.plan = structuredClone(session.plan);
+      session.plan.registry = registry;
+      session.plan.package.registry = registry;
+      let rows = structuredClone(evidence.publishers);
+      const removed = [];
+      const page = {
+        goto: async () => {},
+        evaluate: async (script) => {
+          if (script.includes('"DELETE"') || script.includes("publisher_id")) {
+            const id = rows.find((row) => script.includes(row.id))?.id;
+            removed.push(id);
+            rows = rows.filter((row) => row.id !== id);
+            return { status: 204 };
+          }
+          return registry === "pypi"
+            ? rows
+            : { status: 200, body: { github_configs: rows } };
+        },
+      };
+      session.automatedPage = async () => page;
+      session.automation = page;
+      await runRepositoryRepair(session, { id: "verify-repository-publisher" });
+      rows.push({
+        ...rows[0],
+        repository: "acme/release-tools",
+        id: "another",
+      });
+      if (changed) {
+        rows[0].id = "changed";
+      }
+      const cleanup = runRepositoryRepair(session, {
+        id: "remove-old-publisher",
+      });
+      if (changed) {
+        await assert.rejects(cleanup, /changed or ambiguous/);
+      } else {
+        await cleanup;
+      }
+      assert.deepEqual(removed, changed ? [] : ["old-id"]);
+      assert.ok(rows.some((row) => row.id === "another"));
+    }
+  });
+}

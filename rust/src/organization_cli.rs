@@ -117,14 +117,15 @@ pub async fn run(args: &Args) -> Result<()> {
         &GhManager,
         args.org.as_deref(),
         args.user.as_deref(),
-        args.offline,
+        args.offline || matches!(args.command, Commands::Status(_)),
         &client,
         args.verbose,
         args.rotate_token.is_some() || args.migrate,
         args.scan_checkpoint.as_deref(),
         true,
         |item, findings, _, _| {
-            if matches!(args.command, Commands::Inspect)
+            if !args.verify_publishers
+                && matches!(args.command, Commands::Inspect)
                 && matches!(args.format, OutputFormat::Text)
             {
                 let report = ScanReport {
@@ -141,18 +142,62 @@ pub async fn run(args: &Args) -> Result<()> {
         },
     )
     .await?;
-    if args.verify_publishers {
-        let browser = package_registry_manager::browser_options::BrowserOptions {
-            keep_open: args.keep_browser_open,
-            ..Default::default()
-        };
-        let profile = package_registry_manager::profile::default_browser_profile_for_channel(
-            &browser.channel,
-        )?;
+    if !args.offline && matches!(args.command, Commands::Inspect) {
+        for repo in &scan.report.repositories {
+            let Some(inspection) = &repo.inspection else {
+                continue;
+            };
+            let failed = scan
+                .report
+                .findings
+                .iter()
+                .filter(|f| f["repository"] == repo.repository)
+                .filter_map(|f| f["evidence"]["runId"].as_u64())
+                .collect();
+            let evidence = Box::pin(crate::branch_audit::audit(
+                inspection,
+                repo.default_branch.as_deref(),
+                vec![],
+                failed,
+            ))
+            .await;
+            if let Some(summary) = evidence["summary"].as_str() {
+                if !args.verify_publishers && matches!(args.format, OutputFormat::Text) {
+                    write_stdout(&format!("{}\t-\t-\t{summary}\n", repo.repository))?;
+                }
+                scan.report.findings.push(serde_json::json!({"type":"branch-protection","repository":repo.repository,"evidence":evidence}));
+            }
+        }
+    }
+    if let Commands::Status(options) = &args.command {
+        // Account discovery has already resolved the canonical repository.
+        // Probe the requested packages only and leave all release reads to status.
         for repo in &mut scan.report.repositories {
             if let Some(inspection) = &mut repo.inspection {
+                options.select(inspection, args.container.tag.as_deref());
+                if !(args.offline
+                    || args.verify_publishers && inspection.repository.root.starts_with("https://"))
+                {
+                    *inspection = client.probe_known_repository(inspection).await;
+                }
+            }
+        }
+    }
+    if args.verify_publishers {
+        let (browser, profile) = super::verification_browser(args)?;
+        let mut live_settings = super::LiveSettings::new();
+        scan.report.findings.retain(|f| f.get("package").is_none());
+        for (index, repo) in scan.report.repositories.iter_mut().enumerate() {
+            if let Some(inspection) = &mut repo.inspection {
+                if inspection.repository.root.starts_with("https://") {
+                    let root = scan.workspace.path().join(index.to_string());
+                    std::fs::create_dir_all(&root)?;
+                    inspection.repository.root = root.to_string_lossy().into_owned();
+                    *inspection = client.probe_known_repository(inspection).await;
+                }
                 let (registries, package) = args.command.verification_scope();
                 super::verify_publishers(
+                    &mut live_settings,
                     inspection,
                     &browser,
                     &profile,
@@ -161,7 +206,25 @@ pub async fn run(args: &Args) -> Result<()> {
                     package,
                 )
                 .await?;
+                if matches!(args.command, Commands::Status(_)) {
+                    Box::pin(super::status::web::verify(
+                        inspection,
+                        &browser,
+                        &profile,
+                        args.verbose,
+                    ))
+                    .await;
+                }
+                scan.report
+                    .findings
+                    .extend(package_registry_manager::organization_scan::findings(
+                        inspection,
+                    ));
             }
+        }
+        if matches!(args.command, Commands::Inspect) && matches!(args.format, OutputFormat::Text) {
+            let rendered = scan.report.render();
+            write_stdout(rendered.split_once('\n').map_or("", |(_, rows)| rows))?;
         }
     }
     if let Some(days) = args.token_expiry_days {
@@ -186,6 +249,40 @@ pub async fn run(args: &Args) -> Result<()> {
             write_stdout(rendered.split_once('\n').map_or("", |(_, rows)| rows))?;
         }
         scan.report.findings.extend(findings);
+    }
+    if let Commands::Status(options) = &args.command {
+        use serde_json::json;
+        let mut reports = Vec::new();
+        let mut errors = Vec::new();
+        let mut packages = Vec::new();
+        for repo in &scan.report.repositories {
+            if repo.error.is_some()
+                || !repo.errors.is_empty()
+                || repo.inspection.is_none()
+                || repo.status == Some(ScanStatus::Incomplete)
+            {
+                errors.push(
+                    json!({"repository":repo.repository,"error":repo.error,"details":repo.errors}),
+                );
+            }
+            if let Some(inspection) = &repo.inspection {
+                let mut report = Box::pin(options.report(
+                    args,
+                    inspection,
+                    repo.default_branch.as_deref(),
+                    &client,
+                ))
+                .await?;
+                report["repository"]["root"] =
+                    json!(format!("https://github.com/{}", repo.repository));
+                packages.extend(report["packages"].as_array().into_iter().flatten().cloned());
+                reports.push(report);
+            }
+        }
+        let mut output = json!({"schema_version":1,"account":scan.report.github_owner,"repositories":reports,"errors":errors});
+        super::status::summarize(&mut output, &packages, !errors.is_empty());
+        output["summary"]["repositories"] = json!(reports.len());
+        return options.output(&output, args.format);
     }
     if matches!(args.command, Commands::Inspect) {
         scan.report.public_paths();
@@ -263,7 +360,7 @@ pub async fn run(args: &Args) -> Result<()> {
                 publisher,
             )
         }
-        Commands::Inspect => unreachable!(),
+        Commands::Inspect | Commands::Status(_) => unreachable!(),
     };
     let environment = probe_environment(
         args.offline,
@@ -417,9 +514,7 @@ pub async fn run(args: &Args) -> Result<()> {
         open_with,
         sign_out,
         browser,
-        browser_channel,
         browser_executable,
-        browser_profile,
         browser_import,
         browser_import_scope,
         browser_attach,
@@ -444,7 +539,7 @@ pub async fn run(args: &Args) -> Result<()> {
             return Ok(());
         }
         let mut browser_options = parse_browser_options(&BrowserArgs {
-            channel: browser_channel.clone(),
+            channel: args.browser_channel.clone(),
             executable: browser_executable.clone(),
             import: browser_import
                 .clone()
@@ -453,10 +548,10 @@ pub async fn run(args: &Args) -> Result<()> {
             attach: browser_attach.clone(),
             preferences: browser_pref.clone(),
             restrictions: browser_restriction.clone(),
-            profile_given: browser_profile.is_some(),
+            profile_given: args.browser_profile.is_some(),
         })?;
         browser_options.keep_open = args.keep_browser_open;
-        let profile = match browser_profile {
+        let profile = match &args.browser_profile {
             Some(profile) => std::path::absolute(profile)?,
             None => package_registry_manager::profile::default_browser_profile_for_channel(
                 &browser_options.channel,

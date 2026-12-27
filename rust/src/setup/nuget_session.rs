@@ -18,23 +18,14 @@ fn script(expected: &Value, create: bool) -> String {
 #[allow(clippy::future_not_send)]
 impl Session<'_> {
     async fn inspect_nuget(&mut self, expected: &Value) -> Result<Value> {
-        let deadline = tokio::time::Instant::now() + self.options.wait_timeout;
-        let interval = self.options.poll_interval;
-        let page = self.visible_automated().await?;
-        page.goto(URL).await?;
-        loop {
-            let snapshot = page.evaluate(&script(expected, false)).await?;
-            if snapshot["ready"] == true
-                || snapshot["username"].is_null()
-                || !snapshot["error"].is_null()
-            {
-                return Ok(snapshot);
-            }
-            if tokio::time::Instant::now() >= deadline {
-                bail!("NuGet policy page did not become ready");
-            }
-            tokio::time::sleep(interval).await;
-        }
+        self.visible_automated().await?.goto(URL).await?;
+        self.wait_for_page(
+            &script(expected, false),
+            |s| s["ready"] == true || s["username"].is_null() || !s["error"].is_null(),
+            "Waiting for the NuGet policy page.",
+            None,
+        )
+        .await
     }
 
     async fn reuse_nuget_sign_in(&mut self, expected: &Value) -> Result<Value> {
@@ -171,23 +162,28 @@ impl Session<'_> {
         {
             snapshot = self.reuse_nuget_sign_in(&expected).await?;
         }
-        let deadline = tokio::time::Instant::now() + self.options.wait_timeout;
-        while snapshot["ready"] != true
+        if snapshot["username"].is_null() {
+            let route = config["nuget"]["sign_in_route"].as_str().unwrap_or("work");
+            snapshot = self
+                .wait_for_page(
+                    &script(&expected, false),
+                    |s| {
+                        !s["error"].is_null()
+                            || s["username"].as_str().is_some_and(|u| {
+                                !u.eq_ignore_ascii_case(account) || s["ready"] == true
+                            })
+                    },
+                    "Complete NuGet sign-in in the browser.",
+                    Some(route),
+                )
+                .await?;
+        }
+        if snapshot["ready"] != true
             || !snapshot["username"]
                 .as_str()
-                .is_some_and(|v| v.eq_ignore_ascii_case(account))
+                .is_some_and(|u| u.eq_ignore_ascii_case(account))
         {
-            if snapshot["username"].as_str().is_some() {
-                bail!("signed-in NuGet profile differs from the configured identity; policy was not changed");
-            }
-            if self.options.yes {
-                bail!("NuGet sign-in requires interaction; local session reuse did not verify the configured identity");
-            }
-            prompt("Sign in with the configured NuGet profile; complete password, 2FA or platform passkey authentication, then press Enter...")?;
-            if tokio::time::Instant::now() >= deadline {
-                bail!("NuGet authentication remains unverified");
-            }
-            snapshot = self.inspect_nuget(&expected).await?;
+            bail!("signed-in NuGet profile differs from the configured identity; policy was not changed");
         }
         let policies = snapshot["policies"]
             .as_array()
@@ -198,6 +194,9 @@ impl Session<'_> {
             state["status"].as_str(),
             Some("missing-or-mismatched" | "scope-mismatch" | "shadowed")
         ) {
+            crate::session_lock::ConsoleLock::default()
+                .wait(self.automated().await?.focus())
+                .await;
             let submitted = self
                 .automated()
                 .await?
@@ -206,22 +205,16 @@ impl Session<'_> {
             if submitted["submitted"] != true || !submitted["error"].is_null() {
                 bail!("NuGet policy was not saved: {}", submitted["error"]);
             }
-            loop {
-                tokio::time::sleep(self.options.poll_interval).await;
-                let pending = self
-                    .automated()
-                    .await?
-                    .evaluate(&script(&expected, false))
-                    .await?;
-                if !pending["error"].is_null() {
-                    bail!("NuGet policy save failed: {}", pending["error"]);
-                }
-                if pending["pending"] != true {
-                    break;
-                }
-                if tokio::time::Instant::now() >= deadline {
-                    bail!("NuGet policy save remains pending");
-                }
+            let pending = self
+                .wait_for_page(
+                    &script(&expected, false),
+                    |s| !s["error"].is_null() || s["pending"] != true,
+                    "Waiting for NuGet policy confirmation.",
+                    None,
+                )
+                .await?;
+            if !pending["error"].is_null() {
+                bail!("NuGet policy save failed: {}", pending["error"]);
             }
             snapshot = self.inspect_nuget(&expected).await?;
             policy_changed = true;

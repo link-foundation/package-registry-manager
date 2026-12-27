@@ -76,7 +76,7 @@ export class SetupBrowserSession {
       );
       if (result.imported > 0) {
         this.importedIdentityProviderCookies = true;
-        console.log(
+        console.error(
           `  Imported ${result.imported} ${result.domains.join(" / ")} sign-in cookies from ${result.source.browser}.`,
         );
       }
@@ -103,7 +103,7 @@ export class SetupBrowserSession {
       savedLogin: await this.savedLogin(),
       app: browserApplication(this.options.browserOptions?.channel),
       pid: this.automation.pid?.(),
-      log: this.options.log ?? console.log,
+      log: this.options.log ?? console.error,
       ...options,
     });
   }
@@ -158,7 +158,7 @@ export class SetupBrowserSession {
     const { waitForScreenUnlock } = await import("./session-lock.mjs");
     return waitForScreenUnlock({
       focus: () => this.activateBrowser(),
-      log: this.options.log ?? console.log,
+      log: this.options.log ?? console.error,
       ...options,
     });
   }
@@ -178,14 +178,16 @@ export class SetupBrowserSession {
     });
   }
 
-  async open(url, automate = false) {
+  async open(url, automate = false, { reuse = false } = {}) {
     if (this.options.noBrowser) {
       console.log(`Open ${url}`);
       return;
     }
     if (!automate && this.options.browser !== "automated") {
       const app = this.options.openWith;
-      console.log(`Opening ${url} in ${app ?? this.defaultBrowserLabel()}`);
+      console.error(
+        `Opening browser page in ${app ?? this.defaultBrowserLabel()}`,
+      );
       try {
         if (app) {
           const { program, args } = openWithCommand(url, app);
@@ -193,9 +195,9 @@ export class SetupBrowserSession {
         } else {
           await openInUserBrowser(url);
         }
-      } catch (error) {
+      } catch {
         console.error(
-          `warning: could not open ${app ?? "your default browser"} (${error.message}); open the URL yourself`,
+          `warning: could not open ${app ?? "your default browser"}`,
         );
       }
       return;
@@ -203,7 +205,9 @@ export class SetupBrowserSession {
     const page = await this.visiblePage();
     try {
       if (this.options.publisherAudit || this.plan.registry === "npm") {
-        await page.selectOrigin?.(url);
+        if (!reuse) {
+          await page.selectOrigin?.(url);
+        }
         await page.focus?.();
       }
       await page.goto(url);

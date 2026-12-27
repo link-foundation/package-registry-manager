@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 
@@ -30,7 +31,20 @@ export async function cachedPageResult(
   if (!file || !key) {
     return load();
   }
-  const cache = await readCache(file);
+  key = createHash("sha256").update(key).digest("hex");
+  const previous = (await readCache(file)) ?? {};
+  const cache = Object.fromEntries(
+    Object.entries(previous)
+      .filter(
+        ([id, item]) =>
+          /^[a-f0-9]{64}$/.test(id) && item?.at <= now && now - item.at < ttlMs,
+      )
+      .sort((a, b) => b[1].at - a[1].at)
+      .slice(0, 127),
+  );
+  if (Object.keys(previous).length !== Object.keys(cache).length) {
+    await writeFile(file, JSON.stringify(cache), { mode: 0o600 });
+  }
   const hit = cache[key];
   if (hit && now - hit.at < ttlMs && (await exists(hit.file))) {
     return hit.file;

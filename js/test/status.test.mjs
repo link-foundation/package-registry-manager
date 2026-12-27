@@ -466,7 +466,7 @@ for (const [reason, result, runId] of [
       runId,
       capture: async () => result,
     });
-    assert.equal(status.state, "missing");
+    assert.equal(status.state, result.code ? "unavailable" : "missing");
     assert.equal(status.run, null);
     assert.deepEqual(status.jobs, []);
     assert.equal(status.publish_failure, false);
@@ -477,3 +477,142 @@ for (const [reason, result, runId] of [
     }
   });
 }
+
+test("empty strict status exits unsuccessfully", async () => {
+  await assert.rejects(
+    execute(process.execPath, [
+      cli,
+      "status",
+      "--repository",
+      fixture,
+      "--offline",
+      "--no-release",
+      "--registry",
+      "chrome-web-store",
+      "--require-published",
+      "--format",
+      "json",
+    ]),
+    (e) => e.code === 1 && JSON.parse(e.stdout).summary.ok === false,
+  );
+  assert.equal(summarizeReports([]).ok, false);
+});
+
+test("permission denied stops waiting and explicit runs skip branch discovery", async () => {
+  let calls = 0;
+  const status = await waitForReleaseStatus({
+    slug: "a/b",
+    workflow: "release.yml",
+    runId: 123,
+    timeoutMs: 20,
+    intervalMs: 1,
+    capture: async () => {
+      calls++;
+      return { code: 1, stderr: "permission denied" };
+    },
+  });
+  assert.equal(calls, 1);
+  assert.equal(status.state, "unavailable");
+  assert.match(status.error, /permission denied/);
+});
+
+test("Go tag expectations preserve canonical positive evidence", async () => {
+  const [result] = await addExpectedVersions(
+    [
+      {
+        registry: "go-modules",
+        name: "example.org/demo",
+        version: "v1.2.3-beta.1",
+        publishable: true,
+        manifest_version_exists: true,
+      },
+    ],
+    "1.2.3-beta.1",
+    { probePackage: async () => assert.fail() },
+  );
+  assert.equal(result.expected_version_exists, true);
+});
+
+test("provider contract separates publication and readiness", async () => {
+  const { default: contract } = await import(
+    "../../tests/fixtures/status-contract.json",
+    { with: { type: "json" } }
+  );
+  const rows = Object.entries(contract).flatMap(([group, providers]) =>
+    providers.map((registry) => ({
+      group,
+      registry,
+      name: "demo",
+      version: "1.0.0",
+      manifest: "manifest",
+      publishable: true,
+      expected_version_exists: true,
+    })),
+  );
+  assert.equal(rows.length, 18);
+  for (const row of packageStatuses(rows)) {
+    assert.equal(row.capabilities.publisher_settings, row.group === "settings");
+    assert.equal(row.capabilities.publication === "tag", row.group === "tag");
+    assert.equal(row.state, "published");
+    assert.notEqual(row.readiness.state, "verified");
+  }
+});
+
+test("a successful wait refreshes duplicate negatives and drops inaccessible evidence", async () => {
+  const { buildStatusReport } = await import("../src/status.mjs");
+  const pkg = {
+    registry: "npm",
+    name: "demo",
+    workflow: "release.yml",
+    publishable: true,
+    version: "1.0.0",
+    manifest_version_exists: false,
+    exists_on_registry: false,
+  };
+  const inspection = { repository: { root: "." }, packages: [pkg, { ...pkg }] };
+  for (const found of [true, undefined]) {
+    let calls = 0;
+    const report = await buildStatusReport(inspection, {
+      wait: true,
+      expectedVersions: true,
+      release: { state: "succeeded", workflow: "release.yml" },
+      probeOptions: {
+        sleep: async () => {},
+        probePackage: async () =>
+          ++calls === 1
+            ? { exists: false }
+            : { exists: found, manifest_version_exists: found },
+      },
+    });
+    assert.equal(calls, 2);
+    for (const item of report.packages) {
+      assert.equal(item.state, found ? "published" : "unknown");
+      assert.equal(item.manifest_version_exists, found);
+      assert.equal(item.exists_on_registry, found);
+    }
+  }
+});
+
+test("release tag refresh limits concurrent work per registry and preserves manifest order", async () => {
+  const packages = Array.from({ length: 12 }, (_, i) => ({
+    name: `pkg-${i}`,
+    registry: "npm",
+    version: "1.0.0",
+    publishable: true,
+  }));
+  let active = 0;
+  let peak = 0;
+  const result = await addExpectedVersions(packages, "1.1.0", {
+    probePackage: async () => {
+      peak = Math.max(peak, ++active);
+      await Promise.resolve();
+      active--;
+      return { manifest_version_exists: true };
+    },
+  });
+  assert.ok(peak > 0 && peak <= 4, String(peak));
+  assert.deepEqual(
+    result.map((p) => p.name),
+    packages.map((p) => p.name),
+  );
+});

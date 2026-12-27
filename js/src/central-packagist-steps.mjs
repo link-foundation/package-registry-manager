@@ -1,3 +1,4 @@
+import { waitForCompletion } from "./browser-completion.mjs";
 import {
   ensurePackagistPackage,
   ensurePackagistHook,
@@ -179,10 +180,12 @@ async function ensureCentralPair(session, step) {
     true,
   );
   await page.goto(step.url);
-  await session.prompt(
-    "Generate the user token in this browser and leave its username and password dialog open, then press Enter (never paste the values)...",
+  const pair = await waitForCompletion(
+    session,
+    () => page.evaluate(READ_CENTRAL_PAIR),
+    (p) => p?.username && p?.password,
+    "Generate the Central user token and leave its dialog open. Never paste credentials.",
   );
-  const pair = await page.evaluate(READ_CENTRAL_PAIR);
   if (!pair?.username || !pair?.password) {
     return {
       status: "manual-prerequisite",

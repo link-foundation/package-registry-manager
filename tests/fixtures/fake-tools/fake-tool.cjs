@@ -27,6 +27,17 @@ const state = process.env.FAKE_STATE;
 const log = (entry) =>
   fs.appendFileSync(state + "/log.jsonl", JSON.stringify(entry) + "\n");
 const flag = (name) => fs.existsSync(state + "/" + name);
+// The real command stays alive until the browser acknowledges the link.
+function waitForBrowser(marker) {
+  if (!process.env.FAKE_WAIT_FOR_BROWSER) return;
+  const timer = setInterval(() => {
+    if (flag(marker)) {
+      clearInterval(timer);
+      clearTimeout(deadline);
+    }
+  }, 50);
+  const deadline = setTimeout(() => process.exit(1), 30000);
+}
 const set = (name, on) =>
   on
     ? fs.writeFileSync(state + "/" + name, "")
@@ -63,7 +74,7 @@ if (process.env.FAKE_TRANSFER && ((tool === "npm" && args[0] === "trust") || (to
   }
   for (const [id, repository, file] of [
     ...(!flag("old-revoked") ? [["old-id", "old/pipeline-app", "release.yml"]] : []),
-    ...(flag("trusted") ? [["new-id", "acme/pipeline-app", "release.yml"], ["other-id", "acme/pipeline-app", "other.yml"]] : []),
+    ...(flag("trusted") ? [["new-id", "acme/pipeline-app", "release.yml"], ["other-id", "acme/release-tools", "release.yml"]] : []),
   ]) console.log(`type: github\nid: ${id}\nrepository: ${repository}\nfile: ${file}\npermissions: publish\n`);
   process.exit(0);
 }
@@ -98,6 +109,7 @@ if (tool === "npm") {
       setTimeout(() => process.exit(1), 60000);
       return;
     }
+    waitForBrowser("browser-login");
     set("session", true);
   }
   if (args[0] === "logout") set("session", false);
@@ -176,8 +188,13 @@ if (tool === "npm") {
         : process.env.FAKE_BIN_SILENT
           ? ""
           : `console.log(${JSON.stringify(manifest.version)});`;
+      const target = path.join(root, manifest.bin[name]);
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      if (process.platform === "win32")
+        fs.writeFileSync(path.join(bin, name + ".cmd"), "../" + manifest.name + "/" + manifest.bin[name]);
+      else fs.symlinkSync(target, path.join(bin, name));
       fs.writeFileSync(
-        path.join(bin, name),
+        target,
         `#!${process.execPath}\n${body}\n`,
         { mode: 0o755 },
       );
@@ -217,6 +234,7 @@ if (tool === "npx" && args.includes("trust")) {
   }
   console.log("Authenticate your account at:");
   console.log(process.env.FAKE_NPM_APPROVAL_URL || "https://www.npmjs.com/auth/cli/fake-trust");
+  waitForBrowser("browser-approval");
   if (command.includes("trust github")) {
     if (process.env.FAKE_TRUST_GITHUB === "fail") process.exit(1);
     set("trusted", true);
@@ -231,6 +249,8 @@ if (tool === "npx" && args.includes("trust")) {
   else console.log("No trust configurations found for package (pipeline-app)");
 }
 if (tool === "git") {
+  // Dedicated browser smoke profiles live outside the fixture repository.
+  if (command === "rev-parse --show-toplevel") process.exit(128);
   if (process.env.FAKE_TRANSFER_METADATA) {
     if (args[0] === "remote") console.log("https://github.com/acme/pipeline-app.git");
     if (args[0] === "fetch") fs.writeFileSync(state + "/fetched-ref", args[2]);

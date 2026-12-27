@@ -94,6 +94,24 @@ export async function writeTtyShim() {
   return { directory, shim };
 }
 
+// Keep an unfinished token until the next chunk so a split URL cannot leak.
+export function terminalWriter(write, redact) {
+  let pending = "";
+  return (chunk) => {
+    if (!redact) {
+      write(chunk);
+      return;
+    }
+    const text = pending + chunk;
+    let end = text.length;
+    while (chunk && end && !/\s/.test(text[end - 1])) {
+      end--;
+    }
+    pending = text.slice(end);
+    write(text.slice(0, end).replace(/https?:\/\/\S+/gi, "[link hidden]"));
+  };
+}
+
 /**
  * Runs an exact argument vector with the terminal's stdin and stderr, while
  * mirroring and capturing stdout. stdin stays a real terminal so masked
@@ -161,13 +179,21 @@ export function runInteractive(command, options) {
             openings.catch(() => {});
           }, stop)
         : null;
+    const output = terminalWriter(
+      (text) => process.stdout.write(text),
+      options.watchApproval,
+    );
+    const diagnostic = terminalWriter(
+      (text) => process.stderr.write(text),
+      options.watchApproval,
+    );
     let stdout = "";
     child.stdout.setEncoding("utf8");
     child.stdout.on("data", (chunk) => {
       const start = stdout.length > 256 ? stdout.length - 256 : 0;
       stdout += chunk;
       if (options.mirror !== false) {
-        process.stdout.write(chunk);
+        output(chunk);
       }
       if (
         options.trustCreate &&
@@ -184,13 +210,15 @@ export function runInteractive(command, options) {
     if (options.watchStderr) {
       child.stderr.setEncoding("utf8");
       child.stderr.on("data", (chunk) => {
-        process.stderr.write(chunk);
+        diagnostic(chunk);
         errors = `${errors}${chunk}`.slice(-4096);
         approvalExpired ||= EXPIRED_APPROVAL.test(errors.replace(ANSI, ""));
       });
     }
     child.on("error", reject);
     child.on("close", async (code) => {
+      output("");
+      diagnostic("");
       exited = true;
       cancelLink();
       scan?.("\n");

@@ -76,6 +76,7 @@ export async function accountCommand(command, options, outputPlans) {
     }
   }
   const scanOptions = {
+    inspectProtection: command === "inspect",
     statusOnly: command === "status",
     ...options,
     scanProgress: options.scanProgress ?? console.error,
@@ -124,6 +125,7 @@ export async function accountCommand(command, options, outputPlans) {
         }
         const report = await workflowReport(item.inspection, {
           ...options,
+          github,
           branch: item.default_branch,
         });
         report.repository.root = `https://github.com/${item.repository}`;
@@ -136,7 +138,12 @@ export async function accountCommand(command, options, outputPlans) {
       }
       const summary = summarizeReports(reports);
       const readiness = summarizeReadiness(reports.flatMap((r) => r.packages));
-      if (scan.repositories.some((item) => item.error)) {
+      if (
+        scan.repositories.some(
+          (item) => item.error || !item.inspection || item.errors?.length,
+        )
+      ) {
+        summary.ok = false;
         readiness.ok = false;
       }
       if (options.requireReady && !readiness.ok) {

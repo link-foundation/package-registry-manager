@@ -197,6 +197,7 @@ async function fixture(options = {}) {
       repository: directory,
       yes: true,
       github,
+      waitTimeoutMs: options.missingAccount ? 0 : 600000,
       sleep: async () => {},
       execFile: async (program, args, { cwd }) => {
         assert.equal(program, "composer");
@@ -415,7 +416,7 @@ for (const [runtime, engine, verification] of [
         (await engine.acquirePackagistCredential(f.session)).status,
         "authentication-required",
       );
-      assert.deepEqual(f.logs, ["user-presence"]);
+      assert.deepEqual(f.logs, []);
     } finally {
       await f.cleanup();
     }

@@ -90,7 +90,7 @@ test("prints the package version", async () => {
 });
 
 test("unsupported Node versions fail before loading dependencies (#48)", async () => {
-  for (const version of ["20.19.4", "22.11.0"]) {
+  for (const version of ["20.19.4", "22.11.0", "26.13.9"]) {
     await assert.rejects(
       executeNode([
         "--input-type=module",
@@ -102,7 +102,7 @@ test("unsupported Node versions fail before loading dependencies (#48)", async (
         assert.equal(error.stdout, "");
         assert.equal(
           error.stderr,
-          `package-registry-manager needs Node.js 22.12 or newer (found ${version})\n`,
+          `package-registry-manager needs Node.js 26.14 or newer (found ${version})\n`,
         );
         return true;
       },
@@ -399,4 +399,22 @@ test("setup --all keeps each checkout's package and working directory", async (t
     ]),
     names.map((name) => [name, name]),
   );
+});
+
+test("migration validates canonical registry aliases before planning", async () => {
+  for (const registry of ["Cargo", "crates.io", "PYTHON"]) {
+    const { stdout } = await executeNode([
+      cli,
+      "setup",
+      "--offline",
+      "--repository",
+      fixture,
+      "--registry",
+      registry,
+      "--migrate",
+      "--all",
+      "--dry-run",
+    ]);
+    assert.match(stdout, /acme-widgets/);
+  }
 });

@@ -135,20 +135,74 @@ const PRESS = {
 })()`,
 };
 
-/** Runs one script in the tab whose URL starts with `prefix`. */
-export function tabScript(app, prefix, script) {
-  return [
-    `tell application ${appleScriptText(app)}`,
-    "  set targetTab to missing value",
-    "  repeat with theWindow in windows",
-    "    repeat with theTab in tabs of theWindow",
-    `      if URL of theTab starts with ${appleScriptText(prefix)} then set targetTab to theTab`,
-    "    end repeat",
-    "  end repeat",
-    `  if targetTab is missing value then return ${appleScriptText(NO_TAB)}`,
-    `  return execute targetTab javascript ${appleScriptText(script)}`,
-    "end tell",
-  ].join("\n");
+function ownedTab(app, id, action) {
+  if (!scriptableBrowser(app) || !Number.isSafeInteger(id) || id <= 0) {
+    throw new Error("Unknown approval tab");
+  }
+  return `tell application ${appleScriptText(app)}
+ repeat with theWindow in windows
+ repeat with tabIndex from 1 to count of tabs of theWindow
+ set targetTab to tab tabIndex of theWindow
+ if id of targetTab is ${id} then
+ ${action}
+ end if
+ end repeat
+ end repeat
+ return "PRM_NO_TAB"
+ end tell`;
+}
+
+export async function openNativeTab(url, { app, id, run = osascript } = {}) {
+  if (
+    !scriptableBrowser(app) ||
+    !/^https:\/\/(?:www\.)?npmjs\.com\//i.test(url)
+  ) {
+    return undefined;
+  }
+  const target = appleScriptText(url);
+  if (id) {
+    const moved = await run(
+      ownedTab(
+        app,
+        id,
+        `set URL of targetTab to ${target}\nreturn id of targetTab`,
+      ),
+    );
+    if (moved.code === 0 && Number(moved.stdout) === id) {
+      return id;
+    }
+    if (moved.stdout !== NO_TAB) {
+      return undefined;
+    }
+  }
+  const result = await run(`tell application ${appleScriptText(app)}
+ activate
+ if (count of windows) is 0 then
+ make new window
+ set openedTab to active tab of front window
+ set URL of openedTab to ${target}
+ else
+ tell front window to set openedTab to (make new tab at end of tabs with properties {URL:${target}})
+ set active tab index of front window to (count of tabs of front window)
+ end if
+ return id of openedTab
+ end tell`);
+  const opened = Number(result.stdout);
+  return result.code === 0 && Number.isSafeInteger(opened) && opened > 0
+    ? opened
+    : undefined;
+}
+
+export function tabScript(app, id, script) {
+  return ownedTab(
+    app,
+    id,
+    `set pageURL to URL of targetTab
+ if pageURL starts with "https://www.npmjs.com/" or pageURL starts with "https://npmjs.com/" then
+ return execute targetTab javascript ${appleScriptText(script)}
+ end if
+ return "PRM_NO_TAB"`,
+  );
 }
 
 /** Runs AppleScript, resolving to `{ code, stdout, stderr }`. */
@@ -228,21 +282,24 @@ export function nativeStep(
  * undefined. `run` and `locked` are injectable for tests.
  */
 export async function driveNativeSignIn(
-  url,
+  id,
   {
     app,
-    log = console.log,
+    log = console.error,
     signal,
     timeoutMs = APPROVAL_WINDOW_MS,
     pollIntervalMs = 500,
     run = osascript,
     locked = cachedLockReader(),
+    onLock,
   } = {},
 ) {
   if (!scriptableBrowser(app)) {
     return undefined;
   }
-  const prefix = tabPrefix(url);
+  if (!Number.isSafeInteger(id)) {
+    return undefined;
+  }
   let deadline = Date.now() + timeoutMs;
   let submitted = false;
   let requestedKey = false;
@@ -257,14 +314,21 @@ export async function driveNativeSignIn(
       log,
       pollMs: pollIntervalMs,
       locked,
-      focus: () => focusBrowser(app, run),
+      focus: () => focusOwnedTab(app, id, run),
     });
     deadline += lockedFor;
     if (lockedFor > 0) {
+      onLock?.();
       // The unlock may have dismissed the security-key prompt; press again.
       requestedKey = false;
     }
-    const result = await run(tabScript(app, prefix, PAGE_STATE));
+    if (signal?.aborted) {
+      return undefined;
+    }
+    const result = await run(tabScript(app, id, PAGE_STATE));
+    if (signal?.aborted) {
+      return undefined;
+    }
     const parsed = readStateResult(result);
     if (parsed.unsupported) {
       log(`  ${APPLE_EVENTS_HINT}`);
@@ -280,11 +344,13 @@ export async function driveNativeSignIn(
       if (!sawChallenge) {
         sawChallenge = true;
         log(CHALLENGE_SHOWING);
-        await focusBrowser(app, run);
+        await focusOwnedTab(app, id, run);
       }
       // A human needs time to pass the check; do not spend the approval
       // window while the check is showing.
-      deadline += Date.now() - started;
+      await delay(pollIntervalMs, undefined, { signal }).catch(() => {});
+      deadline += Math.max(0, Date.now() - started - lockedFor);
+      continue;
     } else {
       if (sawChallenge) {
         sawChallenge = false;
@@ -308,21 +374,21 @@ export async function driveNativeSignIn(
         focused = true;
       }
       if (step.press === "key") {
-        const pressed = await run(tabScript(app, prefix, PRESS.key));
+        const pressed = await run(tabScript(app, id, PRESS.key));
         if (pressed.stdout === "clicked") {
           log(
             `  Clicked "${parsed.state?.keyLabel || "Use security key"}"; approve with Touch ID or your security key.`,
           );
         }
       } else if (step.press === "submit") {
-        const pressed = await run(tabScript(app, prefix, PRESS.submit));
+        const pressed = await run(tabScript(app, id, PRESS.submit));
         if (pressed.stdout === "clicked") {
           log("  Filled the sign-in form; submitted it.");
         }
       } else if (step.press === "cooldown") {
-        await run(tabScript(app, prefix, PRESS.cooldown));
+        await run(tabScript(app, id, PRESS.cooldown));
       } else if (step.press === "focus") {
-        await run(tabScript(app, prefix, FOCUS_PASSWORD));
+        await run(tabScript(app, id, FOCUS_PASSWORD));
       }
     }
     if (Date.now() >= deadline) {
@@ -333,39 +399,23 @@ export async function driveNativeSignIn(
   return undefined;
 }
 
-/**
- * Brings `app` to the front so its sign-in page is visible. `activate` alone
- * leaves the window behind on macOS; System Events raises the process.
- */
-export function focusBrowser(app, run) {
+function focusOwnedTab(app, id, run) {
   return run(
-    `tell application "System Events" to set frontmost of process ${appleScriptText(app)} to true`,
+    ownedTab(
+      app,
+      id,
+      `set active tab index of theWindow to tabIndex
+ set index of theWindow to 1
+ activate
+ return 1`,
+    ),
   ).catch(() => {});
 }
 
-/**
- * Closes the sign-in tab `url` was opened in, so failed attempts do not leave
- * one npm tab behind each.
- */
-export async function closeNativeTab(url, { app, run = osascript } = {}) {
-  if (!scriptableBrowser(app)) {
+export async function closeNativeTab(id, { app, run = osascript } = {}) {
+  if (!scriptableBrowser(app) || !Number.isSafeInteger(id) || id <= 0) {
     return false;
   }
-  const prefix = tabPrefix(url);
-  const source = [
-    `tell application ${appleScriptText(app)}`,
-    "  set closed to 0",
-    "  repeat with theWindow in windows",
-    "    repeat with theTab in (tabs of theWindow)",
-    `      if URL of theTab starts with ${appleScriptText(prefix)} then`,
-    "        close theTab",
-    "        set closed to closed + 1",
-    "      end if",
-    "    end repeat",
-    "  end repeat",
-    "  return closed",
-    "end tell",
-  ].join("\n");
-  const result = await run(source);
-  return result.code === 0 && Number(result.stdout) > 0;
+  const result = await run(ownedTab(app, id, "close targetTab\nreturn 1"));
+  return result.code === 0 && Number(result.stdout) === 1;
 }

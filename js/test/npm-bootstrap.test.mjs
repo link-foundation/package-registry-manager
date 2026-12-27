@@ -47,7 +47,14 @@ test(
     let exactLookups = 0;
     const registry = (url) => {
       if (url.endsWith("/pipeline-app/0.1.0") && exactLookups++ > 0) {
-        return { version: "0.1.0" };
+        return {
+          name: "pipeline-app",
+          version: "0.1.0",
+          dist: {
+            integrity:
+              "sha512-z4PhNX7vuL3xVChQ1m2AB9Yg5AULVxXcg/SpIdNs6c5H0NE8XYXysP+DGNKHfuwvY7kxvUdBeoGlODJ6+SfaPg==",
+          },
+        };
       }
       return null;
     };
@@ -133,7 +140,7 @@ test(
 
     const resumed = await runWithFakeTools(
       await npmPlan({ exists_on_registry: true, trusted_publishing: false }),
-      () => ({ version: "0.1.0" }),
+      () => ({ name: "pipeline-app", version: "0.1.0" }),
     );
     const again = resumed.log.map((entry) => entry.argv.join(" "));
     assert.equal(
@@ -204,13 +211,20 @@ test(
     const plan = await npmPlan({
       exists_on_registry: true,
       trusted_publishing: true,
-      configured_publishers: [{ repository: "old/pipeline-app" }],
+      configured_publishers: [
+        {
+          id: "old-id",
+          workflow: "release.yml",
+          repository: "old/pipeline-app",
+        },
+      ],
       repository_mismatches: [
-        { source: "trusted publisher", repository: "old/pipeline-app" },
+        { source: "registry", repository: "old/pipeline-app" },
       ],
     });
     const { log } = await withEnv({ FAKE_TRANSFER: "1" }, () =>
       runWithFakeTools(plan, () => ({
+        name: "pipeline-app",
         version: "0.1.0",
         _npmUser: { trustedPublisher: {} },
       })),
@@ -250,14 +264,21 @@ test(
     const plan = await npmPlan({
       exists_on_registry: true,
       trusted_publishing: true,
-      configured_publishers: [{ repository: "old/pipeline-app" }],
+      configured_publishers: [
+        {
+          id: "old-id",
+          workflow: "release.yml",
+          repository: "old/pipeline-app",
+        },
+      ],
       repository_mismatches: [
-        { source: "trusted publisher", repository: "old/pipeline-app" },
+        { source: "registry", repository: "old/pipeline-app" },
       ],
     });
     await assert.rejects(
       withEnv({ FAKE_TRANSFER: "1", FAKE_TRUST_GITHUB: "fail" }, () =>
         runWithFakeTools(plan, () => ({
+          name: "pipeline-app",
           version: "0.1.0",
           _npmUser: { trustedPublisher: {} },
         })),
@@ -424,7 +445,10 @@ test(
       browser: "default",
       openWith: "xdg-open",
     });
-    assert.ok(lines.includes(`Opening ${url} in xdg-open`), lines.join("\n"));
+    assert.ok(
+      lines.every((line) => !line.includes(url)),
+      "approval URL leaked to stdout",
+    );
     const opener = (entry) => ["open", "xdg-open"].includes(entry.argv[0]);
     let opened = log.find(opener);
     for (let attempt = 0; attempt < 200 && !opened; attempt += 1) {
@@ -648,8 +672,9 @@ test(
     let calls = 0;
     const registry = () =>
       (calls += 1) === 1
-        ? { version: "0.1.0" }
+        ? { name: "pipeline-app", version: "0.1.0" }
         : {
+            name: "pipeline-app",
             version: "0.1.1",
             _npmUser: { trustedPublisher: { id: "github" } },
             dist: { attestations: {} },
@@ -707,7 +732,14 @@ test(
     let exactLookups = 0;
     const registry = (url) =>
       url.endsWith("/pipeline-app/0.1.0") && exactLookups++ > 0
-        ? { version: "0.1.0" }
+        ? {
+            name: "pipeline-app",
+            version: "0.1.0",
+            dist: {
+              integrity:
+                "sha512-z4PhNX7vuL3xVChQ1m2AB9Yg5AULVxXcg/SpIdNs6c5H0NE8XYXysP+DGNKHfuwvY7kxvUdBeoGlODJ6+SfaPg==",
+            },
+          }
         : null;
     // npm trust github fails, so verify-trusted-publisher throws.
     const error = await withEnv({ FAKE_TRUST_GITHUB: "fail" }, () =>

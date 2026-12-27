@@ -262,3 +262,29 @@ test("stops npm at its legacy username prompt", async () => {
   assert.deepEqual(urls, ["https://www.npmjs.com/login?next=/login/cli/1"]);
   assert.ok(Date.now() - started < 20_000, "the prompt is not awaited");
 });
+
+test("profile selection never overwrites a root or legacy ignore file", async () => {
+  const root = await repository("guard");
+  const legacy = legacyBrowserProfile(root);
+  await mkdir(legacy, { recursive: true });
+  for (const profile of [root, legacy]) {
+    const file = path.join(
+      profile === root ? root : path.dirname(profile),
+      ".gitignore",
+    );
+    await writeFile(file, "dist/\n");
+    await assert.rejects(ensureProfileIgnored(profile));
+    assert.equal(await readFile(file, "utf8"), "dist/\n");
+  }
+});
+
+test("a legacy parent with unrelated files must not be ignored wholesale", async () => {
+  const root = await repository("mixed-legacy");
+  const profile = legacyBrowserProfile(root);
+  await mkdir(profile, { recursive: true });
+  const unrelated = path.join(path.dirname(profile), "project.txt");
+  await writeFile(unrelated, "keep");
+  await assert.rejects(ensureProfileIgnored(profile), /dedicated/);
+  assert.equal(await readFile(unrelated, "utf8"), "keep");
+  assert.equal(isIgnored(root, unrelated), false);
+});

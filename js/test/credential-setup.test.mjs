@@ -4,7 +4,7 @@ import { mkdtemp, readFile, writeFile, rm } from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 import { setupCredential } from "../src/credential-setup.mjs";
-import { READ_TOKEN } from "../src/credential-browser.mjs";
+import { READ_TOKEN, revokedScript } from "../src/credential-browser.mjs";
 import { executePlans } from "../src/setup-batch.mjs";
 
 async function fixture(level) {
@@ -49,6 +49,24 @@ function session(root, github) {
   };
 }
 
+function observeRevocation(run, id, calls, label) {
+  const open = run.automatedPage;
+  run.automatedPage = async (...args) => {
+    const page = await open(...args);
+    const evaluate = page.evaluate;
+    let checked = false;
+    page.evaluate = async (script) => {
+      if (script === revokedScript(id) && !checked) {
+        calls.push(label);
+        checked = true;
+      }
+      return evaluate(script);
+    };
+    return page;
+  };
+  run.prompt = async () => assert.fail("no acknowledgement is needed");
+}
+
 test("library ensure receives token only in acquisition callback and reports org fallback (#43)", async () => {
   for (const level of [undefined, "repo"]) {
     const root = await fixture(level);
@@ -89,12 +107,7 @@ test("library ensure receives token only in acquisition callback and reports org
     };
     try {
       const run = session(root, github);
-      run.prompt = async (message) => {
-        if (message.startsWith("Revoke registry token old")) {
-          calls.push("revoke");
-        }
-        return "";
-      };
+      observeRevocation(run, "old", calls, "revoke");
       await setupCredential(run);
       assert.deepEqual(calls, ["ensure", "test", "revoke"]);
       assert.equal(run.outcome.secret_scope, "repository");
@@ -148,12 +161,7 @@ test("shared organization credentials replace repository overrides before testin
     run.options.secretRepositories = {
       "docker-hub:DOCKERHUB_TOKEN": ["acme/tool", "acme/peer"],
     };
-    run.prompt = async (message) => {
-      if (message.startsWith("Revoke registry token old")) {
-        calls.push("revoke");
-      }
-      return "";
-    };
+    observeRevocation(run, "old", calls, "revoke");
     await setupCredential(run);
     assert.deepEqual(calls, [
       "store:acme",
@@ -202,12 +210,7 @@ test("a shared credential can be rotated from a different repository without los
             ? { id: `token-${index}`, value: "private-value" }
             : true,
       });
-      run.prompt = async (message) => {
-        if (message.startsWith("Revoke registry token token-0")) {
-          calls.push("revoke:token-0");
-        }
-        return "";
-      };
+      observeRevocation(run, "token-0", calls, "revoke:token-0");
       await setupCredential(run);
       const state = JSON.parse(
         await readFile(path.join(root, "credential-ids.json"), "utf8"),

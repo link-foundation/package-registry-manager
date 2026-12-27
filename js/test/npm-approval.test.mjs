@@ -200,7 +200,7 @@ test("a locked screen pauses approval clicks until the Mac is unlocked", async (
   ]);
 });
 
-test("a failed link closes its tab before the retry opens another", async () => {
+test("a failed link leaves its owned slot ready for direct navigation", async () => {
   let closed = 0;
   const snapshots = [];
   const session = {
@@ -226,94 +226,19 @@ test("a failed link closes its tab before the retry opens another", async () => 
     controller.signal,
   );
   assert.equal(result, "the approval page reported Something went wrong");
-  assert.equal(closed, 1);
+  assert.equal(closed, 0);
   assert.deepEqual(snapshots, ["failure"]);
 });
 
-test("the native sign-in tab is closed after a successful sign-in", async () => {
-  const closed = [];
-  const session = {
-    options: { openWith: "Google Chrome" },
-    open: async () => {},
-  };
-  const result = await openLink(
-    session,
-    "https://www.npmjs.com/login?next=/login/cli/ok",
+test("cancellation before opening leaves existing native tabs alone", async () => {
+  const signal = AbortSignal.abort();
+  await openLink(
+    { options: { openWith: "Google Chrome" }, open: assert.fail },
+    "https://www.npmjs.com/login",
     "login",
-    undefined,
-    {
-      drive: async () => undefined,
-      closeTab: async (url, { app }) => {
-        closed.push([url, app]);
-        return true;
-      },
-    },
+    signal,
+    { openTab: assert.fail },
   );
-  assert.equal(result, undefined);
-  assert.deepEqual(closed, [
-    ["https://www.npmjs.com/login?next=/login/cli/ok", "Google Chrome"],
-  ]);
-});
-
-test("the native sign-in tab is closed when the sign-in fails or throws", async () => {
-  const closed = [];
-  const closeTab = async (url, { app }) => {
-    closed.push([url, app]);
-    return true;
-  };
-  const session = {
-    options: { openWith: "Google Chrome" },
-    open: async () => {},
-  };
-  const failed = await openLink(
-    session,
-    "https://www.npmjs.com/login?next=/login/cli/expired",
-    "login",
-    undefined,
-    {
-      drive: async () => "the approval page reported an expired link",
-      closeTab,
-    },
-  );
-  assert.equal(failed, "the approval page reported an expired link");
-  await assert.rejects(
-    openLink(
-      session,
-      "https://www.npmjs.com/login?next=/login/cli/threw",
-      "login",
-      undefined,
-      {
-        drive: async () => {
-          throw new Error("the browser disappeared");
-        },
-        closeTab,
-      },
-    ),
-    /the browser disappeared/,
-  );
-  assert.equal(closed.length, 2);
-  assert.equal(closed[0][1], "Google Chrome");
-  assert.equal(closed[1][1], "Google Chrome");
-});
-
-test("a tab that is already gone does not fail the sign-in", async () => {
-  const session = {
-    options: { openWith: "Google Chrome" },
-    open: async () => {},
-  };
-  const result = await openLink(
-    session,
-    "https://www.npmjs.com/login?next=/login/cli/closed",
-    "login",
-    undefined,
-    {
-      drive: async () => undefined,
-      closeTab: async () => {
-        throw new Error("no such tab");
-      },
-    },
-  );
-  assert.equal(result, undefined);
 });
 
 test("a Cloudflare human check is reported and pauses the deadline", async () => {
@@ -353,7 +278,7 @@ test("a Cloudflare human check is reported and pauses the deadline", async () =>
   assert.deepEqual(messages, [
     "  Cloudflare human check is showing; complete it in the browser window.",
     "  Human check passed; continuing.",
-    '  Clicked "Use security key" on https://www.npmjs.com/auth/cli/x; approve with Touch ID or your security key.',
+    '  Clicked "Use security key"; approve with Touch ID or your security key.',
   ]);
 });
 
@@ -445,4 +370,60 @@ test("a pending human check stops the fresh-link retries", async () => {
     /human check/,
   );
   assert.equal(attempts, 1);
+});
+
+test("lock-interrupted expiries leave ordinary retries available", async () => {
+  let attempts = 0;
+  const result = await withFreshLinks(
+    async () => {
+      attempts += 1;
+      return attempts <= 4
+        ? { code: 1, legacyLogin: true, lockInterrupted: true }
+        : { code: 0 };
+    },
+    { attempts: 1, log: () => {} },
+  );
+  assert.equal(result.code, 0);
+  assert.equal(attempts, 5);
+  await assert.rejects(
+    withFreshLinks(
+      async () => ({
+        code: 1,
+        approvalPageFailure: "rejected",
+        lockInterrupted: true,
+      }),
+      { attempts: 1 },
+    ),
+    /rejected/,
+  );
+});
+
+test("a long challenge preserves the following click and cancellation during focus prevents it", async () => {
+  for (const cancel of [true, false]) {
+    const controller = new globalThis.AbortController();
+    let reads = 0;
+    let clicks = 0;
+    await watchNpmApproval(
+      {
+        evaluate: async () =>
+          ++reads <= 6 ? { challenge: true } : { key: true },
+        click: async () => {
+          clicks++;
+          controller.abort();
+        },
+      },
+      {
+        signal: controller.signal,
+        locked: async () => false,
+        pollIntervalMs: 10,
+        timeoutMs: 40,
+        focus: async () => {
+          if (cancel && reads > 6) {
+            controller.abort();
+          }
+        },
+      },
+    );
+    assert.equal(clicks, cancel ? 0 : 1);
+  }
 });

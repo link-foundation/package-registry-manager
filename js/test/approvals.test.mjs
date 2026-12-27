@@ -10,7 +10,7 @@ import {
   oidcReleaseNote,
   withFreshLinks,
 } from "../src/approvals.mjs";
-import { authUrlScanner } from "../src/auth-urls.mjs";
+import { authUrlScanner, terminalWriter } from "../src/auth-urls.mjs";
 import {
   browserName,
   defaultBrowserId,
@@ -191,4 +191,42 @@ test("waits to unlock before starting each short-lived link", async () => {
   });
   assert.deepEqual(result, { code: 0 });
   assert.deepEqual(ready, [0, 1]);
+});
+
+test("repeated lock interruptions preserve the ordinary retry budget", async () => {
+  let starts = 0;
+  let ready = 0;
+  await withFreshLinks(
+    async () => {
+      assert.equal(++starts, ready);
+      return starts <= 4
+        ? { code: 1, legacyLogin: true, lockInterrupted: starts <= 3 }
+        : { code: 0 };
+    },
+    {
+      attempts: 2,
+      ready: () => {
+        ready++;
+      },
+      log: () => {},
+    },
+  );
+  assert.equal(starts, 5);
+});
+
+test("approval stream redacts URLs across chunk boundaries and at EOF", () => {
+  let text = "";
+  const write = terminalWriter((chunk) => {
+    text += chunk;
+  }, true);
+  for (const chunk of [
+    "Login at: ht",
+    "tps://example.org/synthetic",
+    "?next=test\nCompleted h",
+    "ttps://example.org/marker",
+    "",
+  ]) {
+    write(chunk);
+  }
+  assert.equal(text, "Login at: [link hidden]\nCompleted [link hidden]");
 });

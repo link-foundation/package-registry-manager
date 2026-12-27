@@ -13,6 +13,10 @@ test("bootstrap diagnostic records exact missing names without classifying build
     ["gh-upload-file", "gh-upload-log"],
   );
   assert.deepEqual(bootstrapNames("build failed"), []);
+  assert.deepEqual(
+    bootstrapNames("npm has no package @link-foundation/ui yet"),
+    ["@link-foundation/ui"],
+  );
 });
 
 test("bootstrap recovery refuses missing names and unknown trust", async () => {

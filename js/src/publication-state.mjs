@@ -35,7 +35,10 @@ export async function versionEvidence(item, document, url, options, getJson) {
       if (expected) {
         state.version_evidence_url = `${url.slice(0, -"latest".length)}${encodeURIComponent(expected)}`;
         const exact = await getJson(state.version_evidence_url, options);
-        if (exact === null || exact?.version === expected) {
+        if (
+          exact === null ||
+          (exact?.version === expected && exact.name === item.name)
+        ) {
           state.manifest_version_exists = exact !== null;
         } else {
           state.registry_state_reason =
@@ -52,7 +55,11 @@ export async function versionEvidence(item, document, url, options, getJson) {
         : undefined;
       if (expected) {
         const exact = await getJson(state.version_evidence_url, options);
-        if (exact === null || exact?.version?.num === expected) {
+        if (
+          exact === null ||
+          (exact?.version?.num === expected &&
+            exact.version.crate === item.name)
+        ) {
           state.manifest_version_exists = exact !== null;
         } else {
           state.registry_state_reason =
@@ -296,7 +303,11 @@ export async function distributionState(item, options, base) {
         info === null
           ? { version_evidence_url: evidence, manifest_version_exists: false }
           : found === item.version
-            ? { version_evidence_url: evidence, manifest_version_exists: true }
+            ? {
+                exists: true,
+                version_evidence_url: evidence,
+                manifest_version_exists: true,
+              }
             : {
                 version_evidence_url: evidence,
                 version_state: "manifest-version-unknown",

@@ -18,9 +18,11 @@ use package_registry_manager::sign_in_import::import_sources;
 use package_registry_manager::{
     inspect_repository_with, InspectOptions, Inspection, Registry, SetupPlan,
 };
+mod branch_audit;
 mod cli_output;
 mod default_scope;
 mod organization_cli;
+mod status;
 
 fn browser_channel_help() -> String {
     format!(
@@ -55,6 +57,13 @@ struct Args {
     /// Read npm and crates.io publisher settings through the signed-in automation profile.
     #[arg(long, global = true, conflicts_with = "offline")]
     verify_publishers: bool,
+
+    #[arg(long, global=true, default_value="chrome", help=browser_channel_help())]
+    browser_channel: String,
+
+    /// Dedicated profile for automation and publisher verification.
+    #[arg(long, global = true)]
+    browser_profile: Option<PathBuf>,
 
     /// Scan all repositories of this organization through gh-manager.
     #[arg(long, global = true, conflicts_with_all = ["user", "repository", "bootstrap_ref"])]
@@ -114,6 +123,8 @@ struct Args {
 enum Commands {
     /// Discover publishable package manifests without changing the repository.
     Inspect,
+    /// Report release jobs, expected versions and publisher readiness.
+    Status(status::Options),
     /// Produce an ordered, machine-readable registry setup plan.
     Plan {
         /// Plan all packages (the default when no target is selected).
@@ -198,9 +209,6 @@ enum Commands {
         #[arg(long, hide = true, conflicts_with = "sign_out")]
         keep_session: bool,
 
-        #[arg(long, default_value = "chrome", help = browser_channel_help())]
-        browser_channel: String,
-
         /// Installed browser executable to launch instead of the channel's.
         #[arg(long)]
         browser_executable: Option<PathBuf>,
@@ -210,11 +218,6 @@ enum Commands {
         /// --open-with is set. Forms use the automated profile.
         #[arg(long, value_enum, default_value_t = BrowserMode::Default)]
         browser: BrowserMode,
-
-        /// Dedicated automation profile, used to fill forms (default: per-user
-        /// state directory); never point this at a normal browser profile.
-        #[arg(long)]
-        browser_profile: Option<PathBuf>,
 
         #[arg(long, value_name = "BROWSER[:PROFILE]|default|auto", help = browser_import_help())]
         browser_import: Option<String>,
@@ -296,8 +299,16 @@ enum OutputFormat {
     Json,
 }
 
+// One CLI invocation uses one browser profile. Share only raw, live settings.
+// Each checkout must still verify its own repository, workflow and grants.
+type LiveSettings = std::collections::BTreeMap<
+    (Registry, String, Option<String>),
+    Vec<package_registry_manager::model::PublisherIdentity>,
+>;
+
 #[allow(clippy::future_not_send)]
 async fn verify_publishers(
+    settings: &mut LiveSettings,
     inspection: &mut Inspection,
     browser: &BrowserOptions,
     profile: &std::path::Path,
@@ -305,6 +316,39 @@ async fn verify_publishers(
     registries: &[Registry],
     package: Option<&str>,
 ) -> Result<()> {
+    let key = |item: &package_registry_manager::Package| {
+        (
+            item.registry,
+            item.name.clone(),
+            item.audit
+                .get("registry_account")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned),
+        )
+    };
+    let selected = |item: &package_registry_manager::Package| {
+        item.exists_on_registry == Some(true)
+            && (registries.is_empty() || registries.contains(&item.registry))
+            && package.is_none_or(|name| name == item.name)
+            && matches!(item.registry, Registry::Npm | Registry::CratesIo)
+    };
+    for item in inspection.packages.iter_mut().filter(|item| selected(item)) {
+        if let Some(entries) = settings.get(&key(item)) {
+            item.configured_publishers = Some(entries.clone());
+            item.publisher_settings_reason = None;
+            item.audit.remove("publisher_receipt");
+            let urls = item.manifest_urls.clone();
+            package_registry_manager::repository_identity::compare_repositories(
+                item,
+                &inspection.repository,
+                &urls,
+            );
+            package_registry_manager::repository_identity::verify_publisher_settings(
+                item,
+                &inspection.repository,
+            );
+        }
+    }
     let shared = if registries.is_empty() || registries.contains(&Registry::Npm) {
         package_registry_manager::setup::npm_publisher_session(
             inspection, browser, profile, verbose, package,
@@ -321,12 +365,18 @@ async fn verify_publishers(
     } else if let Some(page) = shared {
         page.close().await;
     }
+    for item in inspection.packages.iter().filter(|item| selected(item)) {
+        if let Some(entries) = &item.configured_publishers {
+            settings.insert(key(item), entries.clone());
+        }
+    }
     Ok(())
 }
 
 impl Commands {
     fn verification_scope(&self) -> (&[Registry], Option<&str>) {
         match self {
+            Self::Status(options) => (&options.registry, options.package.as_deref()),
             Self::Inspect => (&[], None),
             Self::Plan {
                 registry, package, ..
@@ -338,9 +388,54 @@ impl Commands {
     }
 }
 
+fn verification_browser(args: &Args) -> Result<(BrowserOptions, PathBuf)> {
+    let mut settings = BrowserArgs {
+        channel: args.browser_channel.clone(),
+        profile_given: args.browser_profile.is_some(),
+        ..BrowserArgs::default()
+    };
+    if let Commands::Setup {
+        browser_executable,
+        browser_import,
+        browser_import_scope,
+        browser_attach,
+        browser_pref,
+        browser_restriction,
+        ..
+    } = &args.command
+    {
+        settings.executable.clone_from(browser_executable);
+        settings.import.clone_from(browser_import);
+        settings.import_scope.clone_from(browser_import_scope);
+        settings.attach.clone_from(browser_attach);
+        settings.preferences.clone_from(browser_pref);
+        settings.restrictions.clone_from(browser_restriction);
+    }
+    let mut browser = parse_browser_options(&settings)?;
+    browser.keep_open = args.keep_browser_open;
+    let profile = match &args.browser_profile {
+        Some(path) => std::path::absolute(path)?,
+        None => package_registry_manager::profile::default_browser_profile_for_channel(
+            &browser.channel,
+        )?,
+    };
+    Ok((browser, profile))
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     let mut args = Args::parse();
+    if args.verify_publishers
+        && matches!(
+            args.command,
+            Commands::Setup {
+                no_browser: true,
+                ..
+            }
+        )
+    {
+        bail!("--verify-publishers and --no-browser are mutually exclusive");
+    }
     if args.migrate
         && (args.rotate_token.is_some()
             || !matches!(
@@ -392,6 +487,9 @@ async fn main() -> Result<()> {
     {
         (args.org, args.user) = default_scope::resolve().await;
     }
+    if let Commands::Status(options) = &args.command {
+        options.validate(&args)?;
+    }
     if args.org.is_some() || args.user.is_some() {
         return Box::pin(organization_cli::run(&args)).await;
     }
@@ -416,7 +514,7 @@ async fn main() -> Result<()> {
         .as_deref()
         .map(package_registry_manager::bootstrap_reference::bootstrap_ref)
         .transpose()?;
-    let discovered = if let Some(reference) = &bootstrap_ref {
+    let mut discovered = if let Some(reference) = &bootstrap_ref {
         package_registry_manager::bootstrap_reference::inspect_reference(
             &repository,
             reference,
@@ -425,6 +523,9 @@ async fn main() -> Result<()> {
     } else {
         inspect_repository_with(&repository, inspect_options)?
     };
+    if let Commands::Status(options) = &args.command {
+        options.select(&mut discovered, args.container.tag.as_deref());
+    }
     let mut inspection = if args.offline {
         discovered
     } else {
@@ -432,25 +533,49 @@ async fn main() -> Result<()> {
             .probe_registry_state(&discovered)
             .await
     };
+    let mut live_settings = LiveSettings::new();
     if args.verify_publishers && !matches!(args.command, Commands::Setup { .. }) {
-        let profile =
-            package_registry_manager::profile::default_browser_profile_for_channel("chrome")?;
+        let (browser, profile) = verification_browser(&args)?;
         let (registries, package) = args.command.verification_scope();
         verify_publishers(
+            &mut live_settings,
             &mut inspection,
-            &BrowserOptions {
-                keep_open: args.keep_browser_open,
-                ..BrowserOptions::default()
-            },
+            &browser,
             &profile,
             args.verbose,
             registries,
             package,
         )
         .await?;
+        if matches!(args.command, Commands::Status(_)) {
+            Box::pin(status::web::verify(
+                &mut inspection,
+                &browser,
+                &profile,
+                args.verbose,
+            ))
+            .await;
+        }
     }
     let selected = match &args.command {
-        Commands::Inspect => return output_inspection(&inspection, args.format),
+        Commands::Status(options) => {
+            let report = Box::pin(options.report(
+                &args,
+                &inspection,
+                None,
+                &RegistryClient::new(endpoints, args.verbose),
+            ))
+            .await?;
+            return options.output(&report, args.format);
+        }
+        Commands::Inspect => {
+            let audit = if args.offline {
+                serde_json::Value::Null
+            } else {
+                Box::pin(branch_audit::audit(&inspection, None, vec![], vec![])).await
+            };
+            return output_inspection(&inspection, args.format, &audit);
+        }
         Commands::Plan { registry, .. } => registry.iter().copied().collect::<BTreeSet<_>>(),
         Commands::Setup { registry, .. } => registry.iter().copied().collect::<BTreeSet<_>>(),
     };
@@ -475,7 +600,7 @@ async fn main() -> Result<()> {
         None
     };
     match args.command {
-        Commands::Inspect => Ok(()),
+        Commands::Inspect | Commands::Status(_) => Ok(()),
         Commands::Plan {
             verify_release,
             package,
@@ -534,9 +659,7 @@ async fn main() -> Result<()> {
             sign_out,
             keep_session: _,
             browser,
-            browser_channel,
             browser_executable,
-            browser_profile,
             browser_import,
             browser_import_scope,
             browser_attach,
@@ -548,18 +671,18 @@ async fn main() -> Result<()> {
                 bail!("--open-with must not be empty");
             }
             let mut browser_options = parse_browser_options(&BrowserArgs {
-                channel: browser_channel,
+                channel: args.browser_channel,
                 executable: browser_executable,
                 import: browser_import,
                 import_scope: browser_import_scope,
                 attach: browser_attach,
                 preferences: browser_pref,
                 restrictions: browser_restriction,
-                profile_given: browser_profile.is_some(),
+                profile_given: args.browser_profile.is_some(),
             })?;
             // Only a run that may start the automated browser needs the profile.
             browser_options.keep_open = args.keep_browser_open;
-            let profile = match browser_profile {
+            let profile = match args.browser_profile {
                 Some(profile) => std::path::absolute(profile)?,
                 None if args.verify_publishers || execute || browser == BrowserMode::Automated => {
                     package_registry_manager::profile::default_browser_profile_for_channel(
@@ -596,6 +719,7 @@ async fn main() -> Result<()> {
             };
             if args.verify_publishers && !no_browser {
                 verify_publishers(
+                    &mut live_settings,
                     &mut inspection,
                     &browser_options,
                     &profile,
@@ -620,6 +744,7 @@ async fn main() -> Result<()> {
                 }
                 if args.verify_publishers && !no_browser {
                     verify_publishers(
+                        &mut live_settings,
                         &mut local,
                         &browser_options,
                         &profile,

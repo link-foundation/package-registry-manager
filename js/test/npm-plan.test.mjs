@@ -157,10 +157,17 @@ test("probes npm existence and trusted publishing", async () => {
       "https://registry.npmjs.org/@acme%2Fwidgets/latest",
       [
         200,
-        { version: "1.0.0", _npmUser: { trustedPublisher: { id: "github" } } },
+        {
+          name: "@acme/widgets",
+          version: "1.0.0",
+          _npmUser: { trustedPublisher: { id: "github" } },
+        },
       ],
     ],
-    ["https://registry.npmjs.org/manual/latest", [200, { version: "2.0.0" }]],
+    [
+      "https://registry.npmjs.org/manual/latest",
+      [200, { name: "manual", version: "2.0.0" }],
+    ],
     ["https://registry.npmjs.org/down/latest", [503, {}]],
   ]);
   const fetch = async (url) => {

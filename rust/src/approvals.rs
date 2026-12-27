@@ -108,6 +108,21 @@ fn retry_expired(reason: &str, attempt: usize, attempts: usize) -> Result<String
     ))
 }
 
+pub(crate) fn interrupted_expiry(
+    output: &CommandOutput,
+    linked: bool,
+    failure: Option<&str>,
+) -> bool {
+    output.code != 0
+        && failure.map_or_else(
+            || {
+                expired_approval(output).is_some()
+                    || (linked && DONE_NOT_FOUND.is_match(&output.stderr))
+            },
+            |reason| reason.contains("expired or invalid link"),
+        )
+}
+
 pub(crate) fn next_approval(
     output: &CommandOutput,
     linked: bool,
@@ -169,6 +184,8 @@ mod tests {
         output.stderr =
             "npm error 404 Not Found - GET https://registry.npmjs.org/-/v1/done?authId=fake"
                 .to_owned();
+        assert!(interrupted_expiry(&output, true, None));
+        assert!(!interrupted_expiry(&output, true, Some("user rejected")));
         let expired = next_approval(&output, true, None, 2)?;
         assert!(expired.unwrap().contains("approval session ended"));
         output.code = 0;

@@ -1,0 +1,5 @@
+{
+  "settings": ["npm", "crates-io", "pypi", "nuget"],
+  "tag": ["go-modules", "swiftpm"],
+  "other": ["maven-central", "docker-hub", "ghcr", "packagist", "rubygems", "jsr", "vscode-marketplace", "open-vsx", "chrome-web-store", "cmake", "conan", "vcpkg"]
+}

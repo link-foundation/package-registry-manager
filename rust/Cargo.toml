@@ -22,6 +22,7 @@ include = [
     "/src/nuget-page.mjs",
     "/src/central-*.mjs",
     "/src/account-tree.mjs",
+    "/src/branch-audit.mjs",
     "/src/*-dom.js",
     "/src/npm-native-state.js",
     "/src/packagist-*.mjs",
@@ -44,6 +45,7 @@ lino-arguments = "0.6.0"
 clap = { version = "4.6.10", features = ["derive", "env"] }
 anyhow = "1.0.105"
 base64 = "0.23.1"
+sha2 = "0.11.3"
 time = { version = "0.3.55", features = ["formatting", "parsing", "macros", "local-offset"] }
 # Restore the WebDriver feature when its graph uses cookie >= 0.18.3.
 # Track https://github.com/jonhoo/fantoccini/issues/335 and remove src/gecko.rs then.

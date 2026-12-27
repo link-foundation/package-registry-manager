@@ -46,6 +46,7 @@ mod process_session;
 mod publisher_session;
 mod release_session;
 mod repository_session;
+pub use repository_session::PYPI_PUBLISHERS_SCRIPT;
 mod token_inventory;
 pub use batch::{execute_plan, execute_plans, execute_plans_with, execute_plans_with_output};
 pub use npm_settings::{npm_publisher_session, verify_npm_publishers};
@@ -366,6 +367,15 @@ impl<'a> Session<'a> {
             }
             StepKind::Api => self.api_step(step).await,
             StepKind::Manual => {
+                if self
+                    .plan
+                    .package
+                    .audit
+                    .get("version_state")
+                    .is_some_and(|s| s == "processing")
+                {
+                    bail!("npm is processing this version. Wait for public integrity metadata before retrying setup.");
+                }
                 println!("{}", step.description);
                 if step.id == "confirm-oidc-cleanup" {
                     if self.holds("oidc-release-verified") {
@@ -386,6 +396,13 @@ impl<'a> Session<'a> {
 
     async fn check_registry(&mut self) -> Result<()> {
         let state = self.client.probe_package(&self.plan.package).await;
+        if state
+            .audit
+            .get("version_state")
+            .is_some_and(|s| s == "processing")
+        {
+            bail!("npm is processing this version. Do not publish again.");
+        }
         let Some(exists) = state.exists else {
             bail!(
                 "could not determine whether {} exists on {}",
@@ -691,6 +708,16 @@ impl<'a> Session<'a> {
                 );
             }
         }
+        if step.id == "pack" {
+            pack_session::prepare_build(&self.cwd(step), self.values.get("worktree"))?;
+        }
+        if step.id == "first-publish" {
+            if let Some(file) = self.values.get("tarball") {
+                if self.values.get("pack_digest") != Some(&pack_session::digest(Path::new(file))?) {
+                    bail!("Packed artifact SHA-512 changed before publication");
+                }
+            }
+        }
         // Pack output is captured so npm's warnings can be reviewed.
         let result = if step.id == "pack" {
             self.capture(step).await?
@@ -763,7 +790,7 @@ impl<'a> Session<'a> {
             }
             "pack" => {
                 report_pack_warnings(&result.stderr);
-                self.record_pack(&result.stdout)?;
+                self.record_pack(&result.stdout, &self.cwd(step))?;
             }
             "rerun-release" => {
                 println!("  Re-running the failed release jobs.");

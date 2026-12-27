@@ -1,3 +1,4 @@
+import { auditRepository } from "./repository-audit.mjs";
 import { repositorySlug } from "./repository-identity.mjs";
 import { exclusion } from "./readiness.mjs";
 import {
@@ -13,7 +14,13 @@ export async function workflowReport(inspection, options) {
   const workflows = [
     ...new Set(
       inspection.packages
-        .filter((item) => !exclusion(item))
+        .filter(
+          (item) =>
+            !exclusion(item) &&
+            (!options.package || item.name === options.package) &&
+            (!options.registries?.length ||
+              options.registries.includes(item.registry)),
+        )
         .map((item) => options.workflow ?? item.workflow)
         .filter(Boolean),
     ),
@@ -26,7 +33,7 @@ export async function workflowReport(inspection, options) {
   const skipped = options.offline || options.noRelease;
   const branch =
     options.branch ??
-    (!skipped && slug && workflows.length
+    (!skipped && !options.runId && slug && workflows.length
       ? await readDefaultBranch({ slug, capture: options.capture })
       : null);
   const releases = [];
@@ -44,7 +51,7 @@ export async function workflowReport(inspection, options) {
     run: null,
     jobs: [],
   };
-  return buildStatusReport(inspection, {
+  const report = await buildStatusReport(inspection, {
     ...options,
     release,
     releases,
@@ -56,4 +63,19 @@ export async function workflowReport(inspection, options) {
       readNpmPublishers: undefined,
     },
   });
+  if (
+    !skipped &&
+    report.packages.length &&
+    (!options.capture || options.github)
+  ) {
+    report.branch_protection = await auditRepository(inspection, {
+      github: options.github,
+      branch,
+      selected: workflows,
+      failed: releases
+        .filter((r) => r.run?.conclusion === "failure")
+        .map((r) => r.run.id),
+    });
+  }
+  return report;
 }

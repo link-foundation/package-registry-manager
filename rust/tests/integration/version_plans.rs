@@ -9,7 +9,9 @@ use serde_json::json;
 async fn plans_use_exact_manifest_version_evidence() {
     let registry = MockRegistry::start(|path| {
         let body = match path {
-            "/npm/library/latest" => r#"{"version":"2.0.0","_npmUser":{"trustedPublisher":{}}}"#,
+            "/npm/library/latest" => {
+                r#"{"name":"library","version":"2.0.0","_npmUser":{"trustedPublisher":{}}}"#
+            }
             "/maven/org/example/library/maven-metadata.xml" => {
                 "<metadata><versioning><release>2.0.0</release></versioning></metadata>"
             }

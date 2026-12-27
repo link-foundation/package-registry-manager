@@ -345,3 +345,67 @@ fn setup_json_emits_only_the_dry_run_plans() {
         "manifest-version-absent"
     );
 }
+
+#[test]
+fn status_offline_rejects_empty_coverage_with_valid_json() {
+    for registry in ["npm", "chrome-web-store"] {
+        let result = Command::new(env!("CARGO_BIN_EXE_package-registry-manager"))
+            .args([
+                "status",
+                "--offline",
+                "--no-release",
+                "--require-published",
+                "--format",
+                "json",
+                "--repository",
+                &polyglot(),
+                "--registry",
+                registry,
+            ])
+            .output()
+            .unwrap();
+        let report: serde_json::Value =
+            serde_json::from_slice(&result.stdout).expect("one status document");
+        assert!(!result.status.success());
+        assert_eq!(report["summary"]["ok"], false);
+        assert_eq!(report["release"]["state"], "skipped");
+        if registry == "npm" {
+            assert_eq!(report["packages"][0]["state"], "unknown");
+        } else {
+            assert_eq!(report["summary"]["total"], 0);
+        }
+    }
+}
+
+#[test]
+fn status_checks_an_explicit_container_tag_without_release_reads() {
+    let registry = MockRegistry::start(|path| match path {
+        "/docker/namespaces/acme/repositories/widgets" => {
+            Some(r#"{"namespace":"acme","name":"widgets"}"#.into())
+        }
+        "/docker/namespaces/acme/repositories/widgets/tags/test" => {
+            Some(r#"{"name":"test"}"#.into())
+        }
+        _ => None,
+    });
+    let output = run(
+        &[
+            "status",
+            "--no-release",
+            "--registry",
+            "docker-hub",
+            "--container-tag",
+            "test",
+            "--repository",
+            &polyglot(),
+            "--format",
+            "json",
+            "--require-published",
+        ],
+        Some(&registry),
+    );
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["packages"][0]["expected_version"], "test");
+    assert_eq!(report["packages"][0]["state"], "published");
+    assert_eq!(registry.requests().len(), 2);
+}

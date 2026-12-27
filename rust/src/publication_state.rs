@@ -193,9 +193,16 @@ pub(crate) async fn evidence_from(
         match client.get_json(&exact_url).await {
             Lookup::Missing => Some(false),
             Lookup::Found(value)
-                if (item.registry == Registry::Npm && value["version"] == *version)
+                if (item.registry == Registry::Npm
+                    && value["version"] == *version
+                    && value
+                        .get("name")
+                        .is_some_and(|name| name == item.name.as_str()))
                     || (item.registry == Registry::CratesIo
-                        && value["version"]["num"] == *version) =>
+                        && value["version"]["num"] == *version
+                        && value["version"]
+                            .get("crate")
+                            .is_some_and(|name| name == item.name.as_str())) =>
             {
                 Some(true)
             }
@@ -473,6 +480,7 @@ impl RegistryClient {
                         if serde_json::from_str::<Value>(&text)
                             .is_ok_and(|doc| doc["Version"].as_str() == Some(version)) =>
                     {
+                        state.exists = Some(true);
                         state
                             .audit
                             .insert("manifest_version_exists".into(), json!(true));

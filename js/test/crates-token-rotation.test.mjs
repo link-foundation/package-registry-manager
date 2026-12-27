@@ -23,6 +23,7 @@ function rotationFixture({
     goto: async () => {},
     evaluate: async (script) =>
       runInNewContext(script, {
+        AbortSignal,
         fetch: async (url, init) => {
           let body;
           if (url === "/api/v1/me") {

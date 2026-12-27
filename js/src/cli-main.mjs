@@ -1,3 +1,4 @@
+import { auditRepository } from "./repository-audit.mjs";
 import { publisherSession } from "./publisher-session.mjs";
 import { probeDocker } from "./container-publish.mjs";
 import { readFileSync } from "node:fs";
@@ -267,13 +268,14 @@ async function runCommand(values, command, browserOptions, probeOptions) {
   if (roots.length > 1 && (command !== "setup" || !values.all || values.ref)) {
     throw new Error("Repeat --repository with setup --all and no --ref");
   }
+  const registries = (values.registry ?? []).map(parseRegistry);
   const rotateToken = values["rotate-token"];
   if (
     values.migrate &&
     (command !== "setup" ||
       rotateToken !== undefined ||
       !values.registry?.length ||
-      (values.registry ?? []).some(
+      registries.some(
         (registry) => !["crates-io", "npm", "pypi"].includes(registry),
       ))
   ) {
@@ -284,7 +286,7 @@ async function runCommand(values, command, browserOptions, probeOptions) {
   if (
     rotateToken !== undefined &&
     (command !== "setup" ||
-      (values.registry ?? []).map(parseRegistry).join() !== "crates-io" ||
+      registries.join() !== "crates-io" ||
       !/^[A-Z_][A-Z0-9_]{0,244}$/.test(rotateToken) ||
       rotateToken.startsWith("GITHUB_"))
   ) {
@@ -385,6 +387,7 @@ async function runCommand(values, command, browserOptions, probeOptions) {
       command,
       {
         ...probeOptions,
+        workflow: values.workflow,
         noRelease: values["no-release"],
         requireReady: values["require-ready"],
         requirePublished: values["require-published"],
@@ -394,7 +397,7 @@ async function runCommand(values, command, browserOptions, probeOptions) {
         offline: values.offline,
         checkpoint,
         verbose: values.verbose,
-        registries: (values.registry ?? []).map(parseRegistry),
+        registries,
         execute: values.execute,
         yes: values.yes,
         noBrowser: values["no-browser"],
@@ -431,7 +434,6 @@ async function runCommand(values, command, browserOptions, probeOptions) {
         includeSkipped: values.verbose,
       })
     : await inspectRepository(repository, { includeSkipped: values.verbose });
-  const registries = (values.registry ?? []).map(parseRegistry);
   const probeSelection =
     command === "status"
       ? selectedInspection(discovered, { registries, package: values.package })
@@ -448,6 +450,9 @@ async function runCommand(values, command, browserOptions, probeOptions) {
       ? probeSelection
       : await probeRegistryState(probeSelection, probeOptions);
   if (command === "inspect") {
+    if (!values.offline) {
+      inspection.branch_protection = await auditRepository(inspection);
+    }
     outputInspection(inspection, values.format);
     return;
   }
@@ -482,7 +487,8 @@ async function runCommand(values, command, browserOptions, probeOptions) {
     }
     if (
       values.wait &&
-      report.releases.some((r) => r.state === "failed" || r.wait_timeout)
+      (!report.releases.length ||
+        report.releases.some((r) => r.state !== "succeeded" || r.wait_timeout))
     ) {
       process.exitCode = 1;
     }
@@ -723,6 +729,9 @@ function outputInspection(inspection, format) {
     return;
   }
   process.stdout.write(`Repository: ${inspection.repository.root}\n`);
+  if (inspection.branch_protection) {
+    process.stdout.write(`${inspection.branch_protection.summary}\n`);
+  }
   if (inspection.packages.length === 0) {
     process.stdout.write("No supported package manifests found.\n");
   }

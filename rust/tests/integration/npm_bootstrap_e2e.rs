@@ -203,7 +203,7 @@ pub fn prepare(temporary: &TempDir) -> Option<(PathBuf, PathBuf)> {
 pub fn published_registry() -> MockRegistry {
     MockRegistry::start(|path| {
         path.starts_with("/npm/pipeline-app/")
-            .then(|| r#"{"version":"0.1.0"}"#.to_owned())
+            .then(|| r#"{"name":"pipeline-app","version":"0.1.0"}"#.to_owned())
     })
 }
 
@@ -217,7 +217,7 @@ fn bootstrap_registry(state: &Path) -> MockRegistry {
         // Registry presence changes only after the fake npm upload succeeds,
         // regardless of how many read-only preflight probes run first.
         (path.starts_with("/npm/pipeline-app/") && published.exists())
-            .then(|| r#"{"version":"0.1.0"}"#.to_owned())
+            .then(|| r#"{"name":"pipeline-app","version":"0.1.0","dist":{"integrity":"sha512-z4PhNX7vuL3xVChQ1m2AB9Yg5AULVxXcg/SpIdNs6c5H0NE8XYXysP+DGNKHfuwvY7kxvUdBeoGlODJ6+SfaPg=="}}"#.to_owned())
     })
 }
 
@@ -479,13 +479,7 @@ fn opens_approval_links_in_the_application_chosen_with_open_with() {
         &["--browser", "default", "--open-with", "xdg-open"],
     );
     let url = "https://www.npmjs.com/login?next=/login/cli/fake";
-    assert!(
-        run.stdout
-            .lines()
-            .any(|line| line == format!("Opening {url} in xdg-open")),
-        "{}",
-        run.stdout
-    );
+    assert!(!run.stdout.contains(url), "approval URL leaked to stdout");
     // macOS opens the chosen application with `open -a xdg-open <url>`.
     let is_opener = |entry: &&Value| matches!(entry["argv"][0].as_str(), Some("open" | "xdg-open"));
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -721,9 +715,9 @@ fn reruns_the_release_npm_refused_before_trust_and_watches_the_rerun() {
             .unwrap_or_default()
             .contains(r#""run","rerun""#);
         Some(if rerun {
-            r#"{"version":"0.1.1","_npmUser":{"trustedPublisher":{"id":"github"}},"dist":{"attestations":{}}}"#.to_owned()
+            r#"{"name":"pipeline-app","version":"0.1.1","_npmUser":{"trustedPublisher":{"id":"github"}},"dist":{"attestations":{}}}"#.to_owned()
         } else {
-            r#"{"version":"0.1.0"}"#.to_owned()
+            r#"{"name":"pipeline-app","version":"0.1.0"}"#.to_owned()
         })
     });
     let output = setup_command(
@@ -838,7 +832,15 @@ fn browser_npm_login_and_approval_reuse_the_dedicated_profile() {
     let Some((repository, state)) = prepare(&temporary) else {
         return;
     };
-    let registry = published_registry();
+    let markers = state.clone();
+    let registry = MockRegistry::start(move |path| {
+        if matches!(path, "/browser-login" | "/browser-approval") {
+            fs::write(markers.join(&path[1..]), "").unwrap();
+            return Some("{}".into());
+        }
+        path.starts_with("/npm/pipeline-app/")
+            .then(|| r#"{"name":"pipeline-app","version":"0.1.0"}"#.to_owned())
+    });
     let profile = temporary.path().join("dedicated-profile");
     let login = format!("{}/browser-login", registry.base);
     let approval = format!("{}/browser-approval", registry.base);
@@ -853,6 +855,7 @@ fn browser_npm_login_and_approval_reuse_the_dedicated_profile() {
             profile.to_str().unwrap(),
         ],
         &[
+            ("FAKE_WAIT_FOR_BROWSER", "1"),
             ("FAKE_NPM_LOGIN_URL", &login),
             ("FAKE_NPM_APPROVAL_URL", &approval),
         ],

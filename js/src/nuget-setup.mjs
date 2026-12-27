@@ -1,3 +1,4 @@
+import { waitForCompletion } from "./browser-completion.mjs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import nugetPage from "./nuget-page.mjs";
@@ -65,19 +66,12 @@ export async function configureNuget(session) {
   const inspect = async () => {
     const page = await session.visiblePage();
     await page.goto(URL);
-    const deadline = Date.now() + (session.options.waitTimeoutMs ?? 600000);
-    for (;;) {
-      const snapshot = await page.evaluate(script());
-      if (snapshot.ready || !snapshot.username || snapshot.error) {
-        return snapshot;
-      }
-      if (Date.now() >= deadline) {
-        throw new Error("NuGet policy page did not become ready");
-      }
-      await new Promise((resolve) =>
-        setTimeout(resolve, session.options.pollIntervalMs ?? 500),
-      );
-    }
+    return waitForCompletion(
+      session,
+      () => page.evaluate(script()),
+      (s) => s.ready || !s.username || s.error,
+      "Waiting for the NuGet policy page.",
+    );
   };
   let snapshot = await inspect();
   if (snapshot.username?.toLowerCase() !== expected.username.toLowerCase()) {
@@ -88,29 +82,34 @@ export async function configureNuget(session) {
       );
     });
   }
-  const deadline = Date.now() + (session.options.waitTimeoutMs ?? 600000);
-  while (
+  if (!snapshot.username) {
+    if (!session.automation && !session.submitPrefilledSignIn) {
+      await session.prompt(
+        "Complete NuGet sign-in in the manual browser, then press Enter...",
+      );
+      snapshot = await inspect();
+    } else {
+      const page = session.automation ?? (await session.visiblePage());
+      snapshot = await waitForCompletion(
+        session,
+        () => page.evaluate(script()),
+        (s) =>
+          s.error ||
+          (s.username &&
+            (s.ready ||
+              s.username.toLowerCase() !== expected.username.toLowerCase())),
+        "Complete NuGet authentication in the browser.",
+        () => session.submitPrefilledSignIn?.({ formGraceMs: 5000 }),
+      );
+    }
+  }
+  if (
     !snapshot.ready ||
     snapshot.username?.toLowerCase() !== expected.username.toLowerCase()
   ) {
-    if (snapshot.username) {
-      throw new Error(
-        "signed-in NuGet profile differs from the configured identity; policy was not changed",
-      );
-    }
-    if (session.options.yes) {
-      throw new Error(
-        "NuGet sign-in requires interaction; local session reuse did not verify the configured identity",
-      );
-    }
-    await session.submitPrefilledSignIn?.({ formGraceMs: 5_000 });
-    await session.prompt(
-      `Sign in with the configured NuGet profile using ${route}; complete password, 2FA or platform passkey authentication, then press Enter...`,
+    throw new Error(
+      "signed-in NuGet profile differs from the configured identity; policy was not changed",
     );
-    if (Date.now() >= deadline) {
-      throw new Error("NuGet authentication remains unverified");
-    }
-    snapshot = await inspect();
   }
   let policyChanged = false;
   let state = nugetPolicyState(snapshot.policies, expected, snapshot.username);
@@ -119,26 +118,22 @@ export async function configureNuget(session) {
       state.status,
     )
   ) {
+    await session.waitForScreenUnlock?.();
+    session.options.signal?.throwIfAborted();
     const submitted = await session.automation.evaluate(script(true));
     if (!submitted.submitted || submitted.error) {
       throw new Error(
         `NuGet policy was not saved: ${submitted.error ?? "unsupported page"}`,
       );
     }
-    while (true) {
-      await new Promise((resolve) =>
-        setTimeout(resolve, session.options.pollIntervalMs ?? 500),
-      );
-      const pending = await session.automation.evaluate(script());
-      if (pending.error) {
-        throw new Error(`NuGet policy save failed: ${pending.error}`);
-      }
-      if (!pending.pending) {
-        break;
-      }
-      if (Date.now() >= deadline) {
-        throw new Error("NuGet policy save remains pending");
-      }
+    const pending = await waitForCompletion(
+      session,
+      () => session.automation.evaluate(script()),
+      (s) => s.error || !s.pending,
+      "Waiting for NuGet policy confirmation.",
+    );
+    if (pending.error) {
+      throw new Error(`NuGet policy save failed: ${pending.error}`);
     }
     snapshot = await inspect();
     policyChanged = true;

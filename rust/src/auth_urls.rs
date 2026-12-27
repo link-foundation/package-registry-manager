@@ -5,6 +5,7 @@ use std::ffi::OsString;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::LazyLock;
 
 use anyhow::{Context, Result};
 use regex::Regex;
@@ -13,6 +14,37 @@ use tokio::sync::{mpsc::UnboundedSender, oneshot, watch};
 
 use crate::approvals::{trust_stored, LinkKind, EXPIRED_APPROVAL};
 use crate::model::CommandSpec;
+
+// Keep split URLs out of terminal output without delaying interactive prompts.
+// The unmodified stream still goes to the scanner and the command parser.
+#[derive(Default)]
+struct Terminal {
+    pending: Vec<u8>,
+}
+
+impl Terminal {
+    fn write(&mut self, mut out: impl Write, bytes: &[u8], redact: bool) -> std::io::Result<()> {
+        if redact {
+            static URL: LazyLock<regex::bytes::Regex> = LazyLock::new(|| {
+                regex::bytes::Regex::new(r"(?i-u)https?://[^\s]+").expect("URL pattern")
+            });
+            self.pending.extend_from_slice(bytes);
+            let end = if bytes.is_empty() {
+                self.pending.len()
+            } else {
+                self.pending
+                    .iter()
+                    .rposition(u8::is_ascii_whitespace)
+                    .map_or(0, |i| i + 1)
+            };
+            out.write_all(&URL.replace_all(&self.pending[..end], b"[link hidden]" as &[u8]))?;
+            self.pending.drain(..end);
+        } else {
+            out.write_all(bytes)?;
+        }
+        out.flush()
+    }
+}
 
 /// How much of npm's stderr is kept to recognize an expired approval.
 const STDERR_TAIL: usize = 4096;
@@ -249,10 +281,12 @@ pub(crate) async fn run_interactive_controlled(
         .kill_on_drop(true)
         .spawn()
         .with_context(|| format!("failed to run {}", command.program))?;
+    let redact = control.is_some();
+    let mut terminal = Terminal::default();
     let stderr = child
         .stderr
         .take()
-        .map(|stderr| tokio::spawn(watch(stderr)));
+        .map(|stderr| tokio::spawn(watch(stderr, redact)));
     let mut stdout = child.stdout.take().context("stdout is not piped")?;
     let mut scanner = AuthUrlScanner::new();
     let mut captured = Vec::new();
@@ -282,9 +316,7 @@ pub(crate) async fn run_interactive_controlled(
             }
         }
         if mirror {
-            let mut terminal = std::io::stdout().lock();
-            terminal.write_all(chunk)?;
-            terminal.flush()?;
+            terminal.write(std::io::stdout().lock(), chunk, redact)?;
         }
         let found = scanner.push_links(&String::from_utf8_lossy(chunk));
         if let Some(sender) = &urls {
@@ -297,6 +329,7 @@ pub(crate) async fn run_interactive_controlled(
             break;
         }
     }
+    terminal.write(std::io::stdout().lock(), &[], redact)?;
     if let Some(sender) = &urls {
         for link in scanner.push_links("\n") {
             let _ = sender.send(link);
@@ -353,7 +386,8 @@ async fn stop_child(child: &mut tokio::process::Child) -> Result<()> {
 
 /// Mirrors a piped stderr to the terminal and returns its last
 /// [`STDERR_TAIL`] bytes without ANSI escape sequences.
-async fn watch(mut stderr: tokio::process::ChildStderr) -> Result<String> {
+async fn watch(mut stderr: tokio::process::ChildStderr, redact: bool) -> Result<String> {
+    let mut terminal = Terminal::default();
     let mut tail = Vec::new();
     let mut buffer = [0_u8; 8192];
     loop {
@@ -361,13 +395,12 @@ async fn watch(mut stderr: tokio::process::ChildStderr) -> Result<String> {
         if read == 0 {
             break;
         }
-        let mut terminal = std::io::stderr().lock();
-        terminal.write_all(&buffer[..read])?;
-        terminal.flush()?;
+        terminal.write(std::io::stderr().lock(), &buffer[..read], redact)?;
         tail.extend_from_slice(&buffer[..read]);
         let excess = tail.len().saturating_sub(STDERR_TAIL);
         tail.drain(..excess);
     }
+    terminal.write(std::io::stderr().lock(), &[], redact)?;
     let ansi = Regex::new(ANSI_PATTERN).expect("static pattern must compile");
     Ok(ansi
         .replace_all(&String::from_utf8_lossy(&tail), "")
@@ -377,6 +410,23 @@ async fn watch(mut stderr: tokio::process::ChildStderr) -> Result<String> {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn terminal_hides_split_links_even_at_eof() -> Result<()> {
+        let mut terminal = Terminal::default();
+        let mut text = Vec::new();
+        for chunk in [
+            "Login at: ht",
+            "tps://example.org/synthetic",
+            "?next=test\nCompleted h",
+            "ttps://example.org/marker",
+            "",
+        ] {
+            terminal.write(&mut text, chunk.as_bytes(), true)?;
+        }
+        assert_eq!(text, b"Login at: [link hidden]\nCompleted [link hidden]");
+        Ok(())
+    }
 
     #[tokio::test]
     async fn npm_approval_can_stop_a_running_command() -> Result<()> {

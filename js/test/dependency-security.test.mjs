@@ -72,11 +72,20 @@ test("CI installs on a Node range meeting the locked browser engine", () => {
     ),
   );
   assert.ok(installs.length > 0);
-  for (const { steps } of installs) {
+  for (const { steps, strategy } of installs) {
     const setup = steps.find(({ uses }) =>
       uses?.startsWith("actions/setup-node@"),
     );
-    assert.equal(setup.with["node-version"], minimum.replace(">=", "^"));
+    const version = setup.with["node-version"];
+    if (version === "${{ matrix.node }}") {
+      assert.deepEqual(strategy.matrix.node, [minimum.replace(">=", "^")]);
+      assert.deepEqual(
+        strategy.matrix.include.map((entry) => entry.node),
+        [minimum.slice(2)],
+      );
+    } else {
+      assert.equal(version, minimum.replace(">=", "^"));
+    }
   }
 });
 

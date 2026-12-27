@@ -3,7 +3,7 @@ use crate::{
     account_scan_files::AccountFiles,
     github::{failure_patterns, GithubGateway},
     registry_state::RegistryClient,
-    scan_checkpoint, InspectOptions, Inspection,
+    scan_checkpoint, InspectOptions, Inspection, Registry,
 };
 use anyhow::{anyhow, bail, Result};
 use serde::{Deserialize, Serialize};
@@ -125,25 +125,23 @@ pub fn findings(inspection: &Inspection) -> Vec<Value> {
             );
         }
         if package.exists_on_registry.is_none()
-            && package.audit.contains_key("registry_state_reason")
+            && (package.audit.contains_key("registry_state_reason")
+                || package.registry_http_status.is_some())
         {
             push(
                 "registry-state-unknown",
-                json!({"reason":package.audit.get("registry_state_reason")}),
+                json!({"reason":package.audit.get("registry_state_reason"),"http_status":package.registry_http_status}),
             );
         }
         if package.exists_on_registry == Some(false) {
             push("unpublished", Value::Null);
         }
-        if package.exists_on_registry.is_none() && package.registry_http_status.is_some() {
-            push(
-                "registry-state-unknown",
-                json!({"http_status":package.registry_http_status}),
-            );
-        }
         if package.exists_on_registry == Some(true)
-            && (package.trusted_publishing == Some(false)
-                || crate::credential_cycle::credential_policy(package.registry).mode == "token")
+            && package.trusted_publishing == Some(false)
+            && matches!(
+                package.registry,
+                Registry::Npm | Registry::CratesIo | Registry::PyPi | Registry::NuGet
+            )
         {
             push("published-without-trusted-publishing", Value::Null);
         }
@@ -604,7 +602,10 @@ impl ScanReport {
                 finding["repository"].as_str().unwrap_or("-"),
                 finding["registry"].as_str().unwrap_or("-"),
                 finding["package"].as_str().unwrap_or("-"),
-                finding["type"].as_str().unwrap_or("-").replace('-', " "),
+                finding["evidence"]["summary"].as_str().map_or_else(
+                    || finding["type"].as_str().unwrap_or("-").replace('-', " "),
+                    str::to_owned
+                ),
                 finding["evidence"]["expires_at"].as_str().map_or_else(
                     String::new,
                     |expiry| format!(

@@ -43,6 +43,8 @@ pub struct NativeTab {
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct State {
+    #[serde(default)]
+    challenge: bool,
     failure: String,
     key: bool,
     submit: bool,
@@ -104,24 +106,40 @@ impl NativeTab {
         Some(Self { app, id })
     }
 
-    async fn focus(&self) {
-        let front = format!(
-            "tell application \"System Events\" to set frontmost of process {} to true",
-            quoted(self.app)
-        );
-        if mac_command("osascript", &["-e", &front])
-            .await
-            .is_some_and(|output| output.status.success())
-        {
-            return;
+    /// Replace only a positively missing tab. A failed Apple Event does not
+    /// authorize closing another window or searching by the approval URL.
+    pub async fn navigate<'a>(
+        slot: &'a mut Option<Self>,
+        app: &str,
+        input: &str,
+    ) -> Option<&'a Self> {
+        let url = approved_url(input)?;
+        if let Some(tab) = slot.as_ref() {
+            let source = tab.tab_script(&format!(
+                "set URL of targetTab to {}\nreturn id of targetTab",
+                quoted(url.as_str())
+            ));
+            let output = mac_command("osascript", &["-e", &source]).await?;
+            output.status.success().then_some(())?;
+            let value = std::str::from_utf8(&output.stdout).ok()?.trim();
+            if value != "PRM_NO_TAB" {
+                return slot
+                    .as_ref()
+                    .filter(|owned| value.parse::<u64>().ok() == Some(owned.id));
+            }
         }
-        let source = format!("tell application {} to activate", quoted(self.app));
+        *slot = Self::open(app, input).await;
+        slot.as_ref()
+    }
+
+    async fn focus(&self) {
+        let source = self.tab_script("set active tab index of targetWindow to tabIndex\nset index of targetWindow to 1\nactivate\nreturn 1");
         let _ = mac_command("osascript", &["-e", &source]).await;
     }
 
     fn tab_script(&self, action: &str) -> String {
         format!(
-            "tell application {}\n             repeat with targetWindow in windows\n               repeat with targetTab in tabs of targetWindow\n                 if id of targetTab is {} then\n                   {}\n                 end if\n               end repeat\n             end repeat\n             return \"PRM_NO_TAB\"\n             end tell",
+            "tell application {}\n             repeat with targetWindow in windows\n               repeat with tabIndex from 1 to count of tabs of targetWindow\n                 set targetTab to tab tabIndex of targetWindow\n                 if id of targetTab is {} then\n                   {}\n                 end if\n               end repeat\n             end repeat\n             return \"PRM_NO_TAB\"\n             end tell",
             quoted(self.app),
             self.id,
             action,
@@ -158,19 +176,29 @@ impl NativeTab {
     }
 
     /// Return a retry reason, or leave the opened tab available for manual approval.
-    pub async fn watch(&self, window: Duration) -> Option<String> {
+    pub async fn watch(&self, window: Duration, lock: &mut ConsoleLock) -> Option<String> {
         let mut deadline = Instant::now() + window;
-        let mut lock = ConsoleLock::default();
+
         let mut progress = Progress::default();
         loop {
-            deadline += lock.wait(self.focus()).await;
+            let paused = lock.wait(self.focus()).await;
+            deadline += paused;
+            if !paused.is_zero() {
+                progress.requested_key = false;
+            }
+            let started = Instant::now();
             match self.evaluate(STATE).await {
                 Err(()) => {
-                    println!("  {HINT}");
+                    eprintln!("  {HINT}");
                     return None;
                 }
                 Ok(Some(value)) => {
                     if let Ok(state) = serde_json::from_str::<State>(&value) {
+                        if state.challenge {
+                            sleep(Duration::from_millis(500)).await;
+                            deadline += started.elapsed();
+                            continue;
+                        }
                         if !state.failure.is_empty() {
                             return Some(state.failure);
                         }
@@ -199,11 +227,11 @@ impl NativeTab {
         match (action, outcome.as_deref()) {
             (Action::Focus, Some("focused")) => {
                 progress.focused = true;
-                println!("  Choose the browser's saved login if prompted.");
+                eprintln!("  Choose the browser's saved login if prompted.");
             }
             (Action::Key, Some("clicked")) => {
                 progress.requested_key = true;
-                println!(
+                eprintln!(
                     "  Clicked \"Use security key\"; approve with Touch ID or your security key."
                 );
             }

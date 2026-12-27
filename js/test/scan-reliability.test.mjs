@@ -16,7 +16,7 @@ test("public crate inspection leaves owner-only settings unverified without an A
         return new globalThis.Response("{}", { status: 403 });
       }
       return globalThis.Response.json({
-        crate: { max_version: "1.0.0" },
+        crate: { name: crate.name, max_version: "1.0.0" },
         versions: [
           {
             num: "1.0.0",
@@ -255,7 +255,7 @@ test("npm recovers from a stalled latest body and treats exact-version 404 as ab
         };
       }
       return url.endsWith("/latest")
-        ? globalThis.Response.json({ version: "1.0.0" })
+        ? globalThis.Response.json({ name: "meta-language", version: "1.0.0" })
         : new globalThis.Response(null, { status: 404 });
     },
   });

@@ -8,7 +8,7 @@ use package_registry_manager::{
 #[tokio::test]
 async fn public_crate_scan_does_not_query_private_publisher_settings() {
     let server = MockRegistry::start(|_| {
-        Some(r#"{"crate":{"max_version":"1.0.0"},"versions":[{"num":"1.0.0","trustpub_data":{"repository_owner":"team","repository_name":"project"}}]}"#.into())
+        Some(r#"{"crate":{"name":"tool","max_version":"1.0.0"},"versions":[{"num":"1.0.0","trustpub_data":{"repository_owner":"team","repository_name":"project"}}]}"#.into())
     });
     let client = RegistryClient::new(
         Endpoints::default().with("PACKAGE_REGISTRY_MANAGER_CRATES_IO_API", &server.base),
@@ -111,7 +111,7 @@ async fn retries_incomplete_registry_body_and_preserves_exact_404() {
     use std::time::Duration;
     let (base, server) = scripted_registry(vec![
             ("/meta-language/latest", "HTTP/1.1 200 OK\r\nContent-Length: 99\r\nConnection: close\r\n\r\n{"),
-            ("/meta-language/latest", "HTTP/1.1 200 OK\r\nContent-Length: 19\r\nConnection: close\r\n\r\n{\"version\":\"1.0.0\"}"),
+            ("/meta-language/latest", "HTTP/1.1 200 OK\r\nContent-Length: 42\r\nConnection: close\r\n\r\n{\"name\":\"meta-language\",\"version\":\"1.0.0\"}"),
             ("/meta-language/2.0.0", "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"),
     ]).await;
     let client = RegistryClient::new(
@@ -216,4 +216,148 @@ async fn maven_retries_metadata_and_pom_before_bootstrap() {
         .await
         .unwrap()
         .unwrap();
+}
+
+#[tokio::test]
+async fn simultaneous_json_readers_share_denial_then_can_recover() {
+    use package_registry_manager::registry_state::Lookup;
+    let (base, server) = scripted_registry(vec![
+        (
+            "/doc",
+            "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        ),
+        (
+            "/doc",
+            "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
+        ),
+    ])
+    .await;
+    let client = RegistryClient::new(Endpoints::default(), false);
+    let url = format!("{base}/doc");
+    let (first, second) = tokio::join!(client.get_json(&url), client.get_json(&url));
+    assert_eq!((first, second), (Lookup::Unknown, Lookup::Unknown));
+    assert_eq!(
+        client.get_json(&url).await,
+        Lookup::Found(serde_json::json!({}))
+    );
+    server.await.unwrap();
+}
+
+#[tokio::test]
+async fn pypi_checks_later_files_without_inferring_live_permissions() {
+    let server = MockRegistry::start(|path| {
+        let doc = match path {
+            "/pypi/demo/json" => serde_json::json!({
+                "info":{"name":"demo","version":"1.0.0"},
+                "releases":{"1.0.0":[]},
+                "urls":[{"filename":"a"},{"filename":"a"},{"filename":"b"},{"filename":"c"}]
+            }),
+            "/integrity/demo/1.0.0/a/provenance" => serde_json::json!({"attestation_bundles":[]}),
+            "/integrity/demo/1.0.0/b/provenance" => {
+                serde_json::json!({"attestation_bundles":[{"publisher":{"kind":"GitLab"}}]})
+            }
+            "/integrity/demo/1.0.0/c/provenance" => {
+                serde_json::json!({"attestation_bundles":[{"publisher":{"kind":"GitHub","repository":"acme/demo","workflow":"release.yml"}}]})
+            }
+            _ => return None,
+        };
+        Some(doc.to_string())
+    });
+    let client = RegistryClient::new(
+        Endpoints::default().with("PACKAGE_REGISTRY_MANAGER_PYPI_API", &server.base),
+        false,
+    );
+    let pkg = Package::new(
+        Registry::PyPi,
+        "demo".into(),
+        Some("1.0.0".into()),
+        "pyproject.toml".into(),
+    );
+    let state = client.probe_package(&pkg).await;
+    assert_eq!(state.trusted, Some(true));
+    assert_eq!(state.configured_publishers, None);
+    assert_eq!(server.requests().len(), 4);
+}
+
+#[tokio::test]
+async fn invalid_npm_identity_never_becomes_a_missing_release() {
+    let server = MockRegistry::start(|_| Some(r#"{"name":"other","version":"1.0.0"}"#.into()));
+    let client = RegistryClient::new(
+        Endpoints::default().with("PACKAGE_REGISTRY_MANAGER_NPM_REGISTRY", &server.base),
+        false,
+    );
+    let pkg = Package::new(
+        Registry::Npm,
+        "demo".into(),
+        Some("1.0.0".into()),
+        "package.json".into(),
+    );
+    let state = client.probe_package(&pkg).await;
+    assert_eq!((state.exists, state.trusted), (None, None));
+    assert!(!state.audit.contains_key("manifest_version_exists"));
+    assert_eq!(server.requests().len(), 1);
+}
+
+#[tokio::test]
+async fn exact_version_must_belong_to_the_requested_package() {
+    let server = MockRegistry::start(|path| {
+        let name = if path.ends_with("/latest") {
+            "demo"
+        } else {
+            "other"
+        };
+        Some(serde_json::json!({"name":name,"version":"1.0.0"}).to_string())
+    });
+    let client = RegistryClient::new(
+        Endpoints::default().with("PACKAGE_REGISTRY_MANAGER_NPM_REGISTRY", &server.base),
+        false,
+    );
+    let pkg = Package::new(
+        Registry::Npm,
+        "demo".into(),
+        Some("1.0.0".into()),
+        "package.json".into(),
+    );
+    let state = client.probe_package(&pkg).await;
+    assert_eq!(state.exists, Some(true));
+    assert!(!state.audit.contains_key("manifest_version_exists"));
+    assert_eq!(server.requests().len(), 2);
+}
+
+#[tokio::test]
+async fn anonymous_metadata_does_not_establish_identity_or_authorization() {
+    for (registry, variable, body) in [
+        (
+            Registry::Npm,
+            "PACKAGE_REGISTRY_MANAGER_NPM_REGISTRY",
+            r#"{"version":"1.0.0"}"#,
+        ),
+        (
+            Registry::RubyGems,
+            "PACKAGE_REGISTRY_MANAGER_RUBYGEMS_API",
+            r#"{"version":"1.0.0"}"#,
+        ),
+        (
+            Registry::CratesIo,
+            "PACKAGE_REGISTRY_MANAGER_CRATES_IO_API",
+            r#"{"versions":[]}"#,
+        ),
+        (
+            Registry::Jsr,
+            "PACKAGE_REGISTRY_MANAGER_JSR_API",
+            r#"{"versions":{}}"#,
+        ),
+    ] {
+        let server = MockRegistry::start(move |_| Some(body.into()));
+        let client = RegistryClient::new(Endpoints::default().with(variable, &server.base), false);
+        let item = Package::new(
+            registry,
+            "demo".into(),
+            Some("1.0.0".into()),
+            "manifest".into(),
+        );
+        let state = client.probe_package(&item).await;
+        assert_eq!((state.exists, state.trusted), (None, None), "{registry:?}");
+        assert_eq!(server.requests().len(), 1);
+    }
 }

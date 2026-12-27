@@ -5,6 +5,7 @@ import {
   APPLE_EVENTS_HINT,
   appleScriptText,
   closeNativeTab,
+  openNativeTab,
   driveNativeSignIn,
   nativeStep,
   readStateResult,
@@ -54,14 +55,29 @@ test("scriptableBrowser covers the Chromium family only", () => {
   assert.equal(scriptableBrowser(undefined), false);
 });
 
-test("tabScript reads the tab whose URL starts with the page", () => {
-  const source = tabScript("Google Chrome", "https://www.npmjs.com/login", "1");
-  assert.match(source, /tell application "Google Chrome"/);
-  assert.match(
-    source,
-    /URL of theTab starts with "https:\/\/www\.npmjs\.com\/login"/,
+test("native approval reuses the exact owned tab through redirects", async () => {
+  const scripts = [];
+  const run = async (source) => {
+    scripts.push(source);
+    return { code: 0, stdout: "42" };
+  };
+  const app = "Google Chrome";
+  const id = await openNativeTab("https://www.npmjs.com/login?next=a", {
+    app,
+    run,
+  });
+  assert.equal(
+    await openNativeTab("https://www.npmjs.com/login?next=b", { app, run, id }),
+    42,
   );
-  assert.match(source, /return execute targetTab javascript "1"/);
+  assert.match(scripts[1], /id of targetTab is 42/);
+  assert.doesNotMatch(scripts[1], /make new tab/);
+  assert.match(tabScript(app, id, "1"), /id of targetTab is 42/);
+  assert.equal(
+    await closeNativeTab("https://www.npmjs.com/login", { app, run }),
+    false,
+  );
+  assert.equal(scripts.length, 2);
 });
 
 test("readStateResult separates a state, a missing tab, and a disabled setting", () => {
@@ -142,17 +158,14 @@ test("driveNativeSignIn focuses, submits, presses the key, then reports the fail
     return { code: 0, stdout: replies.shift() ?? state() };
   };
   const messages = [];
-  const outcome = await driveNativeSignIn(
-    "https://www.npmjs.com/login?next=x",
-    {
-      app: "Google Chrome",
-      run,
-      locked: async () => false,
-      pollIntervalMs: 1,
-      timeoutMs: 5_000,
-      log: (message) => messages.push(message),
-    },
-  );
+  const outcome = await driveNativeSignIn(42, {
+    app: "Google Chrome",
+    run,
+    locked: async () => false,
+    pollIntervalMs: 1,
+    timeoutMs: 5_000,
+    log: (message) => messages.push(message),
+  });
   assert.equal(
     outcome,
     "the approval page reported an expired or invalid link",
@@ -178,7 +191,7 @@ test("driveNativeSignIn leaves other browsers and a disabled setting alone", asy
     return { code: 0, stdout: state() };
   };
   assert.equal(
-    await driveNativeSignIn("https://www.npmjs.com/login", {
+    await driveNativeSignIn(42, {
       app: "Safari",
       run,
       locked: async () => false,
@@ -188,7 +201,7 @@ test("driveNativeSignIn leaves other browsers and a disabled setting alone", asy
   assert.equal(calls, 0);
   const messages = [];
   assert.equal(
-    await driveNativeSignIn("https://www.npmjs.com/login", {
+    await driveNativeSignIn(42, {
       app: "Google Chrome",
       run: async () => ({
         code: 1,
@@ -209,23 +222,23 @@ test("closeNativeTab closes the sign-in tab and reports whether it did", async (
     return { code: 0, stdout: "1" };
   };
   assert.equal(
-    await closeNativeTab("https://www.npmjs.com/login?next=/login/cli/x", {
+    await closeNativeTab(42, {
       app: "Google Chrome",
       run,
     }),
     true,
   );
-  assert.match(scripts[0], /close theTab/);
-  assert.match(scripts[0], /starts with "https:\/\/www\.npmjs\.com\/login"/);
+  assert.match(scripts[0], /close targetTab/);
+  assert.match(scripts[0], /id of targetTab is 42/);
   assert.equal(
-    await closeNativeTab("https://www.npmjs.com/login", {
+    await closeNativeTab(42, {
       app: "Safari",
       run,
     }),
     false,
   );
   assert.equal(
-    await closeNativeTab("https://www.npmjs.com/login", {
+    await closeNativeTab(42, {
       app: "Google Chrome",
       run: async () => ({ code: 0, stdout: "0" }),
     }),
@@ -247,7 +260,8 @@ test("driveNativeSignIn reports a Cloudflare check and waits it out", async () =
     state({ failure: "the approval page reported an expired or invalid link" }),
   ];
   const run = async (source) => {
-    if (source.includes("System Events")) {
+    if (source.includes("set active tab index")) {
+      assert.match(source, /id of targetTab is 42/);
       return { code: 0, stdout: "focused" };
     }
     if (source.includes("button.click()")) {
@@ -256,17 +270,14 @@ test("driveNativeSignIn reports a Cloudflare check and waits it out", async () =
     return { code: 0, stdout: replies.shift() ?? state() };
   };
   const messages = [];
-  const outcome = await driveNativeSignIn(
-    "https://www.npmjs.com/login?next=x",
-    {
-      app: "Google Chrome",
-      run,
-      locked: async () => false,
-      pollIntervalMs: 1,
-      timeoutMs: 5_000,
-      log: (message) => messages.push(message),
-    },
-  );
+  const outcome = await driveNativeSignIn(42, {
+    app: "Google Chrome",
+    run,
+    locked: async () => false,
+    pollIntervalMs: 1,
+    timeoutMs: 5_000,
+    log: (message) => messages.push(message),
+  });
   assert.equal(
     outcome,
     "the approval page reported an expired or invalid link",
@@ -276,4 +287,20 @@ test("driveNativeSignIn reports a Cloudflare check and waits it out", async () =
     "  Human check passed; continuing.",
     '  Clicked "Use security key"; approve with Touch ID or your security key.',
   ]);
+});
+
+test("native cancellation during a state read prevents all clicks", async () => {
+  const controller = new globalThis.AbortController();
+  let calls = 0;
+  await driveNativeSignIn(42, {
+    app: "Google Chrome",
+    signal: controller.signal,
+    locked: async () => false,
+    run: async () => {
+      calls++;
+      controller.abort();
+      return { code: 0, stdout: state({ key: true }) };
+    },
+  });
+  assert.equal(calls, 1);
 });

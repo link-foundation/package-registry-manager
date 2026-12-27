@@ -15,6 +15,7 @@ const STATE: &str = r"(() => {
   if (location.protocol === 'chrome-error:') return { failure: 'the approval page could not load' };
   if (location.protocol !== 'https:' || !/(^|\.)npmjs\.com$/i.test(location.hostname)) return {};
   const text = document.body?.innerText ?? '';
+  if (document.querySelector('#challenge-form,#challenge-stage,iframe[src*=cloudflare]') || /performing security verification|checking your browser|just a moment|verify you are human/i.test(text)) return { challenge:true };
   if (/something went wrong/i.test(text)) return { failure: 'the approval page reported Something went wrong' };
   if (/\bexpired\b|\binvalid (?:approval|link|session)\b/i.test(text)) {
     return { failure: 'the approval page reported an expired or invalid link' };
@@ -36,6 +37,8 @@ struct State {
     cooldown: Option<bool>,
     #[serde(default)]
     key: bool,
+    #[serde(default)]
+    challenge: bool,
     failure: Option<String>,
 }
 
@@ -68,21 +71,37 @@ impl ApprovalPage for Automation {
     }
 }
 
-pub async fn watch(page: &Automation) -> String {
-    watch_page(page, APPROVAL_WINDOW, Duration::from_millis(500)).await
+pub async fn watch(page: &Automation, lock: &mut ConsoleLock) -> String {
+    watch_page(page, lock, APPROVAL_WINDOW, Duration::from_millis(500)).await
 }
 
 #[allow(clippy::future_not_send)] // The watcher stays on the same task as the approval command.
-async fn watch_page(page: &impl ApprovalPage, timeout: Duration, interval: Duration) -> String {
+async fn watch_page(
+    page: &impl ApprovalPage,
+    lock: &mut ConsoleLock,
+    timeout: Duration,
+    interval: Duration,
+) -> String {
     let mut deadline = Instant::now() + timeout;
     let mut requested_key = false;
-    let mut lock = ConsoleLock::default();
+
     let mut strategy = SignIn::default();
     loop {
         let paused = lock.wait(page.focus()).await;
         deadline += paused;
         strategy.pause(paused);
+        if !paused.is_zero() {
+            requested_key = false;
+        }
+        let started = Instant::now();
         let state = page.state().await;
+        if state.challenge {
+            sleep(interval).await;
+            let spent = started.elapsed();
+            deadline += spent;
+            strategy.pause(spent);
+            continue;
+        }
         if let Some(failure) = state.failure {
             return failure;
         }
@@ -92,7 +111,7 @@ async fn watch_page(page: &impl ApprovalPage, timeout: Duration, interval: Durat
             // Navigation can interrupt the driver's acknowledgement after a click.
             requested_key = true;
             if page.click(KEY).await.is_ok() {
-                println!(
+                eprintln!(
                     "  Clicked \"Use security key\"; approve with Touch ID or your security key."
                 );
             }
@@ -115,6 +134,7 @@ mod tests {
 
     #[derive(Default)]
     struct Page {
+        challenges: Cell<u8>,
         box_clicks: Cell<usize>,
         after_key: Cell<usize>,
         clicks: RefCell<Vec<String>>,
@@ -122,9 +142,17 @@ mod tests {
 
     impl ApprovalPage for Page {
         fn state(&self) -> impl Future<Output = State> {
+            if self.challenges.get() > 0 {
+                self.challenges.set(self.challenges.get() - 1);
+                return ready(State {
+                    challenge: true,
+                    ..State::default()
+                });
+            }
             let mut state = State {
                 cooldown: Some(self.box_clicks.get() >= 2),
                 key: true,
+                challenge: false,
                 failure: None,
             };
             if self.clicks.borrow().iter().any(|selector| selector == KEY) {
@@ -150,7 +178,15 @@ mod tests {
     #[tokio::test]
     async fn npm_approval_clicks_once_after_readback_and_keeps_watching() {
         let page = Page::default();
-        let failure = watch_page(&page, Duration::from_secs(2), Duration::from_millis(1)).await;
+        // The challenge alone outlasts the active budget.
+        page.challenges.set(20);
+        let failure = watch_page(
+            &page,
+            &mut ConsoleLock::default(),
+            Duration::from_millis(300),
+            Duration::from_millis(20),
+        )
+        .await;
         assert_eq!(failure, "Something went wrong");
         assert_eq!(*page.clicks.borrow(), [COOLDOWN, COOLDOWN, KEY]);
     }

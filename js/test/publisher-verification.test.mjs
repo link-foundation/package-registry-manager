@@ -111,7 +111,7 @@ test("failed settings are retried on the same profile and successful reads are s
       ok: true,
       status: 200,
       json: async () => ({
-        crate: { max_version: "1.0.0" },
+        crate: { name: "tool", max_version: "1.0.0" },
         versions: [{ num: "1.0.0" }],
       }),
     }),
@@ -119,6 +119,12 @@ test("failed settings are retried on the same profile and successful reads are s
   const text = renderStatusText(await buildStatusReport(result));
   assert.match(text, /not signed in.*--keep-browser-open/);
   assert.doesNotMatch(text, /use --verify-publishers with a signed-in profile/);
+  assert.match(
+    (await session.options.readCratesPublishers("other")).reason,
+    /not signed in/,
+  );
+  assert.equal(calls, 1);
+  session.authenticationChanged();
   for (let i = 0; i < 2; i++) {
     assert.deepEqual(await session.options.readCratesPublishers("tool"), []);
   }

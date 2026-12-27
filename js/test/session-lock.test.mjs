@@ -84,12 +84,12 @@ test("waitForScreenUnlock does nothing while the console is unlocked", async () 
 });
 
 test("waitForScreenUnlock wakes, waits, then refocuses the browser", async () => {
-  const states = [true, true, false];
+  const states = [true, undefined, true, false];
   const messages = [];
   let wakes = 0;
   let focused = 0;
   const paused = await waitForScreenUnlock({
-    locked: async () => states.shift() ?? false,
+    locked: async () => states.shift(),
     pollMs: 1,
     wake: async () => {
       wakes += 1;
@@ -100,6 +100,7 @@ test("waitForScreenUnlock wakes, waits, then refocuses the browser", async () =>
     log: (message) => messages.push(message),
   });
   assert.ok(paused > 0);
+  assert.equal(states.length, 0);
   assert.equal(wakes, 1);
   assert.equal(focused, 1);
   assert.deepEqual(messages, [

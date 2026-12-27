@@ -1,0 +1,741 @@
+//! Read-only release and registry status. No setup or sign-in is implicit.
+mod providers;
+pub mod web;
+use super::{write_stdout, Args, Inspection, OutputFormat, Registry, RegistryClient};
+use anyhow::{bail, Result};
+use package_registry_manager::{repository_identity::repository_slug, Package};
+use serde_json::{json, Value};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::LazyLock,
+    time::Duration,
+};
+use tokio::time::{sleep, timeout, Instant};
+
+#[derive(Debug, clap::Args)]
+#[allow(clippy::struct_excessive_bools)]
+pub struct Options {
+    #[arg(long,value_parser=super::parse_registry)]
+    pub registry: Vec<Registry>,
+    #[arg(long)]
+    pub package: Option<String>,
+    #[arg(long)]
+    pub workflow: Option<String>,
+    #[arg(long,conflicts_with="no_release",value_parser=clap::value_parser!(u64).range(1..))]
+    run: Option<u64>,
+    #[arg(long, conflicts_with = "no_release")]
+    wait: bool,
+    #[arg(long,default_value_t=5000,value_parser=clap::value_parser!(u64).range(1..))]
+    interval_ms: u64,
+    #[arg(long,default_value_t=1_800_000,value_parser=clap::value_parser!(u64).range(1..))]
+    timeout_ms: u64,
+    #[arg(long)]
+    no_release: bool,
+    #[arg(long)]
+    require_published: bool,
+    #[arg(long)]
+    require_ready: bool,
+}
+
+static TAG: LazyLock<regex::Regex> = LazyLock::new(|| {
+    regex::Regex::new(r"^v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$").unwrap()
+});
+
+async fn gh(args: &[&str]) -> Result<Value, &'static str> {
+    let output = timeout(
+        Duration::from_secs(30),
+        tokio::process::Command::new("gh")
+            .args(args)
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await
+    .map_err(|_| "temporary GitHub failure")?
+    .map_err(|_| "install and authenticate gh")?;
+    if !output.status.success() {
+        let text = String::from_utf8_lossy(&output.stderr).to_lowercase();
+        return Err(
+            if [
+                "http 5",
+                "http 429",
+                "temporar",
+                "timed out",
+                "timeout",
+                "econnreset",
+            ]
+            .iter()
+            .any(|word| text.contains(word))
+            {
+                "temporary GitHub failure"
+            } else {
+                "check GitHub permissions, repository and run selection"
+            },
+        );
+    }
+    serde_json::from_slice(&output.stdout).map_err(|_| "invalid GitHub response")
+}
+
+async fn poll(
+    slug: &str,
+    workflow: &str,
+    branch: Option<&str>,
+    id: &mut Option<u64>,
+) -> Result<Value, &'static str> {
+    if id.is_none() {
+        let runs = gh(&[
+            "run",
+            "list",
+            "--repo",
+            slug,
+            "--workflow",
+            workflow,
+            "--limit",
+            "50",
+            "--json",
+            "databaseId,event,headBranch,createdAt",
+        ])
+        .await?;
+        *id = runs
+            .as_array()
+            .ok_or("invalid workflow history")?
+            .iter()
+            .filter(|run| {
+                let head = run["headBranch"].as_str();
+                matches!(run["event"].as_str(), Some("push" | "workflow_dispatch"))
+                    && (head == branch || head.is_some_and(|s| TAG.is_match(s)))
+            })
+            .max_by_key(|run| (run["createdAt"].as_str(), run["databaseId"].as_u64()))
+            .and_then(|run| run["databaseId"].as_u64());
+    }
+    let Some(number) = id else {
+        return Ok(json!({"state":"missing","run":null,"jobs":[]}));
+    };
+    let run = gh(&[
+        "run",
+        "view",
+        &number.to_string(),
+        "--repo",
+        slug,
+        "--json",
+        "databaseId,status,conclusion,url,headSha,headBranch,event,createdAt,updatedAt,jobs",
+    ])
+    .await?;
+    let state = match (run["status"].as_str(), run["conclusion"].as_str()) {
+        (None, _) => return Err("invalid release run"),
+        (Some("completed"), Some("success")) => "succeeded",
+        (
+            Some("completed"),
+            Some("failure" | "cancelled" | "timed_out" | "startup_failure" | "action_required"),
+        ) => "failed",
+        (Some("completed"), _) => "completed",
+        _ => "running",
+    };
+    let mut jobs = run["jobs"].as_array().cloned().unwrap_or_default();
+    for job in &mut jobs {
+        job["id"] = job["databaseId"].clone();
+        job["failed_steps"] = json!(job["steps"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|step| step["conclusion"] == "failure")
+            .map(|step| &step["name"])
+            .collect::<Vec<_>>());
+    }
+    let failed: Vec<_> = jobs
+        .iter()
+        .filter(|job| job["conclusion"] == "failure")
+        .collect();
+    let active: Vec<_> = jobs
+        .iter()
+        .filter(|job| job["status"] != "completed")
+        .collect();
+    Ok(json!({
+        "state": state,
+        "run": {
+            "id": number, "status": run["status"], "conclusion": run["conclusion"],
+            "url": run["url"], "head_branch": run["headBranch"], "head_sha": run["headSha"],
+            "event": run["event"], "created_at": run["createdAt"], "updated_at": run["updatedAt"]
+        },
+        "version": run["headBranch"].as_str().filter(|s| TAG.is_match(s)).map(|s| s.trim_start_matches('v')),
+        "jobs": jobs, "job_count": jobs.len(), "failed_jobs": failed,
+        "active_jobs": active, "completed_job_count": jobs.len() - active.len()
+    }))
+}
+
+impl Options {
+    pub fn validate(&self, args: &Args) -> Result<()> {
+        if args
+            .container
+            .tag
+            .as_ref()
+            .is_some_and(|tag| tag.trim().is_empty())
+        {
+            bail!("--container-tag requires a nonempty tag");
+        }
+        let account = args.org.is_some() || args.user.is_some();
+        if args.offline && (account || self.wait || self.run.is_some()) {
+            bail!("offline status requires a local checkout without --wait or --run");
+        }
+        if account && (self.wait || self.run.is_some()) {
+            bail!("account status does not support --run or --wait");
+        }
+        Ok(())
+    }
+    pub fn select(&self, inspection: &mut Inspection, container_tag: Option<&str>) {
+        inspection.packages.retain(|item| {
+            (self.registry.is_empty() || self.registry.contains(&item.registry))
+                && self.package.as_ref().is_none_or(|name| name == &item.name)
+        });
+        if let Some(tag) = container_tag {
+            for item in &mut inspection.packages {
+                if matches!(item.registry, Registry::DockerHub | Registry::Ghcr) {
+                    item.version = Some(tag.to_owned());
+                    item.audit
+                        .insert("version_source".into(), json!("--container-tag"));
+                }
+            }
+        }
+        if let Some(file) = &self.workflow {
+            for item in &mut inspection.packages {
+                if item.workflow_candidates.contains(file) {
+                    item.workflow = Some(file.clone());
+                }
+            }
+        }
+    }
+    async fn release(
+        &self,
+        slug: &str,
+        workflow: &str,
+        branch: Option<&str>,
+        verbose: bool,
+    ) -> Value {
+        let start = Instant::now();
+        let mut id = self.run;
+        let mut record = json!({"run":null,"jobs":[]});
+        let mut delay = self.interval_ms;
+        loop {
+            let remaining = Duration::from_millis(self.timeout_ms).saturating_sub(start.elapsed());
+            if remaining.is_zero() {
+                record["wait_timeout"] = json!(true);
+                break;
+            }
+            let result = timeout(remaining, poll(slug, workflow, branch, &mut id))
+                .await
+                .unwrap_or(Err("temporary GitHub failure"));
+            let retry = match result {
+                Ok(data) => {
+                    record = data;
+                    delay = self.interval_ms;
+                    record["state"] == "missing" || record["state"] == "running"
+                }
+                Err(message) => {
+                    record["state"] = json!("unavailable");
+                    record["error"] = json!(message);
+                    delay = delay
+                        .saturating_mul(2)
+                        .min(self.interval_ms.saturating_mul(16));
+                    message == "temporary GitHub failure"
+                }
+            };
+            if verbose {
+                eprintln!("status {workflow} {}", record["state"]);
+            }
+            if !self.wait || !retry {
+                break;
+            }
+            sleep(
+                Duration::from_millis(delay)
+                    .min(Duration::from_millis(self.timeout_ms).saturating_sub(start.elapsed())),
+            )
+            .await;
+        }
+        record["workflow"] = json!(workflow);
+        record["default_branch"] = json!(branch);
+        record
+    }
+
+    pub async fn report(
+        &self,
+        args: &Args,
+        inspection: &Inspection,
+        branch: Option<&str>,
+        client: &RegistryClient,
+    ) -> Result<Value> {
+        let slug = repository_slug(&inspection.repository);
+        let workflows: BTreeSet<_> = inspection
+            .packages
+            .iter()
+            .filter(|p| !excluded(p))
+            .filter_map(|p| self.workflow.as_ref().or(p.workflow.as_ref()))
+            .collect();
+        if self.run.is_some() && workflows.len() > 1 {
+            bail!("--run requires one publishing workflow");
+        }
+        let skipped = args.offline || self.no_release;
+        let mut branch = branch.map(str::to_owned);
+        if !skipped && branch.is_none() && self.run.is_none() && !workflows.is_empty() {
+            if let Some(name) = &slug {
+                branch = gh(&["api", &format!("repos/{name}")])
+                    .await
+                    .ok()
+                    .and_then(|repo| repo["default_branch"].as_str().map(str::to_owned));
+            }
+        }
+        let mut releases = Vec::new();
+        for file in workflows {
+            let release = if skipped {
+                json!({"state":"skipped","workflow":file,"run":null,"jobs":[]})
+            } else if branch.is_none() && self.run.is_none() {
+                json!({"state":"unavailable","workflow":file,"error":"cannot resolve the default branch. Check the GitHub origin and permissions"})
+            } else if let Some(name) = &slug {
+                self.release(name, file, branch.as_deref(), args.verbose)
+                    .await
+            } else {
+                json!({"state":"unavailable","workflow":file,"error":"repository has no GitHub origin"})
+            };
+            releases.push(release);
+        }
+        let mut packages = Vec::new();
+        let mut refreshed = BTreeMap::new();
+        let mut variables = BTreeMap::new();
+        for item in &inspection.packages {
+            let release = releases
+                .iter()
+                .find(|r| r["workflow"].as_str() == item.workflow.as_deref())
+                .unwrap_or(&Value::Null);
+            let mut expected = release["version"]
+                .as_str()
+                .map(str::to_owned)
+                .or_else(|| item.version.clone());
+            if item
+                .audit
+                .get("version_source")
+                .is_some_and(|source| source == "--container-tag")
+            {
+                expected.clone_from(&item.version);
+            }
+            if item.registry == Registry::GoModules {
+                if let Some(version) = &mut expected {
+                    if !version.starts_with('v') {
+                        version.insert(0, 'v');
+                    }
+                }
+            }
+            let mut updated = item.clone();
+            let mut present = item
+                .audit
+                .get("manifest_version_exists")
+                .and_then(Value::as_bool)
+                .or_else(|| {
+                    (item.exists_on_registry == Some(false) && item.registry != Registry::DockerHub)
+                        .then_some(false)
+                });
+            if !args.offline
+                && !excluded(item)
+                && expected.is_some()
+                && (expected != item.version
+                    || matches!(item.registry, Registry::Ghcr | Registry::Swiftpm)
+                    || (providers::supplemental(item.registry)
+                        && item.exists_on_registry == Some(true))
+                    || (self.wait && release["state"] == "succeeded" && present != Some(true)))
+            {
+                let key = (
+                    item.registry,
+                    item.name.clone(),
+                    expected.clone(),
+                    item.audit
+                        .get("distribution_repository")
+                        .and_then(Value::as_str),
+                );
+                let (seen, state) = match refreshed.entry(key) {
+                    std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
+                    std::collections::btree_map::Entry::Vacant(slot) => {
+                        let mut probe = item.clone();
+                        probe.version.clone_from(&expected);
+                        let mut delays = [500, 1500].into_iter();
+                        let state = loop {
+                            let state =
+                                Box::pin(providers::probe(client, &probe, slug.as_deref())).await;
+                            present = state
+                                .audit
+                                .get("manifest_version_exists")
+                                .and_then(Value::as_bool)
+                                .or_else(|| {
+                                    (state.exists == Some(false)
+                                        && item.registry != Registry::DockerHub)
+                                        .then_some(false)
+                                });
+                            if !self.wait
+                                || release["state"] != "succeeded"
+                                || present != Some(false)
+                            {
+                                break state;
+                            }
+                            let Some(ms) = delays.next() else {
+                                break state;
+                            };
+                            sleep(Duration::from_millis(ms)).await;
+                        };
+                        slot.insert((present, state))
+                    }
+                };
+                present = *seen;
+                if expected == item.version || providers::supplemental(item.registry) {
+                    updated.exists_on_registry = state.exists;
+                    updated.registry_http_status = state.registry_http_status;
+                    for key in [
+                        "manifest_version_exists",
+                        "version_state",
+                        "version_evidence_url",
+                        "latest_version",
+                        "registry_state_reason",
+                    ] {
+                        updated.audit.remove(key);
+                    }
+                    updated.audit.extend(state.audit.clone());
+                }
+            }
+            if !args.offline && item.authentication_gate.is_some() && !excluded(item) {
+                if let Some(name) = &slug {
+                    let state = providers::gate_state(item, name, &mut variables)
+                        .await
+                        .unwrap_or("unknown");
+                    updated.audit.insert("gate_state".into(), json!(state));
+                }
+            }
+            packages.push(package_status(
+                &updated,
+                expected.as_deref(),
+                present,
+                release,
+            ));
+        }
+        let first = releases.first().cloned().unwrap_or_else(|| {
+            json!({"state": if skipped { "skipped" } else { "unavailable" },
+                "workflow": null, "run": null, "jobs": []})
+        });
+        let mut report = json!({
+            "schema_version": 1, "repository": {"root": inspection.repository.root, "name": slug},
+            "packages": packages, "release": first, "releases": releases
+        });
+        if !skipped && !packages.is_empty() {
+            let failed = releases
+                .iter()
+                .filter(|r| r["run"]["conclusion"] == "failure")
+                .filter_map(|r| r["run"]["id"].as_u64())
+                .collect();
+            let selected = releases
+                .iter()
+                .filter_map(|r| r["workflow"].as_str())
+                .collect();
+            report["branch_protection"] = Box::pin(crate::branch_audit::audit(
+                inspection,
+                branch.as_deref(),
+                selected,
+                failed,
+            ))
+            .await;
+        }
+        summarize(&mut report, &packages, false);
+        Ok(report)
+    }
+    pub fn output(&self, report: &Value, format: OutputFormat) -> Result<()> {
+        match format {
+            OutputFormat::Json => {
+                write_stdout(&format!("{}\n", serde_json::to_string_pretty(report)?))?;
+            }
+            OutputFormat::Text => {
+                if let Some(repos) = report["repositories"].as_array() {
+                    for repo in repos {
+                        render(repo)?;
+                    }
+                } else {
+                    render(report)?;
+                }
+            }
+        }
+        if (self.require_ready && report["readiness"]["ok"] != true)
+            || (self.require_published && report["summary"]["ok"] != true)
+            || (self.wait
+                && report["releases"].as_array().is_none_or(|runs| {
+                    runs.is_empty()
+                        || runs
+                            .iter()
+                            .any(|r| r["state"] != "succeeded" || r["wait_timeout"] == true)
+                }))
+        {
+            bail!("status requirements were not met");
+        }
+        Ok(())
+    }
+}
+
+fn excluded(item: &Package) -> bool {
+    !item.publishable
+        || !item.repository_mismatches.is_empty()
+        || item
+            .audit
+            .get("template_manifest")
+            .is_some_and(|v| v == true)
+        || item
+            .audit
+            .get("identity_conflicts")
+            .and_then(Value::as_array)
+            .is_some_and(|v| !v.is_empty())
+}
+
+fn job_state(item: &Package, release: &Value) -> Option<&'static str> {
+    let Some(jobs) = release["jobs"].as_array().filter(|jobs| !jobs.is_empty()) else {
+        return match release["state"].as_str() {
+            Some("succeeded") => Some("succeeded"),
+            Some("running") => Some("running"),
+            Some("failed") => Some("failed"),
+            _ => None,
+        };
+    };
+    let mut result = "unknown";
+    for job in jobs {
+        let Some(name) = job["name"].as_str() else {
+            continue;
+        };
+        let actual = name.to_lowercase();
+        if !item.workflow_jobs.iter().any(|candidate| {
+            let expected = candidate.to_lowercase();
+            expected.split(" / ").count() == actual.split(" / ").count()
+                && expected
+                    .split(" / ")
+                    .zip(actual.split(" / "))
+                    .all(|(part, label)| {
+                        label == part
+                            || label
+                                .strip_prefix(part)
+                                .is_some_and(|suffix| suffix.starts_with(" ("))
+                    })
+        }) {
+            continue;
+        }
+        match job["conclusion"].as_str() {
+            Some("failure" | "cancelled" | "timed_out" | "startup_failure" | "action_required") => {
+                return Some("failed")
+            }
+            Some("success") => result = "succeeded",
+            _ if result != "succeeded" && job["status"] != "completed" => result = "running",
+            _ => {}
+        }
+    }
+    Some(result)
+}
+
+fn package_status(
+    item: &Package,
+    expected: Option<&str>,
+    present: Option<bool>,
+    release: &Value,
+) -> Value {
+    let mut row = json!(item);
+    let outcome = job_state(item, release);
+    let staged = row["publish_operation"] == "stage";
+    let state = if !item.publishable {
+        "not-publishable"
+    } else if excluded(item) {
+        "excluded"
+    } else if row["version_state"] == "processing" && present != Some(true) {
+        "processing"
+    } else {
+        match (expected, present, outcome) {
+            (None, _, _) | (_, None, _) => "unknown",
+            (_, Some(true), _) => "published",
+            (_, _, Some("running")) => "pending",
+            (_, _, Some("succeeded")) if staged => "staged",
+            (_, _, Some("succeeded")) => "missing",
+            (_, _, Some("failed")) => "failed",
+            _ => "not-published",
+        }
+    };
+    let oidc = matches!(
+        item.registry,
+        Registry::Npm | Registry::CratesIo | Registry::PyPi | Registry::NuGet
+    );
+    let cached =
+        item.publisher_settings_reason.as_deref() == Some("recently confirmed npm publisher");
+    let gate = item.audit.get("gate_state").and_then(Value::as_str);
+    let readiness = if item.publisher_settings_verified == Some(false)
+        && !item.repository_mismatches.is_empty()
+        && item
+            .repository_mismatches
+            .iter()
+            .all(|m| m.source == "trusted publisher")
+    {
+        "mismatch"
+    } else if excluded(item) {
+        "excluded"
+    } else if !oidc {
+        "unsupported"
+    } else if item.workflow.is_none() && !item.workflow_candidates.is_empty() {
+        "unknown"
+    } else if item.workflow.is_none()
+        || item
+            .configured_publishers
+            .as_ref()
+            .is_some_and(Vec::is_empty)
+    {
+        "missing"
+    } else if item.publisher_settings_verified == Some(false) {
+        "mismatch"
+    } else if cached || item.publisher_settings_verified != Some(true) {
+        "inaccessible"
+    } else if !item
+        .publishing_policy
+        .as_deref()
+        .is_some_and(|mode| mode.contains("oidc"))
+        || (item.authentication_gate.is_some() && !matches!(gate, Some("enabled" | "disabled")))
+    {
+        "unknown"
+    } else if gate == Some("disabled") {
+        "missing"
+    } else if staged {
+        "staged"
+    } else {
+        "verified"
+    };
+    if let Some(state) = gate {
+        row["authentication_gate"]["state"] = json!(state);
+    }
+    row["expected_version"] = json!(expected);
+    if let Some(value) = present {
+        row["expected_version_exists"] = json!(value);
+    }
+    row["state"] = json!(state);
+    row["action"] = json!(match state {
+        "published" | "not-publishable" => "none",
+        "processing" => "wait for npm public integrity metadata. Do not publish again",
+        "pending" => "wait for the release workflow to finish",
+        "staged" => "check staging and approve public release",
+        "excluded" => "confirm package ownership and scope",
+        _ => "check the public version and release jobs",
+    });
+    let action = match readiness {
+        "verified" => "none",
+        "unsupported" => "check provider credentials or the release tag",
+        "excluded" => "confirm package ownership and scope",
+        _ => "check publisher settings and workflow permissions",
+    };
+    row["readiness"] = json!({"state": readiness, "workflow": item.workflow, "action": action});
+    row["capabilities"] = json!({"publisher_settings":oidc,"publication":if matches!(item.registry,Registry::Swiftpm|Registry::GoModules){"tag"}else{"registry"}});
+    row["workflow_intent"] = json!({"workflow":item.workflow,"policy":item.publishing_policy,"operation":row["publish_operation"].as_str().unwrap_or("direct")});
+    row["registry_settings"] = json!({"verified":item.publisher_settings_verified,"source":if cached{"receipt"}else if item.configured_publishers.is_some(){"live"}else{"unknown"}});
+    row["release_evidence"] = json!({"workflow":release["workflow"],"job_state": outcome.unwrap_or("unknown"),"trusted":item.trusted_publishing,"version_exists":present});
+    row
+}
+
+pub fn summarize(report: &mut Value, packages: &[Value], errors: bool) {
+    let mut counts = BTreeMap::new();
+    for row in packages {
+        *counts
+            .entry(row["state"].as_str().unwrap_or("unknown"))
+            .or_insert(0usize) += 1;
+    }
+    let total = packages.len()
+        - counts.get("excluded").copied().unwrap_or_default()
+        - counts.get("not-publishable").copied().unwrap_or_default();
+    let verified = packages
+        .iter()
+        .filter(|row| row["readiness"]["state"] == "verified")
+        .count();
+    report["summary"] = json!(counts);
+    report["summary"]["total"] = json!(packages.len());
+    report["summary"]["publishable"] = json!(total);
+    report["summary"]["ok"] =
+        json!(!errors && total > 0 && counts.get("published") == Some(&total));
+    let targets = packages
+        .iter()
+        .filter(|row| row["readiness"]["state"] != "excluded")
+        .count();
+    report["readiness"] =
+        json!({"total":targets,"verified":verified,"ok":!errors&&targets>0&&verified==targets});
+}
+
+fn render(report: &Value) -> Result<()> {
+    write_stdout(&format!("Repository {}\n", report["repository"]["root"]))?;
+    if let Some(summary) = report["branch_protection"]["summary"].as_str() {
+        write_stdout(&format!("{summary}\n"))?;
+    }
+    for run in report["releases"].as_array().into_iter().flatten() {
+        write_stdout(&format!(
+            "Release {} {} {}\n",
+            run["workflow"],
+            run["state"],
+            run["error"].as_str().unwrap_or("")
+        ))?;
+        for job in run["jobs"].as_array().into_iter().flatten() {
+            write_stdout(&format!(
+                "  {} {} {}\n",
+                job["name"], job["status"], job["conclusion"]
+            ))?;
+        }
+    }
+    for row in report["packages"].as_array().into_iter().flatten() {
+        write_stdout(&format!(
+            "{} {} {} {} publisher {}\n",
+            row["registry"],
+            row["name"],
+            row["expected_version"],
+            row["state"],
+            row["readiness"]["state"]
+        ))?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn unrelated_job_failure_does_not_override_successful_publisher() {
+        let mut pkg = Package::new(
+            Registry::Npm,
+            "demo".into(),
+            Some("1".into()),
+            "manifest".into(),
+        );
+        pkg.workflow_jobs.push("publish".into());
+        let release = json!({"state":"failed","jobs":[
+            {"name":"lint","conclusion":"failure"},
+            {"name":"Publish (linux)","conclusion":"success"}
+        ]});
+        assert_eq!(job_state(&pkg, &release), Some("succeeded"));
+        pkg.workflow_jobs = vec!["lint".into()];
+        assert_eq!(job_state(&pkg, &release), Some("failed"));
+    }
+
+    #[test]
+    fn provider_contract_separates_publication_and_readiness() {
+        let contract: Value =
+            serde_json::from_str(include_str!("../../tests/fixtures/status-contract.json"))
+                .unwrap();
+        for registry in Registry::ALL {
+            let pkg = Package::new(
+                registry,
+                "demo".into(),
+                Some("1.0.0".into()),
+                "manifest".into(),
+            );
+            let row = package_status(&pkg, Some("1.0.0"), Some(true), &Value::Null);
+            let group = contract
+                .as_object()
+                .unwrap()
+                .iter()
+                .find(|(_, list)| list.as_array().unwrap().contains(&row["registry"]))
+                .unwrap()
+                .0;
+            assert_eq!(
+                row["capabilities"]["publisher_settings"],
+                group == "settings"
+            );
+            assert_eq!(row["capabilities"]["publication"] == "tag", group == "tag");
+            assert_eq!(row["state"], "published");
+            assert_ne!(row["readiness"]["state"], "verified");
+        }
+    }
+}

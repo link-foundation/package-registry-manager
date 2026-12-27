@@ -1,3 +1,4 @@
+import { releaseHistory } from "./release-runs.mjs";
 import { trustNpmSpec } from "./prerequisites.mjs";
 import { probePackage } from "./registry-state.mjs";
 import {
@@ -10,9 +11,9 @@ import {
 export function bootstrapNames(log) {
   const names = [];
   for (const match of log.matchAll(
-    /npm owner setup required for ([^:\n]+):/gi,
+    /npm owner setup required for ([^:\n]+):|npm has no package (\S+) yet\b/gi,
   )) {
-    for (const name of match[1].split(/[,\s]+/).filter(Boolean)) {
+    for (const name of (match[1] ?? match[2]).split(/[,\s]+/).filter(Boolean)) {
       if (!/^(?:@[a-z0-9._-]+\/)?[a-z0-9][a-z0-9._-]*$/.test(name)) {
         return [];
       }
@@ -140,6 +141,16 @@ export async function recoverBootstrap(session) {
   }
   const { githubServices } = await import("./github.mjs");
   const github = session.options.github ?? githubServices(session.options);
+  const [latest] = await releaseHistory(session, slug, selection.branch);
+  if (
+    !latest ||
+    latest.databaseId !== selection.run.databaseId ||
+    latest.conclusion !== "failure"
+  ) {
+    throw new Error(
+      "The failed bootstrap run was superseded or changed. No jobs were restarted.",
+    );
+  }
   const result = await github.repair.verify({
     repo: slug,
     workflow: session.plan.trusted_publisher.workflow,
