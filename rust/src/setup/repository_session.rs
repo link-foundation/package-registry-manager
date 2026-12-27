@@ -61,16 +61,28 @@ impl Session<'_> {
                     "https://pypi.org/manage/project/{}/settings/publishing/",
                     crate::registry_state::encode_uri_component(&self.plan.package.name)
                 );
-                self.open(&url, true).await?;
-                prompt("Sign in and show the project's trusted publishers, then press Enter...")?;
-                let rows = self
-                    .automated()
-                    .await?
-                    .evaluate(PYPI_PUBLISHERS_SCRIPT)
-                    .await?;
-                if !rows.is_array() {
-                    bail!("could not read PyPI trusted publishers");
+                if self.options.no_browser {
+                    bail!("PyPI publisher verification requires an automated browser");
                 }
+                let script = format!(
+                    r##"location.href.split("?")[0].split("#")[0] === {} && document.querySelector(".table--publisher-list, #github-publisher-form") ? {PYPI_PUBLISHERS_SCRIPT} : null"##,
+                    serde_json::to_string(&url)?
+                );
+                if let Some(page) = &self.browser {
+                    let rows = page.evaluate(&script).await?;
+                    if rows.is_array() {
+                        return Ok(publisher_identities(&rows));
+                    }
+                }
+                self.open(&url, true).await?;
+                let rows = self
+                    .wait_for_page(
+                        &script,
+                        serde_json::Value::is_array,
+                        "Sign in to view the project's PyPI publishers.",
+                        Some(""),
+                    )
+                    .await?;
                 Ok(publisher_identities(&rows))
             }
         }

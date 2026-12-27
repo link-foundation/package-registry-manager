@@ -8,6 +8,44 @@ use std::time::Duration;
 
 #[allow(clippy::future_not_send)]
 impl Session<'_> {
+    /// Observe a previously approved action without resubmitting it.
+    pub(super) async fn wait_for_page(
+        &mut self,
+        script: &str,
+        ready: impl Fn(&serde_json::Value) -> bool,
+        message: &str,
+        route: Option<&str>,
+    ) -> Result<serde_json::Value> {
+        let mut lock = crate::session_lock::ConsoleLock::default();
+        let mut login = crate::sign_in_strategy::SignIn::default();
+        let registry = self.plan.registry;
+        let interval = self.options.poll_interval;
+        let mut deadline = tokio::time::Instant::now() + self.options.wait_timeout;
+        let page = self.automated().await?;
+        let mut focused = false;
+        loop {
+            let paused = lock.wait(page.focus()).await;
+            deadline += paused;
+            login.pause(paused);
+            let state = page.evaluate(script).await?;
+            if ready(&state) {
+                return Ok(state);
+            }
+            if tokio::time::Instant::now() >= deadline {
+                bail!("browser action remains unverified");
+            }
+            if !focused {
+                eprintln!("{message}");
+                page.focus().await;
+                focused = true;
+            }
+            if let Some(route) = route {
+                login.advance(page, registry, route).await;
+            }
+            tokio::time::sleep(interval).await;
+        }
+    }
+
     /// Open a URL in the default browser, or in the automation profile when
     /// `automate` is set (form filling) or `--browser automated` was chosen.
     pub(super) async fn open(&mut self, url: &str, automate: bool) -> Result<()> {

@@ -320,8 +320,7 @@ impl CiCredentialAdapter for TokenHost<'_, '_> {
                 .format(&time::format_description::well_known::Rfc3339)?,
         );
         self.session.automated().await?.evaluate(&script).await?;
-        prompt(&format!("Review the publishing scope ({}) and expiry, create the token in this browser, then press Enter (never paste its value)...",self.provider.scope))?;
-        let value = self.session.automated().await?.evaluate(READ_TOKEN).await?;
+        let value=self.session.wait_for_page(READ_TOKEN,|s|s["value"].as_str().is_some_and(|v|!v.is_empty()),&format!("Review scope ({}) and expiry, then create the token in this browser. Never paste credentials.",self.provider.scope),None).await?;
         Ok(Credential {
             value: value["value"].as_str().unwrap_or_default().into(),
             id: value["id"].as_str().unwrap_or_default().into(),
@@ -506,9 +505,14 @@ impl CiCredentialAdapter for TokenHost<'_, '_> {
             .await?
             .goto(self.provider.url.trim_end_matches("/create"))
             .await?;
-        prompt(&format!(
-            "Revoke registry token {id} in this browser, then press Enter..."
-        ))?;
+        self.session
+            .wait_for_page(
+                &revoked_script(id),
+                |s| s == true,
+                "Revoke the replaced registry token in this browser.",
+                None,
+            )
+            .await?;
         Ok(())
     }
     async fn revoked(&mut self, id: &str) -> Result<bool> {

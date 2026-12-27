@@ -71,6 +71,8 @@ export async function runPackagistDriver(sources) {
       plan: input.plan,
       options: { ...input.options, github },
       stepResults: [],
+      waitForScreenUnlock: () => rpc("unlock", ""),
+      activateBrowser: () => rpc("focus", ""),
       prompt: (message) => rpc("prompt", message),
       automatedPage: async () => ({
         goto: (url) => rpc("goto", url),

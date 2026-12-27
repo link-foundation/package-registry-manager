@@ -67,8 +67,11 @@ export async function acquirePackagistCredential(session, main = false) {
       true,
     );
     const read = () => page.evaluate(`(${packagistPage})(${main})`);
-    await page.goto(PROFILE);
     let state = await read();
+    if (state.status !== "authenticated") {
+      await page.goto(PROFILE);
+      state = await read();
+    }
     for (
       let attempt = 0;
       attempt < 2 && state.status !== "authenticated";
@@ -100,11 +103,20 @@ export async function acquirePackagistCredential(session, main = false) {
       }
     }
     if (state.status !== "authenticated") {
-      await session.prompt(
-        "Complete Packagist login or account registration in this browser, including any required GitHub grant, then press Enter (never paste a token)...",
-      );
-      await page.goto(PROFILE);
-      state = await read();
+      console.error("Complete Packagist authentication in the browser.");
+      await session.activateBrowser?.();
+      let deadline = Date.now() + (session.options.waitTimeoutMs ?? 600000);
+      let openedProfile = false;
+      while (state.status !== "authenticated" && Date.now() < deadline) {
+        deadline += (await session.waitForScreenUnlock?.()) ?? 0;
+        session.options.signal?.throwIfAborted();
+        if (state.status === "profile-needed" && !openedProfile) {
+          await page.goto(PROFILE);
+          openedProfile = true;
+        }
+        await (session.options.sleep ?? delay)(500);
+        state = await read();
+      }
     }
     if (state.status !== "authenticated" || !state.username || !state.token) {
       return failed(

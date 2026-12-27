@@ -1,3 +1,4 @@
+import { waitForCompletion } from "./browser-completion.mjs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { githubServices } from "./github.mjs";
@@ -203,10 +204,12 @@ export async function setupCredential(session) {
         ),
       );
       await session.submitPrefilledSignIn?.({ formGraceMs: 5_000 });
-      await session.prompt(
-        `Review the publishing scope (${provider.scope}) and expiry, create the token in this browser, then press Enter (never paste its value)...`,
+      return waitForCompletion(
+        session,
+        () => page.evaluate(READ_TOKEN),
+        (token) => token?.value,
+        `Review scope (${provider.scope}) and expiry, then create the token in this browser. Never paste credentials.`,
       );
-      return page.evaluate(READ_TOKEN);
     },
     ensure: async (credential, health) => {
       const repos = targets;
@@ -322,8 +325,11 @@ export async function setupCredential(session) {
       }
       await page.goto(provider.url.replace(/\/create$/, ""));
       await session.submitPrefilledSignIn?.({ formGraceMs: 5_000 });
-      await session.prompt(
-        `Revoke registry token ${id} in this browser, then press Enter...`,
+      await waitForCompletion(
+        session,
+        () => page.evaluate(revokedScript(id)),
+        (result) => result === true,
+        "Revoke the replaced registry token in this browser.",
       );
     },
     revoked: (id) =>

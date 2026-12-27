@@ -26,6 +26,7 @@ impl Session<'_> {
                 .context("Packagist stdout unavailable")?,
         )
         .lines();
+        let mut lock = crate::session_lock::ConsoleLock::default();
         let result = loop {
             let message = crate::packagist::message(&mut stdout).await?;
             if message.get("results").is_some() || message.get("error").is_some() {
@@ -33,6 +34,14 @@ impl Session<'_> {
             }
             let argument = message["argument"].as_str().unwrap_or_default();
             let response: Result<Value> = match message["operation"].as_str() {
+                Some("unlock") => Ok(json!(lock
+                    .wait(self.visible_automated().await?.focus())
+                    .await
+                    .as_millis())),
+                Some("focus") => {
+                    self.visible_automated().await?.focus().await;
+                    Ok(Value::Null)
+                }
                 Some("prompt") => prompt(argument).map(Value::String),
                 Some("goto") => self
                     .visible_automated()

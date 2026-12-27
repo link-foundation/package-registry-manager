@@ -1,3 +1,4 @@
+import { waitForCompletion } from "./browser-completion.mjs";
 import { selectReleaseRun } from "./release-runs.mjs";
 import { pageFetchScript, readCratesPublishers } from "./crates-api.mjs";
 import {
@@ -139,14 +140,23 @@ export function pypiRemovalScript(id) {
 
 async function pypiPublishers(session) {
   const url = `https://pypi.org/manage/project/${encodeURIComponent(session.plan.package.name)}/settings/publishing/`;
-  await session.open(url, true);
-  await session.submitPrefilledSignIn?.({ formGraceMs: 5_000 });
-  await session.prompt(
-    "Sign in and show the project's trusted publishers, then press Enter...",
-  );
-  const rows = await session.automation?.evaluate(PYPI_PUBLISHERS_SCRIPT);
+  const script = `location.href.split("?")[0].split("#")[0] === ${JSON.stringify(url)} && document.querySelector(".table--publisher-list, #github-publisher-form") ? ${PYPI_PUBLISHERS_SCRIPT} : null`;
+  const read = () => session.automation?.evaluate(script);
+  let rows = await read();
   if (!Array.isArray(rows)) {
-    throw new Error("could not read PyPI trusted publishers");
+    await session.open(url, true);
+    if (!session.automation) {
+      throw new Error(
+        "PyPI publisher verification requires an automated browser",
+      );
+    }
+    rows = await waitForCompletion(
+      session,
+      read,
+      Array.isArray,
+      "Sign in to view the project's PyPI publishers.",
+      () => session.submitPrefilledSignIn?.({ formGraceMs: 5000 }),
+    );
   }
   return publisherIdentities(rows);
 }
