@@ -479,13 +479,7 @@ fn opens_approval_links_in_the_application_chosen_with_open_with() {
         &["--browser", "default", "--open-with", "xdg-open"],
     );
     let url = "https://www.npmjs.com/login?next=/login/cli/fake";
-    assert!(
-        run.stdout
-            .lines()
-            .any(|line| line == format!("Opening {url} in xdg-open")),
-        "{}",
-        run.stdout
-    );
+    assert!(!run.stdout.contains(url), "approval URL leaked to stdout");
     // macOS opens the chosen application with `open -a xdg-open <url>`.
     let is_opener = |entry: &&Value| matches!(entry["argv"][0].as_str(), Some("open" | "xdg-open"));
     let deadline = Instant::now() + Duration::from_secs(10);

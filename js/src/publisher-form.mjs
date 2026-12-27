@@ -483,7 +483,7 @@ export async function submitPrefilledSignIn(
       log(
         "  Submitted the prefilled sign-in form; complete passkey or 2FA if prompted.",
       );
-      const twoFactorDeadline = Date.now() + twoFactorGraceMs;
+      let twoFactorDeadline = Date.now() + twoFactorGraceMs;
       for (;;) {
         if (signal?.aborted || state.remembered || state.confirmed) {
           return { ...signIn, strategy: "password" };
@@ -494,6 +494,13 @@ export async function submitPrefilledSignIn(
         await delay(Math.min(pollIntervalMs, 250), undefined, { signal }).catch(
           () => {},
         );
+        twoFactorDeadline +=
+          (await wait({
+            signal,
+            log,
+            locked,
+            focus: () => focusApplication({ app, pid }),
+          })) ?? 0;
         if (signal?.aborted) {
           return { ...signIn, strategy: "password" };
         }

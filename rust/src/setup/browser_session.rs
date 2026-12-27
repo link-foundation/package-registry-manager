@@ -1,5 +1,5 @@
 //! Browser routing shared by login, approval, and publisher steps.
-use super::{render, resolve_program, BrowserMode, Session};
+use super::{resolve_program, BrowserMode, Session};
 use crate::browser::open_in_user_browser;
 use crate::default_browser::{detect_default_browser, open_with_command};
 use anyhow::{bail, Result};
@@ -56,14 +56,14 @@ impl Session<'_> {
         if !automate && self.options.browser == BrowserMode::Default {
             let app = self.options.open_with;
             let label = self.default_browser_label();
-            println!("Opening {url} in {}", app.unwrap_or(&label));
+            eprintln!("Opening browser page in {}", app.unwrap_or(&label));
             let opened = match app {
                 Some(app) => self.open_with(url, app).await,
                 None => open_in_user_browser(url).await,
             };
-            if let Err(error) = opened {
+            if opened.is_err() {
                 eprintln!(
-                    "warning: could not open {} ({error:#}); open the URL yourself",
+                    "warning: could not open {}",
                     app.unwrap_or("your default browser")
                 );
             }
@@ -78,7 +78,7 @@ impl Session<'_> {
     async fn open_with(&self, url: &str, app: &str) -> Result<()> {
         let command = open_with_command(url, app, std::env::consts::OS)?;
         if self.options.verbose {
-            eprintln!("+ {}", render(&command));
+            eprintln!("Opening browser with {}", command.program);
         }
         // Like the default browser's opener, a slow application keeps running.
         let opener = tokio::spawn(async move {

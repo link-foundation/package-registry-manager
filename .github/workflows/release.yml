@@ -599,6 +599,11 @@ jobs:
           bash scripts/run-with-budget-warning.sh "$TEST_BUDGET_SECONDS" "Test suite"
           cargo test --manifest-path rust/Cargo.toml --all-features --verbose
 
+      - name: Measure links-notation inspection and NuGet proposal
+        run: >-
+          cargo test --manifest-path rust/Cargo.toml --all-features --test unit
+          links_notation_nuget_migration_keeps_pack_guard_fallback_and_id_token -- --nocapture
+
       - name: Run doc tests
         shell: bash
         env:

@@ -247,8 +247,14 @@ pub async fn run(args: &Args) -> Result<()> {
         let mut errors = Vec::new();
         let mut packages = Vec::new();
         for repo in &scan.report.repositories {
-            if repo.error.is_some() || repo.inspection.is_none() {
-                errors.push(json!({"repository":repo.repository,"error":repo.error}));
+            if repo.error.is_some()
+                || !repo.errors.is_empty()
+                || repo.inspection.is_none()
+                || repo.status == Some(ScanStatus::Incomplete)
+            {
+                errors.push(
+                    json!({"repository":repo.repository,"error":repo.error,"details":repo.errors}),
+                );
             }
             if let Some(inspection) = &repo.inspection {
                 let mut report = Box::pin(options.report(

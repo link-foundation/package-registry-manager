@@ -134,6 +134,7 @@ mod tests {
 
     #[derive(Default)]
     struct Page {
+        challenges: Cell<u8>,
         box_clicks: Cell<usize>,
         after_key: Cell<usize>,
         clicks: RefCell<Vec<String>>,
@@ -141,6 +142,13 @@ mod tests {
 
     impl ApprovalPage for Page {
         fn state(&self) -> impl Future<Output = State> {
+            if self.challenges.get() > 0 {
+                self.challenges.set(self.challenges.get() - 1);
+                return ready(State {
+                    challenge: true,
+                    ..State::default()
+                });
+            }
             let mut state = State {
                 cooldown: Some(self.box_clicks.get() >= 2),
                 key: true,
@@ -170,11 +178,13 @@ mod tests {
     #[tokio::test]
     async fn npm_approval_clicks_once_after_readback_and_keeps_watching() {
         let page = Page::default();
+        // The challenge alone outlasts the active budget.
+        page.challenges.set(20);
         let failure = watch_page(
             &page,
             &mut ConsoleLock::default(),
-            Duration::from_secs(2),
-            Duration::from_millis(1),
+            Duration::from_millis(300),
+            Duration::from_millis(20),
         )
         .await;
         assert_eq!(failure, "Something went wrong");

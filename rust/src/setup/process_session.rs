@@ -14,6 +14,13 @@ use crate::auth_urls::{
 };
 use crate::model::{CommandSpec, SetupStep};
 
+#[derive(Default)]
+struct ApprovalSession {
+    lock: crate::session_lock::ConsoleLock,
+    #[cfg(target_os = "macos")]
+    tab: Option<crate::native_browser::NativeTab>,
+}
+
 #[allow(clippy::future_not_send)]
 impl Session<'_> {
     fn approval_message(&self, message: &str) {
@@ -59,32 +66,46 @@ impl Session<'_> {
             }
         }
         let trust_create = npm && step.id == "attach-trusted-publisher";
-        let mut lock = crate::session_lock::ConsoleLock::default();
-        let mut attempt = 1;
-        loop {
-            if npm {
-                lock.wait(async {}).await;
-                lock.interrupted = false;
+        let mut approval = ApprovalSession::default();
+        let outcome = async {
+            let mut attempt = 1;
+            loop {
+                if npm {
+                    approval.lock.wait(async {}).await;
+                    approval.lock.interrupted = false;
+                }
+                // Each attempt holds the subprocess buffer and browser watcher across awaits.
+                let (result, linked, failure) = Box::pin(self.run_once(
+                    &command,
+                    &cwd,
+                    &env,
+                    mirror,
+                    &mut approval,
+                    trust_create,
+                ))
+                .await?;
+                if !npm {
+                    return Ok(result);
+                }
+                if approval.lock.interrupted
+                    && crate::approvals::interrupted_expiry(&result, linked, failure.as_deref())
+                {
+                    self.approval_message("Approval expired during lock. Requesting a fresh link.");
+                    continue;
+                }
+                match next_approval(&result, linked, failure.as_deref(), attempt)? {
+                    Some(message) => self.approval_message(&message),
+                    None => return Ok(result),
+                }
+                attempt += 1;
             }
-            // Each attempt holds the subprocess buffer and browser watcher across awaits.
-            let (result, linked, failure) =
-                Box::pin(self.run_once(&command, &cwd, &env, mirror, &mut lock, trust_create))
-                    .await?;
-            if !npm {
-                return Ok(result);
-            }
-            if lock.interrupted
-                && crate::approvals::interrupted_expiry(&result, linked, failure.as_deref())
-            {
-                self.approval_message("The approval expired during screen lock. Requesting a fresh link after unlock.");
-                continue;
-            }
-            match next_approval(&result, linked, failure.as_deref(), attempt)? {
-                Some(message) => self.approval_message(&message),
-                None => return Ok(result),
-            }
-            attempt += 1;
         }
+        .await;
+        #[cfg(target_os = "macos")]
+        if let Some(tab) = approval.tab {
+            tab.close().await;
+        }
+        outcome
     }
 
     async fn run_once(
@@ -93,7 +114,7 @@ impl Session<'_> {
         cwd: &Path,
         env: &BTreeMap<String, String>,
         mirror: bool,
-        lock: &mut crate::session_lock::ConsoleLock,
+        approval: &mut ApprovalSession,
         trust_create: bool,
     ) -> Result<(CommandOutput, bool, Option<String>)> {
         let npm = matches!(command.program.as_str(), "npm" | "npx");
@@ -137,18 +158,19 @@ impl Session<'_> {
                     && !*done.borrow()
                 {
                     if let Some(app) = self.options.open_with {
-                        if let Some(tab) = crate::native_browser::NativeTab::open(app, &url).await {
+                        if let Some(tab) =
+                            crate::native_browser::NativeTab::navigate(&mut approval.tab, app, &url)
+                                .await
+                        {
                             tokio::select! {
                                 biased;
-                                _ = done.wait_for(|finished| *finished) => {tab.close().await;}
+                                _ = done.wait_for(|finished| *finished) => {}
                                 link = urls.recv() => {
-                                    tab.close().await;
                                     next = link;
                                     continue;
                                 }
-                                failure = tab.watch(crate::approvals::APPROVAL_WINDOW,lock) => {
+                                failure = tab.watch(crate::approvals::APPROVAL_WINDOW, &mut approval.lock) => {
                                     if let Some(failure) = failure {
-                                        tab.close().await;
                                         let _ = stop.send(());
                                         return (linked, Some(failure));
                                     }
@@ -170,7 +192,7 @@ impl Session<'_> {
                                 next = link;
                                 continue;
                             }
-                            failure = browser::watch(page,lock) => {
+                            failure = browser::watch(page, &mut approval.lock) => {
                                 let _ = stop.send(());
                                 return (linked, Some(failure));
                             }
