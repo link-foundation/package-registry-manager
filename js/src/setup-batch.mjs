@@ -42,6 +42,7 @@ export async function executePlans(plans, options, summary = true) {
   options = {
     ...options,
     reads: new Map(),
+    npmAuth: options.npmAuth ?? {},
     rotatedSecrets: options.rotatedSecrets ?? new Map(),
     recoveryChanges: new Map(),
     recoveryQueue: [],

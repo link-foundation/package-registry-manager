@@ -87,7 +87,11 @@ if (tool === "node" && args[0] === "--version")
   console.log(process.env.FAKE_NODE_VERSION || "v20.19.4");
 if (tool === "npm") {
   if (args[0] === "--version") console.log("11.6.2");
-  if (args[0] === "whoami") process.exit(flag("session") ? 0 : 1);
+  if (args[0] === "whoami") {
+    if(flag("session")) console.log("maintainer");
+    process.exit(flag("session") ? 0 : 1);
+  }
+  if(args[0]==="access") {console.log('{"maintainer":"read-write"}');process.exit(0);}
   if (command === "profile get --json") {
     if (!flag("session")) process.exit(1);
     console.log(

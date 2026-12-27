@@ -70,6 +70,7 @@ function buildPlan(inspection, packageInfo, options) {
   ) {
     reason = "template placeholder";
   } else if (
+    packageInfo.registry !== "npm" &&
     owners?.length &&
     owner &&
     !owners.some((name) => name?.toLowerCase() === owner.toLowerCase())

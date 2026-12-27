@@ -394,10 +394,30 @@ export function applyPublisherTarget(item, options) {
   }
 }
 
+export function npmGrantWarning(publisher, item) {
+  const grants = publisher.permissions ?? [];
+  if (
+    grants.some(
+      (grant) => !["createPackage", "createStagedPackage"].includes(grant),
+    ) ||
+    (item.publish_operation === "stage" && grants.includes("createPackage"))
+  ) {
+    return `Unexpected npm permissions: ${grants.join(", ")}. Review the stored publisher before continuing.`;
+  }
+  if (
+    !["stage", "direct-and-stage"].includes(item.publish_operation) &&
+    grants.includes("createPackage") &&
+    grants.includes("createStagedPackage")
+  ) {
+    return "npm also granted stage publish alongside direct publish. Only direct publish was requested. Review this registry-added capability.";
+  }
+}
+
 /** Stage and direct uploads have separate npm permissions. */
 export function npmGrant(publisher, item) {
   const grants = publisher.permissions ?? [];
   return (
+    !npmGrantWarning(publisher, item)?.startsWith("Unexpected") &&
     (item.publish_operation === "stage" || grants.includes("createPackage")) &&
     (!["stage", "direct-and-stage"].includes(item.publish_operation) ||
       grants.includes("createStagedPackage"))
@@ -434,6 +454,14 @@ export function verifyPublisherSettings(item, repository) {
     );
     if (!item.warnings.length) {
       delete item.warnings;
+    }
+  }
+  if (item.registry === "npm") {
+    const warnings = matches
+      .map((p) => npmGrantWarning(p, item))
+      .filter(Boolean);
+    if (warnings.length) {
+      item.warnings = [...new Set([...(item.warnings ?? []), ...warnings])];
     }
   }
   if (unknown || !item.configured_publishers) {

@@ -213,6 +213,20 @@ impl Automation {
         } else {
             launch_options(browser, profile, verbose, domains)
         };
+        let background = !headless && domains.iter().any(|d| d.ends_with("npmjs.com"));
+        if background {
+            options
+                .restrictions
+                .retain(|flag| flag != "start-maximized");
+        }
+        // Keep Browser Commander's profile preparation, argument vector and CDP
+        // readiness checks. LaunchServices controls activation on a fresh Mac.
+        #[cfg(target_os = "macos")]
+        let _launcher = if background && options.engine == EngineType::Chromiumoxide {
+            Some(browser_cdp::background_launcher(&mut options)?)
+        } else {
+            None
+        };
         if let Some(source) = snapshot_options(browser) {
             // Boxed: the launch future is large, and every step awaits it.
             let launched = Box::pin(launch_snapshot(source, options))
@@ -302,10 +316,6 @@ impl Automation {
         if let Self::Attached(browser) = self {
             if !browser.select_origin(url).await? {
                 browser.page.goto(url).await?.wait_for_navigation().await?;
-            }
-            if !browser.approval_focused {
-                browser.page.bring_to_front().await?;
-                browser.approval_focused = true;
             }
             return Ok(());
         }

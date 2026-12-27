@@ -582,6 +582,8 @@ async function runCommand(values, command, browserOptions, probeOptions) {
     selected,
     {
       inspection,
+      npmAuth: probeOptions.npmAuth,
+      automation: probeOptions.approvalPage?.(),
       accountScan: roots.length > 1,
       format: values.format,
       workflow: planOptions.workflow,

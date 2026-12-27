@@ -139,14 +139,12 @@ export async function approveNpmList(item, session, auth) {
     !auth.attempted
   ) {
     auth.attempted = true;
-    const { mkdtemp } = await import("node:fs/promises");
-    const { tmpdir } = await import("node:os");
-    auth.directory = await mkdtemp(path.join(tmpdir(), "prm-npm-"));
-    auth.env = {
-      NPM_CONFIG_USERCONFIG: path.join(auth.directory, "npmrc"),
-      NPM_CONFIG_REGISTRY: "https://registry.npmjs.org/",
-    };
+    await isolatedLogin(auth);
     session.options.repository = auth.directory;
+    result = await list();
+    if (result.code === 0) {
+      return parseNpmSettings(result.stdout);
+    }
     const login = await run(
       "npm",
       ["login", "--auth-type=web", "--browser=false"],
@@ -157,4 +155,66 @@ export async function approveNpmList(item, session, auth) {
     }
   }
   return result.code === 0 ? parseNpmSettings(result.stdout) : undefined;
+}
+
+// Only npm can establish the current account's effective team access.
+export async function requireNpmWrite(session) {
+  const item = session.plan.package;
+  if (
+    session.plan.registry !== "npm" ||
+    session.conditions.has("package-missing")
+  ) {
+    return;
+  }
+  const npm = (args) =>
+    session.capture({ id: "check-sign-in", command: { program: "npm", args } });
+  const result = await npm(["whoami", "--browser=false"]);
+  const user = result.stdout?.trim();
+  if (result.code !== 0 || !user) {
+    throw new Error(
+      "npm identity unknown. Sign in before changing publisher settings.",
+    );
+  }
+  item.registry_account = user;
+  const access = await npm([
+    "access",
+    "list",
+    "collaborators",
+    item.name,
+    "--json",
+  ]);
+  let grants;
+  try {
+    if (access.code === 0) {
+      grants = JSON.parse(access.stdout);
+    }
+  } catch {
+    /* fail closed */
+  }
+  if (grants && typeof grants === "object" && !Array.isArray(grants)) {
+    if (["write", "read-write"].includes(grants[user])) {
+      return;
+    }
+    throw new Error(
+      `npm account ${user} lacks write access to ${item.name}. Check team membership.`,
+    );
+  }
+  if (session.owners?.some((name) => name === user)) {
+    return;
+  }
+  throw new Error(
+    "npm write access unknown. Check npm access list collaborators before continuing.",
+  );
+}
+
+export async function isolatedLogin(auth) {
+  auth.directory = path.join(
+    path.dirname(defaultBrowserProfile()),
+    "npm-session",
+  );
+  await mkdir(auth.directory, { recursive: true, mode: 0o700 });
+  auth.env = {
+    NPM_CONFIG_USERCONFIG: path.join(auth.directory, "npmrc"),
+    NPM_CONFIG_REGISTRY: "https://registry.npmjs.org/",
+  };
 }

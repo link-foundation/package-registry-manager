@@ -36,6 +36,7 @@ export async function runProcess(session, step, mirror, extra) {
   let env = extra ? { ...process.env, ...extra } : process.env;
   const npm = ["npm", "npx"].includes(command.program);
   if (npm) {
+    env = { ...env, ...session.options.npmAuth?.env };
     await session.detectDefaultBrowser();
     session.shim ??= await writeTtyShim();
     env = {
@@ -67,7 +68,6 @@ export async function runProcess(session, step, mirror, extra) {
           ready: () =>
             waitForScreenUnlock({
               log: session.options.log ?? console.log,
-              focus: () => session.activateBrowser?.(),
             }),
         })
       : run());
@@ -148,7 +148,6 @@ export async function openLink(
       signal: active,
       log,
       locked,
-      focus: () => session.activateBrowser?.(),
     })
       .then((ms) => {
         if (ms) {
@@ -174,7 +173,7 @@ export async function openLink(
       signal: active,
       wait,
       locked,
-      focus: () => session.activateBrowser?.(),
+
       snapshot: session.automation.snapshot
         ? (reason) =>
             session.automation.snapshot({ reason, log, sensitive: true })

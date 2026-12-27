@@ -50,6 +50,7 @@ impl Session<'_> {
         let npm = matches!(command.program.as_str(), "npm" | "npx");
         let mut env = extra.clone();
         if npm {
+            env.extend(self.npm_env());
             self.detect_default_browser().await;
             if self.shim.is_none() {
                 self.shim = Some(write_tty_shim()?);

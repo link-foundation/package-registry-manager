@@ -29,7 +29,7 @@ const STATE: &str = r"(() => {
     if (marked !== button) marked.removeAttribute('data-prm-npm-security-key');
   }
   button?.setAttribute('data-prm-npm-security-key', '');
-  return { cooldown: box ? box.checked : null, key: Boolean(button) };
+  return { cooldown: box ? box.checked : null, dismissed: /(?:passkey|security key|webauthn|authentication).{0,60}(?:cancelled|canceled|dismissed|failed to start|could not start|notallowederror)/i.test(text), key: Boolean(button) };
 })()";
 
 #[derive(Default, Deserialize)]
@@ -38,14 +38,41 @@ struct State {
     #[serde(default)]
     key: bool,
     #[serde(default)]
+    dismissed: bool,
+    #[serde(default)]
     challenge: bool,
     failure: Option<String>,
+}
+
+#[derive(Default)]
+pub(crate) struct Prompt {
+    seen: bool,
+    retried: bool,
+    dismissed: bool,
+}
+
+impl Prompt {
+    pub(crate) async fn observe(&mut self, pending: &mut bool, dismissed: bool) {
+        if *pending && !self.seen && cfg!(target_os = "macos") {
+            self.seen = crate::session_lock::mac_command(
+                "/usr/bin/osascript",
+                &["-l", "JavaScript", "-e", include_str!("../npm-prompt.js")],
+            )
+            .await
+            .is_some_and(|result| matches!(result.stdout.trim_ascii(), b"raised" | b"visible"));
+        }
+        if *pending && dismissed && !self.dismissed && !self.retried {
+            *pending = false;
+            self.retried = true;
+            self.seen = false;
+        }
+        self.dismissed = dismissed;
+    }
 }
 
 trait ApprovalPage {
     async fn state(&self) -> State;
     async fn click(&self, selector: &str) -> Result<()>;
-    async fn focus(&self) {}
     async fn sign_in(&self, _strategy: &mut SignIn) {}
 }
 
@@ -60,10 +87,6 @@ impl ApprovalPage for Automation {
 
     async fn click(&self, selector: &str) -> Result<()> {
         self.click(selector).await
-    }
-
-    async fn focus(&self) {
-        self.focus().await;
     }
 
     async fn sign_in(&self, strategy: &mut SignIn) {
@@ -84,15 +107,13 @@ async fn watch_page(
 ) -> String {
     let mut deadline = Instant::now() + timeout;
     let mut requested_key = false;
+    let mut prompt = Prompt::default();
 
     let mut strategy = SignIn::default();
     loop {
-        let paused = lock.wait(page.focus()).await;
+        let paused = lock.wait(async {}).await;
         deadline += paused;
         strategy.pause(paused);
-        if !paused.is_zero() {
-            requested_key = false;
-        }
         let started = Instant::now();
         let state = page.state().await;
         if state.challenge {
@@ -105,6 +126,7 @@ async fn watch_page(
         if let Some(failure) = state.failure {
             return failure;
         }
+        prompt.observe(&mut requested_key, state.dismissed).await;
         if !requested_key && state.cooldown == Some(false) {
             let _ = page.click(COOLDOWN).await;
         } else if !requested_key && state.key {
@@ -152,6 +174,7 @@ mod tests {
             let mut state = State {
                 cooldown: Some(self.box_clicks.get() >= 2),
                 key: true,
+                dismissed: false,
                 challenge: false,
                 failure: None,
             };

@@ -17,34 +17,44 @@ fn receipt(name: &str) -> Option<PathBuf> {
     )))
 }
 
-pub(super) fn remember(plan: &SetupPlan, output: &str) -> anyhow::Result<()> {
-    let (Some(target), Some(file)) = (&plan.oidc_publisher, receipt(&plan.package.name)) else {
-        return Ok(());
+pub(super) fn remember(plan: &SetupPlan, output: &str, created: bool) -> anyhow::Result<bool> {
+    let Some(target) = &plan.oidc_publisher else {
+        return Ok(false);
     };
-    let entries = npm_publishers(output);
-    let actual = entries
-        .iter()
-        .find(|entry| crate::repository_identity::publisher_matches(entry, target));
-    if actual.is_some_and(|entry| {
-        crate::repository_identity::grants_match(entry, &plan.package) == Some(false)
-    }) {
-        anyhow::bail!("npm stored a publisher without the required publish permissions");
+    let body = if created {
+        output
+            .lines()
+            .skip_while(|line| !crate::approvals::trust_stored(line))
+            .skip(1)
+            .collect::<Vec<_>>()
+            .join("\n")
+    } else {
+        output.to_owned()
+    };
+    let entries = npm_publishers(&body);
+    if created
+        && (entries.len() != 1 || entries[0].workflow.is_none() || entries[0].permissions.is_none())
+    {
+        return Ok(false);
     }
-    let grants = actual
-        .and_then(|entry| entry.permissions.as_ref())
-        .map_or_else(
-            || serde_json::json!(crate::repository_identity::required_grants(&plan.package)),
-            |values| serde_json::json!(values),
+    let Some(entry) = entries
+        .iter()
+        .find(|entry| crate::repository_identity::publisher_matches(entry, target))
+    else {
+        anyhow::bail!("Stored npm repository, workflow or environment differs from the requested publisher. Review npm trust list.");
+    };
+    if let Some(warning) = crate::repository_identity::grant_warning(entry, &plan.package) {
+        eprintln!("{warning}");
+    }
+    if crate::repository_identity::grants_match(entry, &plan.package) != Some(true) {
+        anyhow::bail!(
+            "Stored npm permissions differ from the requested publisher. Review npm trust list."
         );
-    save(
-        &file,
-        &plan.package,
-        &serde_json::json!({
-            "repository":format!("{}/{}",target.organization,target.repository),
-            "permissions":grants, "workflow":target.workflow,"environment":target.environment
-        }),
-    );
-    Ok(())
+    }
+    if let Some(file) = receipt(&plan.package.name) {
+        save(&file, &plan.package, &serde_json::to_value(entry)?);
+    }
+    Ok(true)
 }
 
 fn registry() -> Option<String> {
@@ -183,7 +193,26 @@ pub async fn npm_publisher_session(
                 );
             let mut session = Session::new(&plan, &options);
             session.browser = shared.take();
-            let result = session.run_process(&step, false).await;
+            let mut result = session.run_process(&step, false).await;
+            if result.as_ref().is_ok_and(|r| {
+                r.code != 0 && (r.stderr.contains("E401") || r.stderr.contains("ENEEDAUTH"))
+            }) && session.isolate_npm().is_ok()
+            {
+                result = session.run_process(&step, false).await;
+                if result.as_ref().is_ok_and(|r| {
+                    r.code != 0 && (r.stderr.contains("E401") || r.stderr.contains("ENEEDAUTH"))
+                }) {
+                    let login = SetupStep::new("sign-in", "Sign in to npm", StepKind::Command, "")
+                        .command("npm", &["login", "--auth-type=web", "--browser=false"]);
+                    if session
+                        .run_process(&login, false)
+                        .await
+                        .is_ok_and(|r| r.code == 0)
+                    {
+                        result = session.run_process(&step, false).await;
+                    }
+                }
+            }
             shared = session.browser.take();
             session.cleanup(false, true).await;
             result
@@ -233,4 +262,92 @@ pub fn parse(output: &str) -> Option<Vec<PublisherIdentity>> {
         || lower.contains("no trusted publisher")
         || lower.contains("no trust configurations found"))
     .then_some(parsed)
+}
+
+#[allow(clippy::future_not_send)]
+impl Session<'_> {
+    pub(super) fn npm_env(&self) -> std::collections::BTreeMap<String, String> {
+        let Some(path) = self.values.get("npm_config") else {
+            return std::collections::BTreeMap::new();
+        };
+        std::collections::BTreeMap::from([
+            ("NPM_CONFIG_USERCONFIG".into(), path.clone()),
+            (
+                "NPM_CONFIG_REGISTRY".into(),
+                "https://registry.npmjs.org/".into(),
+            ),
+        ])
+    }
+
+    fn isolate_npm(&mut self) -> anyhow::Result<()> {
+        let dir = crate::profile::default_browser_profile()?
+            .parent()
+            .ok_or_else(|| anyhow::anyhow!("missing state directory"))?
+            .join("npm-session");
+        let mut builder = std::fs::DirBuilder::new();
+        builder.recursive(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+        builder.create(&dir)?;
+        self.values.insert(
+            "npm_config".into(),
+            dir.join("npmrc").to_string_lossy().into_owned(),
+        );
+        Ok(())
+    }
+
+    pub(super) async fn check_npm_login(&mut self, step: &SetupStep) -> anyhow::Result<()> {
+        self.isolate_npm()?;
+        let file = &self.values["npm_config"];
+        let signed_in = Path::new(file).is_file() && self.capture(step).await?.code == 0;
+        self.toggle("signed-out", !signed_in);
+        Ok(())
+    }
+
+    pub(super) async fn require_npm_write(&self) -> anyhow::Result<()> {
+        if self.plan.registry != Registry::Npm || self.holds("package-missing") {
+            return Ok(());
+        }
+        let query = |args: &[&str]| {
+            SetupStep::new("check-sign-in", "Check npm access", StepKind::Check, "")
+                .command("npm", args)
+        };
+        let result = self.capture(&query(&["whoami", "--browser=false"])).await?;
+        let user = result.stdout.trim();
+        if result.code != 0 || user.is_empty() {
+            anyhow::bail!("npm identity unknown. Sign in before changing publisher settings.")
+        }
+        let name = &self.plan.package.name;
+        let access = self
+            .capture(&query(&["access", "list", "collaborators", name, "--json"]))
+            .await?;
+        if let Some(grants) =
+            serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&access.stdout)
+                .ok()
+                .filter(|_| access.code == 0)
+        {
+            if matches!(
+                grants.get(user).and_then(serde_json::Value::as_str),
+                Some("write" | "read-write")
+            ) {
+                return Ok(());
+            }
+            anyhow::bail!(
+                "npm account {user} lacks write access to {name}. Check team membership."
+            );
+        }
+        if !self
+            .values
+            .get("npm_owners")
+            .is_some_and(|owners| owners.lines().any(|owner| owner == user))
+        {
+            anyhow::bail!(
+                "npm write access unknown. Check npm access list collaborators before continuing."
+            );
+        }
+        Ok(())
+    }
 }

@@ -1,9 +1,14 @@
+import { existsSync } from "node:fs";
 import {
   prepareBuild,
   validateExports,
   artifactDigest,
 } from "./npm-artifact.mjs";
-import { rememberPublisher } from "./npm-settings.mjs";
+import {
+  rememberPublisher,
+  requireNpmWrite,
+  isolatedLogin,
+} from "./npm-settings.mjs";
 import { SetupBrowserSession } from "./setup-browser.mjs";
 import {
   readManifest,
@@ -56,7 +61,7 @@ import { PUBLISH_REJECTED, selectReleaseRun } from "./release-runs.mjs";
 import { runRepositoryRepair } from "./repository-repair.mjs";
 import { buildPythonDistribution } from "./python.mjs";
 import {
-  npmGrant,
+  npmGrantWarning,
   publisherIdentities,
   publisherMatches,
 } from "./repository-identity.mjs";
@@ -220,6 +225,13 @@ export class SetupSession extends SetupBrowserSession {
   }
 
   async runStep(step) {
+    if (
+      ["attach-trusted-publisher", "configure-trusted-publisher"].includes(
+        step.id,
+      )
+    ) {
+      await requireNpmWrite(this);
+    }
     if (step.id === "delete-token-secret") {
       this.options.reads?.clear();
     }
@@ -343,6 +355,7 @@ export class SetupSession extends SetupBrowserSession {
         `could not determine whether ${this.plan.package.name} exists on ${this.plan.registry}`,
       );
     }
+    this.owners = state.registry_owners;
     toggle(this.conditions, "package-missing", !state.exists);
     if (state.trusted === true && this.plan.mode !== "repair") {
       this.conditions.delete("trust-missing");
@@ -387,6 +400,20 @@ export class SetupSession extends SetupBrowserSession {
     const output = String(result.stdout ?? "");
     switch (step.id) {
       case "check-sign-in":
+        if (
+          result.code !== 0 &&
+          this.plan.registry === "npm" &&
+          !this.options.npmAuth?.env
+        ) {
+          await isolatedLogin((this.options.npmAuth ??= {}));
+          toggle(
+            this.conditions,
+            "signed-out",
+            !existsSync(this.options.npmAuth.env.NPM_CONFIG_USERCONFIG) ||
+              (await this.capture(step)).code !== 0,
+          );
+          return;
+        }
         toggle(this.conditions, "signed-out", result.code !== 0);
         return;
       case "check-trust":
@@ -402,6 +429,13 @@ export class SetupSession extends SetupBrowserSession {
                 ),
               )
             : listsTrustedPublisher(output));
+        if (
+          step.id === "verify-trusted-publisher" &&
+          trusted &&
+          this.plan.trusted_publisher
+        ) {
+          await this.storePublisher(publisherIdentities(output));
+        }
         toggle(this.conditions, "trust-missing", !trusted);
         if (step.id === "verify-trusted-publisher" && !trusted) {
           throw new Error(
@@ -698,35 +732,50 @@ export class SetupSession extends SetupBrowserSession {
   }
 
   async confirmTrustCreated(output) {
-    if (TRUST_STORED.test(stripAnsi(output))) {
-      this.recordRecoveryChange();
-      const expected = this.plan.trusted_publisher;
-      if (expected) {
-        const item = this.plan.package;
-        item.configured_publishers = [
-          {
-            repository: `${expected.organization}/${expected.repository}`,
-            workflow: expected.workflow,
-            permissions: publisherIdentities(output)[0]?.permissions ?? [
-              ...(item.publish_operation === "stage" ? [] : ["createPackage"]),
-              ...(["stage", "direct-and-stage"].includes(item.publish_operation)
-                ? ["createStagedPackage"]
-                : []),
-            ],
-            environment: expected.environment ?? null,
-          },
-        ];
-        if (!npmGrant(item.configured_publishers[0], item)) {
-          throw new Error(
-            "npm stored a publisher without the required publish permissions",
-          );
-        }
-        item.publisher_settings_verified = true;
-        await rememberPublisher(item, this.options);
-      }
-      console.log("  npm stored the trusted publisher.");
-      this.conditions.delete("trust-missing");
+    const clean = stripAnsi(output);
+    const marker = TRUST_STORED.exec(clean);
+    if (!marker || !this.plan.trusted_publisher) {
+      return;
     }
+    const entries = publisherIdentities(
+      clean.slice(marker.index + marker[0].length),
+    );
+    // Incomplete response leaves verify-trusted-publisher enabled.
+    if (
+      entries.length !== 1 ||
+      !entries[0].workflow ||
+      !entries[0].permissions
+    ) {
+      return;
+    }
+    await this.storePublisher(entries);
+  }
+
+  async storePublisher(entries) {
+    const item = this.plan.package;
+    const entry = entries.find((p) =>
+      publisherMatches(p, this.plan.trusted_publisher),
+    );
+    if (!entry) {
+      throw new Error(
+        "Stored npm repository, workflow or environment differs from the requested publisher. Review npm trust list.",
+      );
+    }
+    const warning = npmGrantWarning(entry, item);
+    if (warning) {
+      console.error(warning);
+    }
+    if (!publisherMatches(entry, this.plan.trusted_publisher, item)) {
+      throw new Error(
+        "Stored npm permissions differ from the requested publisher. Review npm trust list.",
+      );
+    }
+    item.configured_publishers = [entry];
+    item.publisher_settings_verified = true;
+    await rememberPublisher(item, this.options);
+    this.recordRecoveryChange();
+    console.log("  npm stored the trusted publisher.");
+    this.conditions.delete("trust-missing");
   }
 
   recordPack(output) {
@@ -808,7 +857,9 @@ export class SetupSession extends SetupBrowserSession {
     }
     const result = await exec(command.program, command.args, {
       cwd,
-      env: process.env,
+      env: ["npm", "npx"].includes(command.program)
+        ? { ...process.env, ...this.options.npmAuth?.env }
+        : process.env,
       capture: true,
       mirror: this.options.verbose,
       stdin: "ignore",
@@ -847,7 +898,6 @@ export class SetupSession extends SetupBrowserSession {
       ["workflow", "view", workflow, "--yaml", ...repoFlags],
       {
         cwd: this.cwd(step),
-        env: process.env,
         capture: true,
         mirror: this.options.verbose,
         stdin: "ignore",
@@ -868,7 +918,6 @@ export class SetupSession extends SetupBrowserSession {
     }
     const retry = await exec("gh", [...step.command.args, ...inputFlags], {
       cwd: this.cwd(step),
-      env: process.env,
       capture: true,
       mirror: this.options.verbose,
       stdin: "ignore",

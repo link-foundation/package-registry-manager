@@ -290,6 +290,12 @@ impl<'a> Session<'a> {
     }
 
     async fn run_step(&mut self, step: &SetupStep) -> Result<()> {
+        if matches!(
+            step.id.as_str(),
+            "attach-trusted-publisher" | "configure-trusted-publisher"
+        ) {
+            self.require_npm_write().await?;
+        }
         if step.id == "publish-container" {
             return self.publish_container(step).await;
         }
@@ -410,6 +416,16 @@ impl<'a> Session<'a> {
                 self.plan.registry
             );
         };
+        if let Some(owners) = state.audit.get("registry_owners").and_then(Value::as_array) {
+            self.values.insert(
+                "npm_owners".into(),
+                owners
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            );
+        }
         self.toggle("package-missing", !exists);
         if state.trusted == Some(true) && self.plan.mode != Some(crate::model::PlanMode::Repair) {
             self.conditions.remove("trust-missing");
@@ -477,6 +493,9 @@ impl<'a> Session<'a> {
         };
         let output = result.stdout.as_str();
         match step.id.as_str() {
+            "check-sign-in" if result.code != 0 && self.plan.registry == Registry::Npm => {
+                self.check_npm_login(step).await?
+            }
             "check-sign-in" => self.toggle("signed-out", result.code != 0),
             "check-trust" | "verify-trusted-publisher" => {
                 let trusted = result.code == 0
@@ -495,6 +514,12 @@ impl<'a> Session<'a> {
                                 })
                         },
                     );
+                if trusted
+                    && step.id == "verify-trusted-publisher"
+                    && npm_settings::remember(self.plan, output, false)?
+                {
+                    self.values.insert("recovery_changed".into(), "true".into());
+                }
                 self.toggle("trust-missing", !trusted);
                 if step.id == "verify-trusted-publisher" && !trusted {
                     bail!("npm does not list a trusted publisher for the package");
@@ -776,10 +801,13 @@ impl<'a> Session<'a> {
             "first-publish" => {
                 self.values.insert("recovery_changed".into(), "true".into());
             }
-            "attach-trusted-publisher" if trust_created(&result.stdout) => {
+            "attach-trusted-publisher"
+                if trust_created(&result.stdout)
+                    && npm_settings::remember(self.plan, &result.stdout, true)? =>
+            {
                 self.values.insert("recovery_changed".into(), "true".into());
                 println!("  npm stored the trusted publisher.");
-                npm_settings::remember(self.plan, &result.stdout)?;
+
                 self.conditions.remove("trust-missing");
             }
             "sign-in" => {
@@ -852,6 +880,11 @@ impl<'a> Session<'a> {
         let (command, cwd) = self.prepare(step)?;
         let result = StreamingRunner::from_argv(resolve_program(&command.program), &command.args)
             .cwd(cwd)
+            .env(if matches!(command.program.as_str(), "npm" | "npx") {
+                self.npm_env().into_iter().collect()
+            } else {
+                std::collections::HashMap::new()
+            })
             .collect()
             .await
             .with_context(|| format!("failed to run {}", command.program))?;

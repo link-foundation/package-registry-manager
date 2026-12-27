@@ -222,6 +222,10 @@ function sessionWith(publishers) {
     options: { yes: true },
     conditions: new Set(),
     commands,
+    capture: async ({ command }) => ({
+      code: 0,
+      stdout: command.args[0] === "whoami" ? "me" : '{"me":"read-write"}',
+    }),
     runProcess: async (step) => {
       commands.push(step.command.args);
       if (step.command.args.includes("revoke")) {
@@ -526,10 +530,7 @@ test("unknown npm settings preserve verified trust and foreign ownership blocks 
   });
   assert.equal(result.packages[0].publisher_settings_verified, undefined);
   assert.equal(buildPlans(result)[0].mode, "complete");
-  for (const fields of [
-    { registry_owners: ["other"] },
-    { name: "my-package" },
-  ]) {
+  for (const fields of [{ name: "my-package" }]) {
     Object.assign(item, fields, { manifest_version_exists: false });
     const [plan] = buildPlans(input);
     assert.deepEqual(plan.steps, []);
@@ -672,7 +673,7 @@ const handle=setInterval(()=>{
     const [plan] = buildPlans(structuredClone(input));
     assert.equal(plan.mode, "attach");
     await new SetupSession(plan, options).confirmTrustCreated(
-      "Trust configuration created successfully",
+      `Trust configuration created successfully\ntype: github\nrepository: ${current}\nfile: release.yml\npermissions: publish`,
     );
     assert.equal(plan.package.publisher_settings_verified, true);
     const fresh = await probeRegistryState(input, options);
@@ -793,3 +794,62 @@ for (const registry of ["pypi", "crates-io"]) {
     }
   });
 }
+
+test("signed-out npm organization plans defer to effective account access before writes", async () => {
+  const { requireNpmWrite } = await import("../src/npm-settings.mjs");
+  const input = structuredClone(fixture);
+  const item = input.packages[0];
+  delete item.repository_mismatches;
+  delete item.configured_publishers;
+  item.registry_owners = ["maintainer"];
+  item.trusted_publishing = false;
+  const [plan] = buildPlans(input);
+  assert.ok(plan.steps.some((step) => step.id === "sign-in"));
+  for (const [user, permission, error] of [
+    ["", "", /identity unknown/],
+    ["denied", "read-only", /lacks write/],
+    ["team", "read-write"],
+    ["maintainer", "read-write"],
+  ]) {
+    const session = {
+      plan,
+      conditions: new Set(),
+      capture: async ({ command }) => ({
+        code: 0,
+        stdout:
+          command.args[0] === "whoami"
+            ? user
+            : JSON.stringify({ [user]: permission }),
+      }),
+    };
+    if (error) {
+      await assert.rejects(requireNpmWrite(session), error);
+    } else {
+      await requireNpmWrite(session);
+    }
+  }
+});
+
+test("only stored npm evidence verifies the approval, never the preview", async (t) => {
+  const { SetupSession } = await import("../src/setup.mjs");
+  const root = await mkdtemp(path.join(os.tmpdir(), "prm-readback-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const input = structuredClone(fixture);
+  const [plan] = buildPlans(input);
+  const session = new SetupSession(plan, { receiptDirectory: root });
+  const block = `type: github\nrepository: ${current}\nfile: release.yml\npermissions: publish`;
+  const marker = "Trust configuration created successfully";
+  await session.confirmTrustCreated(`${block}\n${marker}`);
+  assert.ok(session.conditions.has("trust-missing"));
+  await assert.rejects(
+    session.confirmTrustCreated(
+      `${marker}\n${block.replace("release.yml", "other.yml")}`,
+    ),
+    /differs/,
+  );
+  await session.confirmTrustCreated(`${marker}\n${block}, stage publish`);
+  assert.deepEqual(plan.package.configured_publishers[0].permissions, [
+    "createPackage",
+    "createStagedPackage",
+  ]);
+});

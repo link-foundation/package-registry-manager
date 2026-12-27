@@ -190,6 +190,7 @@ impl Session<'_> {
                         .iter()
                         .position(|arg| arg == "list")
                         .ok_or_else(|| anyhow!("missing npm list argument"))?;
+                    self.require_npm_write().await?;
                     command.args[index] = "revoke".into();
                     command
                         .args

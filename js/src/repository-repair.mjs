@@ -1,3 +1,4 @@
+import { requireNpmWrite } from "./npm-settings.mjs";
 import { waitForCompletion } from "./browser-completion.mjs";
 import { selectReleaseRun } from "./release-runs.mjs";
 import { pageFetchScript, readCratesPublishers } from "./crates-api.mjs";
@@ -260,6 +261,7 @@ async function removeOldPublishers(session) {
       const args = [...command.args];
       args[args.indexOf("list")] = "revoke";
       args.push("--id", publisher.id, "--yes");
+      await requireNpmWrite(session);
       const result = await session.runProcess(
         { command: { program: command.program, args } },
         true,

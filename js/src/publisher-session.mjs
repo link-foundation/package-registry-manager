@@ -71,6 +71,8 @@ export function publisherSession(values, browser, connectPage) {
   }
   let npm;
   const auth = {};
+  options.npmAuth = auth;
+  options.approvalPage = () => npm?.automation;
   async function connect(domain = "crates.io", interactive = false) {
     const previous = await connection;
     if (previous?.closed?.() || (interactive && previous?.headless)) {
@@ -203,7 +205,7 @@ export function publisherSession(values, browser, connectPage) {
       await pending;
       npm?.unregisterCleanup?.();
       await npm?.cleanup({ closeBrowser: false });
-      if (auth.directory) {
+      if (auth.directory && values["sign-out"]) {
         await rm(auth.directory, { recursive: true, force: true });
       }
       await connection?.then(

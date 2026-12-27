@@ -8,6 +8,7 @@
 // the browser must allow them once: View > Developer > Allow JavaScript from
 // Apple Events. Without it the tool says so and leaves the page to the user
 // instead of failing the run.
+import { KeyRequest } from "./npm-prompt.mjs";
 import { execFile } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -67,7 +68,7 @@ export function tabPrefix(url) {
  */
 export const PAGE_STATE = `(() => {
   const text = document.body ? document.body.innerText : '';
-  ${CHALLENGE_SNIPPET}
+${CHALLENGE_SNIPPET}
   const failure = /something went wrong/i.test(text)
     ? 'the approval page reported Something went wrong'
     : /invalid or expired|\\binvalid (?:approval|link|session|token)\\b|\\bexpired\\b/i.test(text)
@@ -86,7 +87,7 @@ export const PAGE_STATE = `(() => {
     url: location.href,
     failure,
     challenge,
-    key: Boolean(key),
+    dismissed: /(?:passkey|security key|webauthn|authentication).{0,60}(?:cancelled|canceled|dismissed|failed to start|could not start|notallowederror)/i.test(text), key: Boolean(key),
     keyLabel: key ? label(key) : '',
     submit: Boolean(submit),
     filled: Boolean(password && password.value.length > 0),
@@ -176,14 +177,12 @@ export async function openNativeTab(url, { app, id, run = osascript } = {}) {
     }
   }
   const result = await run(`tell application ${appleScriptText(app)}
- activate
  if (count of windows) is 0 then
  make new window
  set openedTab to active tab of front window
  set URL of openedTab to ${target}
  else
  tell front window to set openedTab to (make new tab at end of tabs with properties {URL:${target}})
- set active tab index of front window to (count of tabs of front window)
  end if
  return id of openedTab
  end tell`);
@@ -302,7 +301,7 @@ export async function driveNativeSignIn(
   }
   let deadline = Date.now() + timeoutMs;
   let submitted = false;
-  let requestedKey = false;
+  const request = new KeyRequest();
   let focused = false;
   let read = 0;
   let sawChallenge = false;
@@ -314,13 +313,10 @@ export async function driveNativeSignIn(
       log,
       pollMs: pollIntervalMs,
       locked,
-      focus: () => focusOwnedTab(app, id, run),
     });
     deadline += lockedFor;
     if (lockedFor > 0) {
       onLock?.();
-      // The unlock may have dismissed the security-key prompt; press again.
-      requestedKey = false;
     }
     if (signal?.aborted) {
       return undefined;
@@ -344,7 +340,6 @@ export async function driveNativeSignIn(
       if (!sawChallenge) {
         sawChallenge = true;
         log(CHALLENGE_SHOWING);
-        await focusOwnedTab(app, id, run);
       }
       // A human needs time to pass the check; do not spend the approval
       // window while the check is showing.
@@ -356,9 +351,13 @@ export async function driveNativeSignIn(
         sawChallenge = false;
         log(CHALLENGE_PASSED);
       }
+      await request.observe(parsed.state, signal);
+      if (signal?.aborted) {
+        return;
+      }
       const step = nativeStep(parsed.state, {
         submitted,
-        requestedKey,
+        requestedKey: request.pending,
         focused,
       });
       if (step.reason) {
@@ -368,7 +367,7 @@ export async function driveNativeSignIn(
         submitted = true;
       }
       if (step.requestedKey) {
-        requestedKey = true;
+        request.pending = true;
       }
       if (step.focused) {
         focused = true;
@@ -397,19 +396,6 @@ export async function driveNativeSignIn(
     await delay(pollIntervalMs, undefined, { signal }).catch(() => {});
   }
   return undefined;
-}
-
-function focusOwnedTab(app, id, run) {
-  return run(
-    ownedTab(
-      app,
-      id,
-      `set active tab index of theWindow to tabIndex
- set index of theWindow to 1
- activate
- return 1`,
-    ),
-  ).catch(() => {});
 }
 
 export async function closeNativeTab(id, { app, run = osascript } = {}) {

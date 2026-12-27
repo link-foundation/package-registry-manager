@@ -192,7 +192,7 @@ test("a locked screen pauses approval clicks until the Mac is unlocked", async (
   });
   assert.equal(result, "the browser approval deadline elapsed");
   assert.equal(clicks, 1);
-  assert.equal(focused, 2);
+  assert.equal(focused, 0);
   assert.deepEqual(messages, [
     "The screen is locked; waiting for you to unlock it before continuing.",
     "Screen unlocked; continuing.",
@@ -282,7 +282,7 @@ test("a Cloudflare human check is reported and pauses the deadline", async () =>
   ]);
 });
 
-test("clicks the security key again after the Mac is unlocked", async (t) => {
+test("preserves the pending security key after the Mac is unlocked", async (t) => {
   const clicks = [];
   // Both lock transitions occur in one clock tick. Expire on the next poll.
   const locks = [false, true, false];
@@ -311,7 +311,7 @@ test("clicks the security key again after the Mac is unlocked", async (t) => {
     log: (message) => messages.push(message),
   });
   assert.equal(outcome, "the browser approval deadline elapsed");
-  assert.equal(clicks.length, 2);
+  assert.equal(clicks.length, 1);
   assert.ok(messages.includes("Screen unlocked; continuing."));
 });
 
@@ -398,15 +398,22 @@ test("lock-interrupted expiries leave ordinary retries available", async () => {
   );
 });
 
-test("a long challenge preserves the following click and cancellation during focus prevents it", async () => {
+test("a long challenge preserves the following click and cancellation during state read prevents it", async () => {
   for (const cancel of [true, false]) {
     const controller = new globalThis.AbortController();
     let reads = 0;
     let clicks = 0;
     await watchNpmApproval(
       {
-        evaluate: async () =>
-          ++reads <= 6 ? { challenge: true } : { key: true },
+        evaluate: async () => {
+          if (++reads <= 6) {
+            return { challenge: true };
+          }
+          if (cancel) {
+            controller.abort();
+          }
+          return { key: true };
+        },
         click: async () => {
           clicks++;
           controller.abort();
@@ -426,4 +433,40 @@ test("a long challenge preserves the following click and cancellation during foc
     );
     assert.equal(clicks, cancel ? 0 : 1);
   }
+});
+
+test("slow native prompts get one raise per approval and only confirmed cancellation retries", async (t) => {
+  let now = 0;
+  t.mock.method(Date, "now", () => now);
+  const events = [];
+  const page = {
+    evaluate: async () => ({ key: true, dismissed: (now += 6000) === 42000 }),
+    click: async () => events.push("click"),
+  };
+  for (const result of ["raised", "visible", "absent"]) {
+    await watchNpmApproval(page, {
+      timeoutMs: 24000,
+      pollIntervalMs: 1,
+      locked: async () => false,
+      log: () => {},
+      prompt: async () => {
+        const state = now === 12000 ? "absent" : result;
+        events.push(state);
+        return state;
+      },
+    });
+  }
+  assert.deepEqual(events, [
+    "click",
+    "absent",
+    "raised",
+    "click",
+    "visible",
+    "click",
+    "visible",
+    "click",
+    "absent",
+    "absent",
+    "absent",
+  ]);
 });

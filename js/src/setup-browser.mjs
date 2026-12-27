@@ -157,7 +157,10 @@ export class SetupBrowserSession {
   async waitForScreenUnlock(options = {}) {
     const { waitForScreenUnlock } = await import("./session-lock.mjs");
     return waitForScreenUnlock({
-      focus: () => this.activateBrowser(),
+      focus:
+        this.plan.registry === "npm" || this.options.publisherAudit
+          ? undefined
+          : () => this.activateBrowser(),
       log: this.options.log ?? console.error,
       ...options,
     });
@@ -208,7 +211,6 @@ export class SetupBrowserSession {
         if (!reuse) {
           await page.selectOrigin?.(url);
         }
-        await page.focus?.();
       }
       await page.goto(url);
     } catch (error) {
@@ -248,7 +250,10 @@ export class SetupBrowserSession {
           ...this.options.importDiscovery,
         }),
         headless,
-        passive: headless || ["npm", "crates-io"].includes(this.plan.registry),
+        passive:
+          headless ||
+          this.options.publisherAudit ||
+          ["npm", "crates-io"].includes(this.plan.registry),
         profile: this.options.browserProfile,
         verbose: quiet ? false : this.options.verbose,
         domains,
