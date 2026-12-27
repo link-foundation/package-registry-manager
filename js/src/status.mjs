@@ -381,10 +381,7 @@ export async function addExpectedVersions(
     if (exclusion(packageInfo) || !expected || options.offline) {
       return result;
     }
-    if (
-      packageInfo.version === expected &&
-      (!options.refresh || packageInfo.manifest_version_exists === true)
-    ) {
+    if (packageInfo.version === expected && !options.refresh) {
       result.expected_version_exists =
         packageInfo.manifest_version_exists ??
         (confirmedAbsent(packageInfo, packageInfo.exists_on_registry)
@@ -419,6 +416,12 @@ export async function addExpectedVersions(
           },
         },
       );
+      if (options.refresh) {
+        result.latest_version = state.latest_version;
+        result.trusted_publishing = state.version_trusted ?? state.trusted;
+        result.version_commit = state.version_commit;
+        result.version_provenance = state.version_provenance;
+      }
       if (sameVersion) {
         for (const key of [
           "manifest_version_exists",
@@ -470,7 +473,12 @@ function matchingRelease(item, release) {
   if (release?.workflow && release.workflow !== item.workflow) {
     return null;
   }
-  if (!release || !release.jobs?.length) {
+  if (
+    !release ||
+    !release.jobs?.length ||
+    (item.registry === "npm" &&
+      typeof release.npm_versions?.[item.name] === "string")
+  ) {
     return release;
   }
   const names = [
@@ -891,7 +899,12 @@ export async function buildStatusReport(inspection, options = {}) {
             );
             if (
               state.manifest_version_exists !== false &&
-              state.exists !== false
+              state.exists !== false &&
+              !(
+                pkg.registry === "npm" &&
+                state.latest_version &&
+                state.latest_version !== pkg.version
+              )
             ) {
               break;
             }
@@ -907,13 +920,19 @@ export async function buildStatusReport(inspection, options = {}) {
       options.releases?.find(
         (r) => r.workflow === (options.workflow ?? item.workflow),
       ) ?? (options.releases ? null : release);
+    const byName = current?.npm_versions;
+
     const packages = options.expectedVersions
       ? await addExpectedVersions(
           [item],
           item.version_source === "--container-tag" ||
             (current?.workflow && current.workflow !== item.workflow)
             ? undefined
-            : current?.version,
+            : byName
+              ? item.registry === "npm"
+                ? byName[item.name]
+                : undefined
+              : current?.version,
           {
             ...options.probeOptions,
             probeReads,
@@ -924,6 +943,16 @@ export async function buildStatusReport(inspection, options = {}) {
           },
         )
       : [item];
+    if (
+      byName &&
+      item.registry === "npm" &&
+      (!Object.hasOwn(byName, item.name) || !byName[item.name])
+    ) {
+      delete packages[0].expected_version_exists;
+      packages[0].trusted_publishing = undefined;
+      packages[0].registry_state_reason =
+        "No exact npm publication in this run. Check the successful publishing job log.";
+    }
     return packageStatuses(packages, current)[0];
   });
   return {

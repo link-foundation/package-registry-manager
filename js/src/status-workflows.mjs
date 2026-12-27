@@ -1,8 +1,10 @@
+import { resolveRunVersions } from "./npm-release.mjs";
 import { auditRepository } from "./repository-audit.mjs";
 import { repositorySlug } from "./repository-identity.mjs";
 import { exclusion } from "./readiness.mjs";
 import {
   buildStatusReport,
+  captureGh,
   collectReleaseStatus,
   readDefaultBranch,
   waitForReleaseStatus,
@@ -44,6 +46,24 @@ export async function workflowReport(inspection, options) {
         ? { state: "skipped", workflow, run: null, jobs: [] }
         : await collect({ ...options, slug, branch, workflow }),
     );
+  }
+  if (options.wait) {
+    for (const record of releases) {
+      const names = inspection.packages
+        .filter(
+          (p) =>
+            p.registry === "npm" &&
+            (!options.package || p.name === options.package) &&
+            (options.workflow ?? p.workflow) === record.workflow,
+        )
+        .map((p) => p.name);
+      await resolveRunVersions(
+        record,
+        names,
+        slug,
+        options.capture ?? captureGh,
+      );
+    }
   }
   const release = releases[0] ?? {
     state: skipped ? "skipped" : "unavailable",

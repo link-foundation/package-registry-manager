@@ -40,6 +40,14 @@ export async function versionEvidence(item, document, url, options, getJson) {
           (exact?.version === expected && exact.name === item.name)
         ) {
           state.manifest_version_exists = exact !== null;
+          if (exact && item.registry === "npm") {
+            state.version_trusted = Boolean(exact._npmUser?.trustedPublisher);
+            state.version_commit = exact.gitHead;
+            state.version_provenance = Boolean(
+              exact.dist?.attestations?.provenance,
+            );
+            state.version_publisher = exact._npmUser?.trustedPublisher?.id;
+          }
         } else {
           state.registry_state_reason =
             "exact-version lookup failed or returned invalid metadata";

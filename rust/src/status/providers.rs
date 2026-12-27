@@ -231,3 +231,51 @@ mod tests {
         );
     }
 }
+
+/// Only successful upload jobs can bind a push run to a package version.
+pub(super) async fn resolve_versions(record: &mut Value, items: &[Package], slug: &str) {
+    use package_registry_manager::{
+        bootstrap_recovery::published_versions,
+        github::{GhManager, GithubGateway},
+    };
+    let names: Vec<_> = items
+        .iter()
+        .filter(|p| {
+            p.registry == Registry::Npm && p.workflow.as_deref() == record["workflow"].as_str()
+        })
+        .map(|p| p.name.clone())
+        .collect();
+    if names.is_empty() || !record["version"].is_null() || record["state"] != "succeeded" {
+        return;
+    }
+    let mut versions = serde_json::Map::new();
+    let Some(jobs) = record["jobs"].as_array() else {
+        return;
+    };
+    for id in jobs
+        .iter()
+        .filter(|j| {
+            j["conclusion"] == "success"
+                && package_registry_manager::release_runs::published(std::slice::from_ref(*j))
+        })
+        .filter_map(|j| j["id"].as_u64())
+        .take(8)
+    {
+        if let Ok(log) = GhManager.job_log(slug, id, std::path::Path::new(".")).await {
+            for (name, v) in published_versions(&log, &names) {
+                let value = if versions.get(&name).is_some_and(|prev: &Value| prev != &v) {
+                    Value::Null
+                } else {
+                    json!(v)
+                };
+                versions.insert(name, value);
+            }
+        }
+    }
+    if let Some(first) = versions.values().next() {
+        if versions.values().all(|v| v == first) {
+            record["version"] = first.clone();
+        }
+    }
+    record["npm_versions"] = Value::Object(versions);
+}

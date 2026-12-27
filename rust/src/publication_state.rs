@@ -204,6 +204,22 @@ pub(crate) async fn evidence_from(
                             .get("crate")
                             .is_some_and(|name| name == item.name.as_str())) =>
             {
+                if item.registry == Registry::Npm {
+                    out.insert(
+                        "version_trusted".into(),
+                        json!(crate::registry_state::npm_trusted(&value)),
+                    );
+                    out.insert(
+                        "version_provenance".into(),
+                        json!(!value["dist"]["attestations"]["provenance"].is_null()),
+                    );
+                    insert(&mut out, "version_commit", &value["gitHead"]);
+                    insert(
+                        &mut out,
+                        "version_publisher",
+                        &value["_npmUser"]["trustedPublisher"]["id"],
+                    );
+                }
                 Some(true)
             }
             _ => {

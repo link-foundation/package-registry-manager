@@ -5,7 +5,7 @@ import { repositorySlug } from "./repository-identity.mjs";
 export function publishedNpmVersions(source, names) {
   const result = new Map();
   for (const match of source.matchAll(
-    /(?:^|\s)\+\s+((?:@[a-z0-9._-]+\/)?[a-z0-9][a-z0-9._-]*)@([0-9][0-9A-Za-z.+-]*)(?=\s|$)/g,
+    /(?:^|\s)(?:\+|Published)\s+((?:@[a-z0-9._-]+\/)?[a-z0-9][a-z0-9._-]*)@([0-9][0-9A-Za-z.+-]*)(?=\s|$)/g,
   )) {
     if (names.includes(match[1])) {
       result.set(match[1], match[2]);
@@ -65,4 +65,59 @@ export async function verifyNpmRelease(session, runId) {
     evidence.push({ name, version, url: state.version_evidence_url });
   }
   return evidence;
+}
+
+// A branch run can create a version commit after checkout. Resolve each name
+// independently, never inferring the published version from a local manifest.
+export async function resolveRunVersions(release, names, slug, capture) {
+  if (
+    !names.length ||
+    release.version ||
+    release.state !== "succeeded" ||
+    !release.run?.id
+  ) {
+    return;
+  }
+  const versions = new Map();
+  for (const job of release.jobs
+    .filter(
+      (j) =>
+        j.id &&
+        j.conclusion === "success" &&
+        [j, ...(j.steps ?? []).filter((s) => s.conclusion === "success")].some(
+          (s) =>
+            /publish|release/i.test(s.name) &&
+            !/preflight|smoke|check|preview/i.test(s.name),
+        ),
+    )
+    .slice(0, 8)) {
+    const read = (flags) =>
+      capture({
+        command: {
+          program: "gh",
+          args: ["api", ...flags, `repos/${slug}/actions/jobs/${job.id}/logs`],
+        },
+        cwd: ".",
+      });
+    let result = await read([]);
+    if (
+      result.code !== 0 &&
+      result.stderr?.includes("--allow-escape-sequences")
+    )
+      result = await read(["--allow-escape-sequences"]);
+    if (result.code !== 0) {
+      continue;
+    }
+    for (const [name, version] of publishedNpmVersions(result.stdout, names)) {
+      versions.set(
+        name,
+        versions.has(name) && versions.get(name) !== version ? null : version,
+      );
+    }
+  }
+  release.npm_versions = Object.fromEntries(versions);
+  const unique = new Set(versions.values());
+  if (unique.size === 1) {
+    release.version = [...unique][0];
+  }
 }

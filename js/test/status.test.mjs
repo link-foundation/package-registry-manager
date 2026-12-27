@@ -616,3 +616,77 @@ test("release tag refresh limits concurrent work per registry and preserves mani
     packages.map((p) => p.name),
   );
 });
+
+test("wait reads the actual npm version commit and never credits an old positive", async () => {
+  const { workflowReport } = await import("../src/status-workflows.mjs");
+  const pkg = {
+    name: "@link-foundation/gh-manager",
+    registry: "npm",
+    workflow: "release.yml",
+    publishable: true,
+    version: "1.5.1",
+    manifest_version_exists: true,
+    latest_version: "1.5.1",
+    trusted_publishing: false,
+  };
+  for (const published of [true, false]) {
+    const scopes = new Set();
+    const report = await workflowReport(
+      {
+        repository: {
+          root: ".",
+          github_owner: "org",
+          github_repository: "repo",
+        },
+        packages: [pkg],
+      },
+      {
+        wait: true,
+        runId: 42,
+        sleep: async () => {},
+        capture: async ({ command: { args } }) => ({
+          code: 0,
+          stdout:
+            args[0] === "api"
+              ? published
+                ? "✅ Published @link-foundation/gh-manager@2.0.0 to npm"
+                : "No changes"
+              : JSON.stringify({
+                  event: "push",
+                  headBranch: "main",
+                  status: "completed",
+                  conclusion: "success",
+                  jobs: [
+                    {
+                      databaseId: 12,
+                      name: "Release",
+                      status: "completed",
+                      conclusion: "success",
+                    },
+                  ],
+                }),
+        }),
+        probePackage: async (item, { probeReads }) => {
+          scopes.add(probeReads);
+          const fresh = scopes.size > 1;
+          return {
+            exists: true,
+            manifest_version_exists: fresh || item.version === "1.5.1",
+            latest_version: fresh ? "2.0.0" : "1.5.1",
+            version_trusted: fresh,
+            version_commit: fresh ? "9aaa08b" : null,
+          };
+        },
+      },
+    );
+    assert.equal(report.summary.ok, published);
+    if (published) {
+      assert.equal(scopes.size, 2);
+      assert.equal(report.release.version, "2.0.0");
+      assert.equal(report.packages[0].version, "1.5.1");
+      assert.equal(report.packages[0].latest_version, "2.0.0");
+      assert.equal(report.packages[0].version_commit, "9aaa08b");
+      assert.equal(report.packages[0].release_evidence.trusted, true);
+    }
+  }
+});
