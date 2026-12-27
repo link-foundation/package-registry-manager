@@ -311,11 +311,10 @@ async function publishingPolicies(root, workflows, registry, selected) {
           }
         }
         if (registry === "npm") {
-          const commands = executableLines(job.lines).join("\n");
-          if (/\bnpm\s+stage\s+publish\b/.test(commands)) {
+          if (await jobPublishes(root, workflow, job, registry, NPM_STAGE)) {
             operations.add("stage");
           }
-          if (/\b(?:npm|pnpm|changeset)\s+publish\b/.test(commands)) {
+          if (await jobPublishes(root, workflow, job, registry, NPM_DIRECT)) {
             operations.add("direct");
           }
         }
@@ -555,8 +554,13 @@ async function calledEnvironments(
 }
 
 /** Detect publication in one job, including scripts referenced by its commands. */
-export async function jobPublishes(root, parsed, job, registry) {
-  const pattern = JOB_PATTERNS.get(registry);
+export async function jobPublishes(
+  root,
+  parsed,
+  job,
+  registry,
+  pattern = JOB_PATTERNS.get(registry),
+) {
   const executable = executableLines(job.lines);
   const evidence = RELEASE_EVIDENCE.get(registry);
   if (
@@ -604,6 +608,9 @@ export async function jobPublishes(root, parsed, job, registry) {
   return false;
 }
 
+const NPM_STAGE = /\bnpm\s+stage\s+publish\b/;
+const NPM_DIRECT =
+  /\b(?:npm|pnpm|changeset)\s+(?:-r\s+|--recursive\s+)?publish\b|JS-DevTools\/npm-publish/;
 const WORKSPACE_PUBLISH =
   /\bchangeset\s+publish\b|\bnpm\s+publish\s+[^;&|]*--workspaces\b|\bpnpm\s+(?:-r|--recursive)\s+publish\b/;
 
@@ -648,13 +655,14 @@ async function commandsPublish(
         if (
           registry === "npm" &&
           pattern !== WORKSPACE_PUBLISH &&
+          pattern !== NPM_STAGE &&
           /\bnpm\s*\(\s*["']publish["']/.test(lines.join("\n")) &&
           /execFile(?:Sync)?\(\s*["']npm["']/.test(contents)
         ) {
           return true;
         }
         if (
-          pattern === WORKSPACE_PUBLISH
+          pattern !== JOB_PATTERNS.get(registry)
             ? publishingLine(lines, pattern)
             : scriptPublishes(lines, registry, script)
         ) {

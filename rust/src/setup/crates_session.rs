@@ -50,7 +50,11 @@ impl CratesHost for PublishHost<'_, '_> {
     }
 
     async fn evaluate(&mut self, script: &str) -> Result<Value> {
-        self.session.automated().await?.evaluate(script).await
+        let response = self.session.automated().await?.evaluate(script).await?;
+        if response["status"] == 401 || response["status"] == 403 {
+            self.session.toggle("crates-verified", false);
+        }
+        Ok(response)
     }
 
     async fn goto(&mut self, url: &str) -> Result<()> {

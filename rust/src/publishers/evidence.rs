@@ -107,32 +107,130 @@ pub fn expand(root: &Path, workflow: &mut Workflow) {
     }
 }
 
-pub fn operation(item: &mut Package, workflows: &[Workflow]) {
+pub fn operation(root: &Path, item: &mut Package, workflows: &[Workflow]) {
+    if item.registry == Registry::Swiftpm
+        && item.workflow.is_none()
+        && item.workflow_candidates.is_empty()
+    {
+        swift_export(root, item, workflows);
+        return;
+    }
     if !matches!(item.registry, Registry::Npm | Registry::MavenCentral) {
         return;
     }
-    let Some(selected) = workflows
-        .iter()
-        .find(|w| Some(&w.name) == item.workflow.as_ref())
-    else {
-        return;
-    };
-    let lines = parse_workflow(&selected.contents)
-        .jobs
-        .into_iter()
-        .filter(|job| item.workflow_jobs.contains(&job.name))
-        .flat_map(|job| executable_lines(&job.lines))
-        .collect::<Vec<_>>()
-        .join("\n");
-    if (item.registry == Registry::Npm && lines.contains("npm stage publish"))
-        || (item.registry == Registry::MavenCentral && lines.contains("publishToMavenCentral"))
-    {
-        let operation = if lines.contains("npm publish") {
+    let stage = regex(r"\bnpm\s+stage\s+publish\b");
+    let direct = regex(
+        r"\b(?:npm|pnpm|changeset)\s+(?:-r\s+|--recursive\s+)?publish\b|JS-DevTools/npm-publish",
+    );
+    let mut stages = false;
+    let mut publishes = false;
+    for workflow in workflows {
+        let parsed = parse_workflow(&workflow.contents);
+        for job in &parsed.jobs {
+            let target = format!("{} -> {}", workflow.name, job.name);
+            let caller = item.workflow.as_ref() == Some(&workflow.name)
+                && item.workflow_jobs.contains(&job.name);
+            let callee = item
+                .workflow_callees
+                .iter()
+                .any(|chain| chain == &target || chain.ends_with(&format!(" -> {target}")));
+            if !caller && !callee {
+                continue;
+            }
+            let matches = |pattern| {
+                super::job::matches_commands(
+                    root,
+                    &parsed,
+                    job,
+                    executable_lines(&job.lines),
+                    None,
+                    pattern,
+                )
+            };
+            if item.registry == Registry::Npm {
+                stages |= matches(&stage);
+                publishes |= matches(&direct);
+            } else {
+                stages |= executable_lines(&job.lines)
+                    .iter()
+                    .any(|line| line.contains("publishToMavenCentral"));
+            }
+        }
+    }
+    if stages {
+        let operation = if publishes {
             "direct-and-stage"
         } else {
             "stage"
         };
         item.audit
             .insert("publish_operation".into(), operation.into());
+    }
+}
+
+// An exported subtree has a different Swift package identity from the root.
+fn swift_export(root: &Path, item: &mut Package, workflows: &[Workflow]) {
+    let directory = item.manifest.rsplit_once('/').map(|(dir, _)| dir);
+    let literals = regex(r#"(?m)^([A-Z_]+)\s*=\s*["']([\w./-]+)["']"#);
+    let tag = regex(r#"refs/tags/|["']tag["']"#);
+    let push = regex(r#"["'](?:push|release)["']"#);
+    let slug = regex(r"^[\w.-]+/[\w.-]+$");
+    let mut found = BTreeMap::new();
+    for workflow in workflows {
+        for job in parse_workflow(&workflow.contents).jobs {
+            let lines = executable_lines(&job.lines);
+            for script in super::script_references(&lines) {
+                if !script.ends_with(".py")
+                    || !script.contains("swift")
+                    || !lines
+                        .iter()
+                        .any(|line| line.contains(&format!("{script} publish")))
+                {
+                    continue;
+                }
+                let Some(source) = read_inside(root, &[String::new()], &script) else {
+                    continue;
+                };
+                if !tag.is_match(&source) || !push.is_match(&source) {
+                    continue;
+                }
+                let values = literals
+                    .captures_iter(&source)
+                    .map(|c| (c[1].to_owned(), c[2].to_owned()))
+                    .collect::<BTreeMap<_, _>>();
+                let target = if let Some(dir) = directory {
+                    let Some(repository) = values.iter().find_map(|(key, value)| {
+                        let prefix = key.strip_suffix("_PATH")?;
+                        if value != dir {
+                            return None;
+                        }
+                        values
+                            .get(&format!("{prefix}_REPOSITORY"))
+                            .filter(|v| slug.is_match(v))
+                    }) else {
+                        continue;
+                    };
+                    Some(repository.clone())
+                } else {
+                    None
+                };
+                let entry = found
+                    .entry(workflow.name.clone())
+                    .or_insert_with(|| (Vec::new(), target));
+                entry.0.push(job.name.clone());
+            }
+        }
+    }
+    if found.len() == 1 {
+        if let Some((name, (jobs, target))) = found.pop_first() {
+            item.workflow = Some(name);
+            item.workflow_jobs = jobs;
+            if let Some(repo) = target {
+                item.audit
+                    .insert("distribution_repository".into(), repo.into());
+            }
+        }
+    } else {
+        item.workflow_candidates = found.into_keys().collect();
     }
 }

@@ -463,19 +463,21 @@ impl<'a> Session<'a> {
             "check-sign-in" => self.toggle("signed-out", result.code != 0),
             "check-trust" | "verify-trusted-publisher" => {
                 let trusted = result.code == 0
-                    && if let Some(expected) = self.plan.oidc_publisher.as_ref() {
-                        crate::repository_identity::npm_publishers(output)
-                            .iter()
-                            .any(|publisher| {
-                                crate::repository_identity::publisher_matches(publisher, expected)
-                                    && crate::repository_identity::grants_match(
+                    && self.plan.oidc_publisher.as_ref().map_or_else(
+                        || lists_trusted_publisher(output),
+                        |expected| {
+                            crate::repository_identity::npm_publishers(output)
+                                .iter()
+                                .any(|publisher| {
+                                    crate::repository_identity::publisher_matches(
+                                        publisher, expected,
+                                    ) && crate::repository_identity::grants_match(
                                         publisher,
                                         &self.plan.package,
                                     ) == Some(true)
-                            })
-                    } else {
-                        lists_trusted_publisher(output)
-                    };
+                                })
+                        },
+                    );
                 self.toggle("trust-missing", !trusted);
                 if step.id == "verify-trusted-publisher" && !trusted {
                     bail!("npm does not list a trusted publisher for the package");

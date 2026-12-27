@@ -28,6 +28,17 @@ pub fn job_publishes(root: &Path, parsed: &ParsedWorkflow, job: &Job, registry: 
     let Some(pattern) = job_pattern(registry) else {
         return false;
     };
+    matches_commands(root, parsed, job, executable, Some(registry), pattern)
+}
+
+pub(super) fn matches_commands(
+    root: &Path,
+    parsed: &ParsedWorkflow,
+    job: &Job,
+    executable: Vec<String>,
+    registry: Option<Registry>,
+    pattern: &Regex,
+) -> bool {
     let commands: Vec<String> = if job
         .lines
         .iter()
@@ -46,7 +57,7 @@ pub fn job_publishes(root: &Path, parsed: &ParsedWorkflow, job: &Job, registry: 
         root,
         &directories,
         &[executable, commands].concat(),
-        Some(registry),
+        registry,
         pattern,
     )
 }

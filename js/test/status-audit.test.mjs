@@ -550,3 +550,39 @@ test("absent variables inherit only repository-accessible organization values", 
     "repos/org/project/actions/organization-variables",
   ]);
 });
+
+test("expired crate settings are retried and closed connections replaced", async (t) => {
+  const profile = await temporary(t);
+  let connections = 0,
+    reads = 0,
+    closed = 0;
+  const batch = publisherSession(
+    { "browser-profile": profile, "verify-publishers": true },
+    browser,
+    async () => {
+      connections++;
+      return {
+        url: () => "https://crates.io/me",
+        closed: () => reads === 1,
+        close: async () => {
+          closed++;
+        },
+        evaluate: async () =>
+          ++reads === 1
+            ? { status: 401 }
+            : { status: 200, body: { github_configs: [] } },
+      };
+    },
+  );
+  try {
+    assert.match(
+      (await batch.options.readCratesPublishers("a")).reason,
+      /not signed in/,
+    );
+    assert.deepEqual(await batch.options.readCratesPublishers("a"), []);
+    assert.deepEqual(await batch.options.readCratesPublishers("a"), []);
+  } finally {
+    await batch.close();
+  }
+  assert.deepEqual([connections, reads, closed], [2, 2, 2]);
+});

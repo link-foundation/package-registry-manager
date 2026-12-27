@@ -285,13 +285,28 @@ impl Automation {
     /// Reuse the loaded registry page. Approval links always use goto instead.
     pub(crate) async fn ensure_registry(&mut self, url: &str) -> Result<()> {
         if let Self::Attached(browser) = self {
-            return browser.select_origin(url).await;
+            return browser.select_origin(url).await.map(|_| ());
         }
         if self
             .evaluate("location.origin")
             .await
             .is_ok_and(|v| v == url.trim_end_matches('/'))
         {
+            return Ok(());
+        }
+        self.goto(url).await
+    }
+
+    /// Always visit the fresh approval URL, including on a reused npm tab.
+    pub(crate) async fn open_approval(&mut self, url: &str) -> Result<()> {
+        if let Self::Attached(browser) = self {
+            if !browser.select_origin(url).await? {
+                browser.page.goto(url).await?.wait_for_navigation().await?;
+            }
+            if !browser.approval_focused {
+                browser.page.bring_to_front().await?;
+                browser.approval_focused = true;
+            }
             return Ok(());
         }
         self.goto(url).await

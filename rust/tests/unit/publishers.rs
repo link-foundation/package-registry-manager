@@ -660,3 +660,37 @@ fn default_plans_follow_publishers_in_a_mixed_monorepo() {
         .workflow
         .is_none());
 }
+
+#[test]
+fn staged_grants_follow_package_scripts_in_reusable_workflows() {
+    let root = repository(&[
+        ("package.json",r#"{"name":"staged","scripts":{"ship":"npm stage publish"}}"#),
+        (".github/workflows/release.yml","jobs:\n  call:\n    permissions: {id-token: write}\n    uses: ./.github/workflows/publish.yml\n"),
+        (".github/workflows/publish.yml","on: workflow_call\njobs:\n  upload:\n    steps:\n      - run: npm run ship\n      - run: npm publish --dry-run\n"),
+    ]);
+    let inspection = inspect_repository(root.path()).unwrap();
+    let package = &inspection.packages[0];
+    assert_eq!(package.workflow.as_deref(), Some("release.yml"));
+    assert_eq!(package.audit["publish_operation"], "stage");
+}
+
+#[test]
+fn swift_export_matches_the_root_and_explicit_destination_only() {
+    let root=repository(&[
+        ("Package.swift",r#"let package = Package(name: "UI", products: [.library(name: "UI", targets: ["Core"])])"#),
+        ("native/Parser/Package.swift",r#"let package = Package(name: "Parser", products: [.library(name: "Parser", targets: ["Core"])])"#),
+        ("other/Package.swift",r#"let package = Package(name: "Other", products: [.library(name: "Other", targets: ["Core"])])"#),
+        ("scripts/publish-swift.py","PARSER_PATH = 'native/Parser'\nPARSER_REPOSITORY = 'org/parser'\nrun('git','tag',version)\nrun('git','push',repo)"),
+        (".github/workflows/swift.yml","jobs:\n  release:\n    steps:\n      - run: python3 -B scripts/publish-swift.py publish\n  check:\n    steps:\n      - run: python3 -B scripts/publish-swift.py verify-published\n"),
+    ]);
+    let inspection = inspect_repository(root.path()).unwrap();
+    let matched = inspection
+        .packages
+        .iter()
+        .filter(|p| p.workflow.as_deref() == Some("swift.yml"))
+        .collect::<Vec<_>>();
+    assert_eq!(matched.len(), 2);
+    let parser = matched.iter().find(|p| p.name == "Parser").unwrap();
+    assert_eq!(parser.audit["distribution_repository"], "org/parser");
+    assert_eq!(parser.workflow_jobs, ["release"]);
+}

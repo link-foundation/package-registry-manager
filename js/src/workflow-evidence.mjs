@@ -145,6 +145,8 @@ export async function swiftWorkflows(root, workflows, item) {
         const target = literals.get(`${prefix}_REPOSITORY`);
         if (target && /^[\w.-]+\/[\w.-]+$/.test(target)) {
           item.distribution_repository = target;
+        } else if (directory !== ".") {
+          continue;
         }
         swiftScripts.push(script);
       }

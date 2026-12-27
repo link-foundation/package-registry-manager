@@ -7,7 +7,7 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use browser_commander::browser::cdp_endpoint::fetch_cdp_version;
 use chromiumoxide::cdp::browser_protocol::network::DeleteCookiesParams;
-use chromiumoxide::cdp::browser_protocol::target::TargetId;
+use chromiumoxide::cdp::browser_protocol::target::{CreateTargetParams, TargetId};
 use chromiumoxide::error::CdpError;
 use chromiumoxide::{Browser, Page};
 use futures_util::StreamExt;
@@ -27,6 +27,7 @@ const ATTACH_TIMEOUT: Duration = Duration::from_secs(10);
 pub struct AttachedBrowser {
     pub(super) page: Page,
     browser: Browser,
+    pub(super) approval_focused: bool,
     _handler: ConnectionHandler,
 }
 
@@ -58,12 +59,13 @@ impl AttachedBrowser {
                 }
             }
         } else {
-            browser.new_page(start).await?
+            browser.new_page(background_target(start)).await?
         };
         Ok(Self {
             page,
             browser,
             _handler: handler,
+            approval_focused: false,
         })
     }
 
@@ -207,6 +209,14 @@ struct Tab {
     kind: String,
 }
 
+fn background_target(url: &str) -> CreateTargetParams {
+    let mut target = CreateTargetParams::new(url);
+    if same_origin(url, "https://crates.io/") || same_origin(url, "https://www.npmjs.com/") {
+        target.background = Some(true);
+    }
+    target
+}
+
 fn same_origin(url: &str, start: &str) -> bool {
     Url::parse(url)
         .ok()
@@ -215,8 +225,8 @@ fn same_origin(url: &str, start: &str) -> bool {
 }
 
 impl AttachedBrowser {
-    /// Switch the active handle only. Keep other registries' tabs intact.
-    pub(super) async fn select_origin(&mut self, start: &str) -> Result<()> {
+    /// Return true if opening a new tab already navigated to the requested URL.
+    pub(super) async fn select_origin(&mut self, start: &str) -> Result<bool> {
         for page in self.browser.pages().await? {
             if page
                 .url()
@@ -226,11 +236,11 @@ impl AttachedBrowser {
                 .is_some_and(|url| same_origin(&url, start))
             {
                 self.page = page;
-                return Ok(());
+                return Ok(false);
             }
         }
-        self.page = self.browser.new_page(start).await?;
-        Ok(())
+        self.page = self.browser.new_page(background_target(start)).await?;
+        Ok(true)
     }
 }
 
@@ -374,7 +384,7 @@ pub(super) async fn start_slot(
 
 #[cfg(test)]
 mod tests {
-    use super::same_origin;
+    use super::{background_target, same_origin};
     #[test]
     fn repeated_passive_checks_reuse_only_the_requested_origin() {
         let tabs = [
@@ -393,6 +403,10 @@ mod tests {
             assert_eq!(matching, 1);
         }
         assert_eq!(created, 0);
+        assert_eq!(
+            background_target("https://crates.io/").background,
+            Some(true)
+        );
         assert!(!same_origin("https://crates.io:123/", "https://crates.io/"));
     }
 }

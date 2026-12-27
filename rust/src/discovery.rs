@@ -192,7 +192,7 @@ pub fn inspect_repository_recovering(
                 let scoped = crate::package_coverage::package_workflows(&workflows, &scoped);
                 let publisher = detect_publisher(&root, &scoped, item.registry);
                 let publishers = BTreeMap::from([(item.registry, publisher)]);
-                with_publisher(item, &workflows, &publishers)
+                with_publisher(&root, item, &workflows, &publishers)
             } else if match_directories || item.registry == Registry::Npm {
                 let scoped = crate::package_coverage::scoped_workflows(
                     &workflows,
@@ -202,9 +202,9 @@ pub fn inspect_repository_recovering(
                 );
                 let publisher = detect_publisher(&root, &scoped, item.registry);
                 let publishers = BTreeMap::from([(item.registry, publisher)]);
-                with_publisher(item, &workflows, &publishers)
+                with_publisher(&root, item, &workflows, &publishers)
             } else {
-                with_publisher(item, &workflows, &publishers)
+                with_publisher(&root, item, &workflows, &publishers)
             }
         })
         .collect::<Vec<_>>();
@@ -245,6 +245,7 @@ pub fn inspect_repository_recovering(
             format!(".github/workflows/{workflow}"),
         );
         packages.push(with_publisher(
+            &root,
             package,
             &workflows,
             &BTreeMap::from([(Registry::ChromeWebStore, chrome)]),
@@ -380,6 +381,7 @@ fn canonical_composer(parsed: &mut [Package]) {
 }
 
 fn with_publisher(
+    root: &Path,
     mut item: Package,
     workflows: &[Workflow],
     publishers: &BTreeMap<Registry, Publisher>,
@@ -389,10 +391,10 @@ fn with_publisher(
     };
     item.workflow.clone_from(&publisher.workflow);
     item.workflow_jobs.clone_from(&publisher.jobs);
-    crate::publishers::evidence::operation(&mut item, workflows);
     // Reusable workflows publish under the caller's identity; the callee
     // jobs are kept so setup and recovery act on the actual publishing job.
     item.workflow_callees.clone_from(&publisher.callees);
+    crate::publishers::evidence::operation(root, &mut item, workflows);
     item.authentication_gate.clone_from(&publisher.gate);
     item.environment.clone_from(&publisher.environment);
     if publisher.candidates.len() > 1 {

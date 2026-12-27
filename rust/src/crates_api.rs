@@ -560,7 +560,12 @@ pub async fn verify_selected(
     let result = async {
         page.ensure_registry(CRATES_IO_URL).await?;
         verify_batch(packages, &inspection.repository, async |script: String| {
-            page.evaluate(&script).await
+            let result = page.evaluate(&script).await;
+            if result.is_err() {
+                // The settings reader retries GETs. Select a live tab before that retry.
+                page.ensure_registry(CRATES_IO_URL).await?;
+            }
+            result
         })
         .await;
         anyhow::Ok(())
@@ -584,6 +589,8 @@ async fn verify_batch<'a>(
                 match settings(&package.name, &mut evaluate).await {
                     Ok(entries) => entry.insert(entries),
                     Err(error) => {
+                        package.configured_publishers = None;
+                        package.publisher_settings_verified = None;
                         package.publisher_settings_reason = Some(error.to_string());
                         continue;
                     }
@@ -629,6 +636,18 @@ mod settings_tests {
             .await;
         }
         assert_eq!(calls, 6);
+        let mut attempts = 0;
+        verify_batch(packages.iter_mut(), &repo, async |_| {
+            attempts += 1;
+            if attempts == 1 {
+                return Ok(json!({"status":401}));
+            }
+            Ok(json!({"status":200,"body":{"github_configs":[]}}))
+        })
+        .await;
+        assert_eq!(attempts, 3);
+        assert!(packages[0].configured_publishers.is_none());
+        assert_eq!(packages[1].configured_publishers, Some(vec![]));
     }
 
     #[tokio::test]

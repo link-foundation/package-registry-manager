@@ -31,6 +31,9 @@ impl Session<'_> {
             }
             return Ok(());
         }
+        if self.plan.registry == crate::model::Registry::Npm {
+            return self.visible_automated().await?.open_approval(url).await;
+        }
         self.visible_automated().await?.goto(url).await
     }
 

@@ -351,3 +351,35 @@ test("templates and copies remain visible, explicit nested releases remain actio
     ["sdk"],
   );
 });
+
+test("npm stage grants follow a package script through the caller", async (t) => {
+  for (const direct of [false, true]) {
+    const [item] = await fixture(t, {
+      "package.json":
+        '{"name":"staged","scripts":{"ship":"npm stage publish"}}',
+      "release.yml": `jobs:
+  call:
+    permissions: {id-token: write}
+    uses: ./.github/workflows/publish.yml`,
+      "publish.yml": `on: workflow_call
+jobs:
+  upload:
+    steps:
+      - run: npm run ship
+      - run: ${direct ? "npm publish" : "npm publish --dry-run"}`,
+    });
+    assert.equal(item.workflow, "release.yml");
+    assert.equal(item.publish_operation, direct ? "direct-and-stage" : "stage");
+  }
+});
+test("NuGet login or a GitHub feed alone does not publish on nuget.org", async (t) => {
+  const [item] = await fixture(t, {
+    "Api.csproj": "<PackageId>Api</PackageId>",
+    "ci.yml": `jobs:
+  test:
+    steps:
+      - uses: NuGet/login@v1
+      - run: dotnet nuget push demo.nupkg --source github`,
+  });
+  assert.equal(item.workflow, undefined);
+});
