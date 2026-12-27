@@ -38,7 +38,7 @@ user. Multiple memberships fall back to the user; select an organization with
 `--org`. If GitHub account discovery is unavailable, the current directory is
 inspected. Explicit `--repository` (including `--repository .`), `--ref`, and
 local `--offline` commands keep local scope. Both CLIs' GitHub dependency needs
-Node.js 22.12 or newer and npm; JavaScript checks the runtime before loading it.
+Node.js 26.14 or newer and npm; JavaScript checks the runtime before loading it.
 
 See the [bootstrap, wrapper and credential guide](docs/registry-setup.md) for branch/PR setup, dual npm names, registry policies and integration limits.
 
@@ -83,7 +83,7 @@ cargo build --release --manifest-path rust/Cargo.toml
 ./rust/target/release/package-registry-manager inspect --repository /path/to/repo
 ```
 
-Or run the JavaScript CLI with Node.js 22.12 or newer:
+Or run the JavaScript CLI with Node.js 26.14 or newer:
 
 ```bash
 cd js

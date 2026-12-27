@@ -33,27 +33,34 @@ before(
     const parsed = JSON.parse(stdout);
     const [packed] = Array.isArray(parsed) ? parsed : Object.values(parsed);
     // The dependencies come from npm's cache, filled by npm ci.
-    await execute(
-      npm,
-      [
-        "install",
-        "--no-save",
-        "--no-package-lock",
-        "--no-audit",
-        "--no-fund",
-        "--ignore-scripts",
-        "--prefer-offline",
-        "--prefix",
-        path.join(directory, "install"),
-        path.join(directory, packed.filename),
-      ],
-      // npm 12 refuses remote git dependencies unless explicitly allowed; the
-      // fixture package depends on one. Older npm ignores the unknown setting.
-      {
-        cwd: directory,
-        env: { ...process.env, npm_config_allow_remote: "all" },
-      },
-    );
+    const install = (preference) =>
+      execute(
+        npm,
+        [
+          "install",
+          "--no-save",
+          "--no-package-lock",
+          "--no-audit",
+          "--no-fund",
+          "--ignore-scripts",
+          preference,
+          "--prefix",
+          path.join(directory, "install"),
+          path.join(directory, packed.filename),
+        ],
+        // npm 12 refuses remote git dependencies unless explicitly allowed; the
+        // fixture package depends on one. Older npm ignores the unknown setting.
+        {
+          cwd: directory,
+          env: { ...process.env, npm_config_allow_remote: "all" },
+        },
+      );
+    try {
+      await install("--prefer-offline");
+    } catch (error) {
+      if (!/\bETARGET\b/.test(error.stderr)) throw error;
+      await install("--prefer-online");
+    }
     bins = path.join(directory, "install", "node_modules", ".bin");
   },
   { timeout: 240000 },

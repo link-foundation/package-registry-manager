@@ -267,13 +267,14 @@ async function runCommand(values, command, browserOptions, probeOptions) {
   if (roots.length > 1 && (command !== "setup" || !values.all || values.ref)) {
     throw new Error("Repeat --repository with setup --all and no --ref");
   }
+  const registries = (values.registry ?? []).map(parseRegistry);
   const rotateToken = values["rotate-token"];
   if (
     values.migrate &&
     (command !== "setup" ||
       rotateToken !== undefined ||
       !values.registry?.length ||
-      (values.registry ?? []).some(
+      registries.some(
         (registry) => !["crates-io", "npm", "pypi"].includes(registry),
       ))
   ) {
@@ -284,7 +285,7 @@ async function runCommand(values, command, browserOptions, probeOptions) {
   if (
     rotateToken !== undefined &&
     (command !== "setup" ||
-      (values.registry ?? []).map(parseRegistry).join() !== "crates-io" ||
+      registries.join() !== "crates-io" ||
       !/^[A-Z_][A-Z0-9_]{0,244}$/.test(rotateToken) ||
       rotateToken.startsWith("GITHUB_"))
   ) {
@@ -394,7 +395,7 @@ async function runCommand(values, command, browserOptions, probeOptions) {
         offline: values.offline,
         checkpoint,
         verbose: values.verbose,
-        registries: (values.registry ?? []).map(parseRegistry),
+        registries,
         execute: values.execute,
         yes: values.yes,
         noBrowser: values["no-browser"],
@@ -431,7 +432,6 @@ async function runCommand(values, command, browserOptions, probeOptions) {
         includeSkipped: values.verbose,
       })
     : await inspectRepository(repository, { includeSkipped: values.verbose });
-  const registries = (values.registry ?? []).map(parseRegistry);
   const probeSelection =
     command === "status"
       ? selectedInspection(discovered, { registries, package: values.package })
