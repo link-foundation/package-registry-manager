@@ -67,18 +67,18 @@ fn focus_native_prompt() -> std::future::Ready<bool> {
 }
 
 impl Prompt {
-    pub async fn observe(
+    pub async fn observe<F: std::future::Future<Output = bool>>(
         &mut self,
         pending: &mut bool,
         dismissed: bool,
-        focus: impl std::future::Future<Output = bool>,
+        focus: impl FnOnce() -> F,
     ) {
         if *pending && dismissed && !self.dismissed && !self.retried {
             *pending = false;
             self.retried = true;
             self.seen = false;
         } else if *pending && !self.seen {
-            self.seen = focus.await;
+            self.seen = focus().await;
         }
         self.dismissed = dismissed;
     }
@@ -146,7 +146,7 @@ async fn watch_page(
             return failure;
         }
         prompt
-            .observe(&mut requested_key, state.dismissed, page.focus_prompt())
+            .observe(&mut requested_key, state.dismissed, || page.focus_prompt())
             .await;
         if !requested_key && state.cooldown == Some(false) {
             let _ = page.click(COOLDOWN).await;
@@ -185,9 +185,9 @@ mod tests {
     }
 
     impl ApprovalPage for Page {
-        async fn focus_prompt(&self) -> bool {
+        fn focus_prompt(&self) -> impl Future<Output = bool> {
             self.probes.borrow_mut().push(self.after_key.get());
-            self.after_key.get() == 2
+            ready(self.after_key.get() == 2)
         }
 
         fn state(&self) -> impl Future<Output = State> {
@@ -229,16 +229,16 @@ mod tests {
     async fn only_a_new_dismissal_allows_one_retry_and_a_new_prompt() {
         let mut prompt = Prompt::default();
         let mut pending = true;
-        prompt.observe(&mut pending, false, ready(true)).await;
+        prompt.observe(&mut pending, false, || ready(true)).await;
         assert!(prompt.seen && pending);
-        prompt.observe(&mut pending, true, ready(false)).await;
+        prompt.observe(&mut pending, true, || ready(false)).await;
         assert!(!prompt.seen && !pending);
 
         pending = true;
-        prompt.observe(&mut pending, true, ready(true)).await;
+        prompt.observe(&mut pending, true, || ready(true)).await;
         assert!(prompt.seen && pending);
-        prompt.observe(&mut pending, false, ready(false)).await;
-        prompt.observe(&mut pending, true, ready(false)).await;
+        prompt.observe(&mut pending, false, || ready(false)).await;
+        prompt.observe(&mut pending, true, || ready(false)).await;
         assert!(pending);
     }
 

@@ -201,7 +201,7 @@ impl NativeTab {
                             .observe(
                                 &mut progress.requested_key,
                                 state.dismissed,
-                                crate::approvals::browser::focus_native_prompt(),
+                                crate::approvals::browser::focus_native_prompt,
                             )
                             .await;
                         if let Some(action) = progress.next(&state) {
