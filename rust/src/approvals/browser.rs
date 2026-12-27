@@ -46,43 +46,56 @@ struct State {
 
 #[derive(Default)]
 pub struct Prompt {
-    #[cfg(target_os = "macos")]
     seen: bool,
     retried: bool,
     dismissed: bool,
 }
 
+#[cfg(target_os = "macos")]
+pub async fn focus_native_prompt() -> bool {
+    crate::session_lock::mac_command(
+        "/usr/bin/osascript",
+        &["-l", "JavaScript", "-e", include_str!("../npm-prompt.js")],
+    )
+    .await
+    .is_some_and(|result| matches!(result.stdout.trim_ascii(), b"raised" | b"visible"))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn focus_native_prompt() -> std::future::Ready<bool> {
+    std::future::ready(false)
+}
+
 impl Prompt {
-    #[cfg_attr(not(target_os = "macos"), allow(clippy::unused_async))]
-    pub async fn observe(&mut self, pending: &mut bool, dismissed: bool) {
-        #[cfg(target_os = "macos")]
-        if *pending && !self.seen {
-            self.seen = crate::session_lock::mac_command(
-                "/usr/bin/osascript",
-                &["-l", "JavaScript", "-e", include_str!("../npm-prompt.js")],
-            )
-            .await
-            .is_some_and(|result| matches!(result.stdout.trim_ascii(), b"raised" | b"visible"));
-        }
+    pub async fn observe(
+        &mut self,
+        pending: &mut bool,
+        dismissed: bool,
+        focus: impl std::future::Future<Output = bool>,
+    ) {
         if *pending && dismissed && !self.dismissed && !self.retried {
             *pending = false;
             self.retried = true;
-            #[cfg(target_os = "macos")]
-            {
-                self.seen = false;
-            }
+            self.seen = false;
+        } else if *pending && !self.seen {
+            self.seen = focus.await;
         }
         self.dismissed = dismissed;
     }
 }
 
 trait ApprovalPage {
+    async fn focus_prompt(&self) -> bool;
     async fn state(&self) -> State;
     async fn click(&self, selector: &str) -> Result<()>;
     async fn sign_in(&self, _strategy: &mut SignIn) {}
 }
 
 impl ApprovalPage for Automation {
+    async fn focus_prompt(&self) -> bool {
+        focus_native_prompt().await
+    }
+
     async fn state(&self) -> State {
         self.evaluate(STATE)
             .await
@@ -132,7 +145,9 @@ async fn watch_page(
         if let Some(failure) = state.failure {
             return failure;
         }
-        prompt.observe(&mut requested_key, state.dismissed).await;
+        prompt
+            .observe(&mut requested_key, state.dismissed, page.focus_prompt())
+            .await;
         if !requested_key && state.cooldown == Some(false) {
             let _ = page.click(COOLDOWN).await;
         } else if !requested_key && state.key {
@@ -165,10 +180,16 @@ mod tests {
         challenges: Cell<u8>,
         box_clicks: Cell<usize>,
         after_key: Cell<usize>,
+        probes: RefCell<Vec<usize>>,
         clicks: RefCell<Vec<String>>,
     }
 
     impl ApprovalPage for Page {
+        async fn focus_prompt(&self) -> bool {
+            self.probes.borrow_mut().push(self.after_key.get());
+            self.after_key.get() == 2
+        }
+
         fn state(&self) -> impl Future<Output = State> {
             if self.challenges.get() > 0 {
                 self.challenges.set(self.challenges.get() - 1);
@@ -186,7 +207,7 @@ mod tests {
             };
             if self.clicks.borrow().iter().any(|selector| selector == KEY) {
                 self.after_key.set(self.after_key.get() + 1);
-                if self.after_key.get() == 3 {
+                if self.after_key.get() == 4 {
                     state.failure = Some("Something went wrong".to_owned());
                 }
             }
@@ -205,6 +226,23 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn only_a_new_dismissal_allows_one_retry_and_a_new_prompt() {
+        let mut prompt = Prompt::default();
+        let mut pending = true;
+        prompt.observe(&mut pending, false, ready(true)).await;
+        assert!(prompt.seen && pending);
+        prompt.observe(&mut pending, true, ready(false)).await;
+        assert!(!prompt.seen && !pending);
+
+        pending = true;
+        prompt.observe(&mut pending, true, ready(true)).await;
+        assert!(prompt.seen && pending);
+        prompt.observe(&mut pending, false, ready(false)).await;
+        prompt.observe(&mut pending, true, ready(false)).await;
+        assert!(pending);
+    }
+
+    #[tokio::test]
     async fn npm_approval_clicks_once_after_readback_and_keeps_watching() {
         let page = Page::default();
         // The challenge alone outlasts the active budget.
@@ -218,5 +256,7 @@ mod tests {
         .await;
         assert_eq!(failure, "Something went wrong");
         assert_eq!(*page.clicks.borrow(), [COOLDOWN, COOLDOWN, KEY]);
+        // No probes before the click or after the second probe finds the dialog.
+        assert_eq!(*page.probes.borrow(), [1, 2]);
     }
 }
