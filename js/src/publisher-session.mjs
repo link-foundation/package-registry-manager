@@ -1,4 +1,4 @@
-import { rm } from "node:fs/promises";
+import { rm, rmdir } from "node:fs/promises";
 import { parseRegistry } from "./model.mjs";
 import path from "node:path";
 import { approveNpmList } from "./npm-settings.mjs";
@@ -206,7 +206,8 @@ export function publisherSession(values, browser, connectPage) {
       npm?.unregisterCleanup?.();
       await npm?.cleanup({ closeBrowser: false });
       if (auth.directory && values["sign-out"]) {
-        await rm(auth.directory, { recursive: true, force: true });
+        await rm(auth.env.NPM_CONFIG_USERCONFIG, { force: true });
+        await rmdir(auth.directory).catch(() => {});
       }
       await connection?.then(
         (page) => page?.close(),

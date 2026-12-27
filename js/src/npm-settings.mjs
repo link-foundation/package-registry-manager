@@ -212,7 +212,7 @@ export async function requireNpmWrite(session) {
 
 export async function isolatedLogin(auth) {
   auth.directory = path.join(
-    path.dirname(defaultBrowserProfile()),
+    auth.stateDirectory ?? path.dirname(defaultBrowserProfile()),
     "npm-session",
   );
   await mkdir(auth.directory, { recursive: true, mode: 0o700 });

@@ -255,7 +255,10 @@ impl Automation {
         options.remote_debugging_port = port;
         let start = domains.first().map_or_else(
             || browser_cdp::DEFAULT_START.to_owned(),
-            |domain| format!("https://{domain}/"),
+            |domain| match *domain {
+                "npmjs.com" => "https://www.npmjs.com/".to_owned(),
+                _ => format!("https://{domain}/"),
+            },
         );
         options.args.push(start.clone());
         if let Some(attached) = browser_cdp::attach(profile, port, verbose, &start).await? {

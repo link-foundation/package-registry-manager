@@ -382,20 +382,26 @@ pub(crate) fn required_grants(package: &Package) -> &'static [&'static str] {
     }
 }
 
+fn unexpected_grants(grants: &[String], package: &Package) -> bool {
+    grants
+        .iter()
+        .any(|s| !matches!(s.as_str(), "createPackage" | "createStagedPackage"))
+        || (required_grants(package) == ["createStagedPackage"]
+            && grants.iter().any(|s| s == "createPackage"))
+}
+
 pub(crate) fn grant_warning(entry: &PublisherIdentity, package: &Package) -> Option<&'static str> {
     if package.registry != Registry::Npm {
         return None;
     }
     let grants = entry.permissions.as_ref()?;
-    let required = required_grants(package);
-    if grants
-        .iter()
-        .any(|s| !matches!(s.as_str(), "createPackage" | "createStagedPackage"))
-        || (required == ["createStagedPackage"] && grants.iter().any(|s| s == "createPackage"))
-    {
+    if unexpected_grants(grants, package) {
         return Some("Unexpected npm permissions. Review the stored publisher before continuing.");
     }
-    (required==["createPackage"] && grants.iter().any(|s| s=="createStagedPackage") && grants.iter().any(|s|s=="createPackage")).then_some("npm also granted stage publish alongside direct publish. Only direct publish was requested. Review this registry-added capability.")
+    (required_grants(package) == ["createPackage"]
+        && grants.iter().any(|s| s == "createStagedPackage")
+        && grants.iter().any(|s| s == "createPackage"))
+        .then_some("npm also granted stage publish alongside direct publish. Only direct publish was requested. Review this registry-added capability.")
 }
 
 pub(crate) fn grants_match(entry: &PublisherIdentity, package: &Package) -> Option<bool> {
@@ -404,7 +410,7 @@ pub(crate) fn grants_match(entry: &PublisherIdentity, package: &Package) -> Opti
     }
     let grants = entry.permissions.as_ref()?;
     Some(
-        !grant_warning(entry, package).is_some_and(|s| s.starts_with("Unexpected"))
+        !unexpected_grants(grants, package)
             && required_grants(package)
                 .iter()
                 .all(|required| grants.iter().any(|s| s == *required)),

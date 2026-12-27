@@ -234,9 +234,10 @@ export async function connectAutomation(
     );
   }
   const options = launchOptions(browser, profile, verbose, domains, headless);
+  const startDomain = domains[0] === "npmjs.com" ? "www.npmjs.com" : domains[0];
   options.args = [
     !headless && domains.length
-      ? `https://${domains[0]}/`
+      ? `https://${startDomain}/`
       : "chrome://version/",
   ];
   let endpoint;
@@ -333,7 +334,7 @@ export async function connectAutomation(
 
   try {
     if (passive && domains.length) {
-      await selectOrigin(`https://${domains[0]}/`);
+      await selectOrigin(`https://${startDomain}/`);
     } else {
       await selectRealPage();
     }

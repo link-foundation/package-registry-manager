@@ -394,14 +394,18 @@ export function applyPublisherTarget(item, options) {
   }
 }
 
-export function npmGrantWarning(publisher, item) {
-  const grants = publisher.permissions ?? [];
-  if (
+function unexpectedGrants(grants, item) {
+  return (
     grants.some(
       (grant) => !["createPackage", "createStagedPackage"].includes(grant),
     ) ||
     (item.publish_operation === "stage" && grants.includes("createPackage"))
-  ) {
+  );
+}
+
+export function npmGrantWarning(publisher, item) {
+  const grants = publisher.permissions ?? [];
+  if (unexpectedGrants(grants, item)) {
     return `Unexpected npm permissions: ${grants.join(", ")}. Review the stored publisher before continuing.`;
   }
   if (
@@ -417,7 +421,7 @@ export function npmGrantWarning(publisher, item) {
 export function npmGrant(publisher, item) {
   const grants = publisher.permissions ?? [];
   return (
-    !npmGrantWarning(publisher, item)?.startsWith("Unexpected") &&
+    !unexpectedGrants(grants, item) &&
     (item.publish_operation === "stage" || grants.includes("createPackage")) &&
     (!["stage", "direct-and-stage"].includes(item.publish_operation) ||
       grants.includes("createStagedPackage"))

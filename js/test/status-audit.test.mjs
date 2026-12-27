@@ -121,6 +121,7 @@ test("expired npm trust uses one isolated web login and one read per package", a
     browser,
   );
   const calls = [];
+  batch.options.npmAuth.stateDirectory = root;
   let config;
   t.mock.method(
     SetupSession.prototype,
@@ -131,6 +132,8 @@ test("expired npm trust uses one isolated web login and one read per package", a
       config ??= env.NPM_CONFIG_USERCONFIG;
       assert.equal(env.NPM_CONFIG_USERCONFIG, config);
       if (step.id === "sign-in") {
+        await writeFile(config, "");
+        await writeFile(path.join(path.dirname(config), "keep"), "keep");
         assert.deepEqual(step.command.args, [
           "login",
           "--auth-type=web",
@@ -173,7 +176,11 @@ test("expired npm trust uses one isolated web login and one read per package", a
     await batch.close();
   }
   assert.deepEqual(calls, ["sign-in", "check-trust", "check-trust"]);
-  await assert.rejects(stat(path.dirname(config)), { code: "ENOENT" });
+  await assert.rejects(stat(config), { code: "ENOENT" });
+  assert.equal(
+    await readFile(path.join(path.dirname(config), "keep"), "utf8"),
+    "keep",
+  );
   assert.equal(report.readiness.verified, 3);
   assert.deepEqual(
     JSON.parse(await readFile(path.join(root, "b.json"), "utf8")).publisher
@@ -650,3 +657,52 @@ test("a cached public crate 404 proves absence but an inaccessible image does no
   assert.equal(results[0].expected_version_exists, false);
   assert.equal(results[1].expected_version_exists, undefined);
 });
+
+for (const attached of [false, true]) {
+  test(`npm navigation reuses a passive ${attached ? "attached" : "fresh"} browser without focus`, async (t) => {
+    const profile = await temporary(t);
+    const events = [];
+    const page = {
+      url: () => "https://www.npmjs.com/",
+      context: () => ({ pages: () => [page] }),
+      bringToFront: () => events.push("focus"),
+      goto: async (url) => events.push(url),
+    };
+    const session = new SetupSession(
+      { registry: "npm", package: npm },
+      {
+        browserOptions: browser,
+        browserProfile: profile,
+        connectAutomation: (options) => {
+          assert.equal(options.passive, true);
+          return connectAutomation(options, {
+            runningEndpoint: async () =>
+              attached ? "ws://localhost/" : undefined,
+            connectBrowser: async () => {
+              events.push("attach");
+              return { page, detach: async () => {} };
+            },
+            launchRealBrowser: async (launch) => {
+              assert.ok(!launch.restrictions.includes("start-maximized"));
+              events.push("launch");
+              return { page, close: async () => {} };
+            },
+          });
+        },
+      },
+    );
+    const urls = [
+      "https://www.npmjs.com/login",
+      "https://www.npmjs.com/auth/cli/approve",
+    ];
+    try {
+      for (const url of urls) {
+        await session.open(url, true);
+      }
+      assert.deepEqual(events, [attached ? "attach" : "launch", ...urls]);
+    } finally {
+      session.unregisterCleanup?.();
+      await session.automation?.close();
+    }
+  });
+}
