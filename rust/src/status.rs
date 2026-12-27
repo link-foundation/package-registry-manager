@@ -1,4 +1,5 @@
 //! Read-only release and registry status. No setup or sign-in is implicit.
+mod providers;
 use super::{write_stdout, Args, Inspection, OutputFormat, Registry, RegistryClient};
 use anyhow::{bail, Result};
 use package_registry_manager::{repository_identity::repository_slug, Package};
@@ -19,6 +20,9 @@ pub struct Options {
     pub package: Option<String>,
     #[arg(long)]
     pub workflow: Option<String>,
+    /// Check an explicit container tag independently of a release tag.
+    #[arg(long)]
+    container_tag: Option<String>,
     #[arg(long,conflicts_with="no_release",value_parser=clap::value_parser!(u64).range(1..))]
     run: Option<u64>,
     #[arg(long, conflicts_with = "no_release")]
@@ -162,6 +166,13 @@ async fn poll(
 
 impl Options {
     pub fn validate(&self, args: &Args) -> Result<()> {
+        if self
+            .container_tag
+            .as_ref()
+            .is_some_and(|tag| tag.trim().is_empty())
+        {
+            bail!("--container-tag requires a nonempty tag");
+        }
         let account = args.org.is_some() || args.user.is_some();
         if args.offline && (account || self.wait || self.run.is_some()) {
             bail!("offline status requires a local checkout without --wait or --run");
@@ -176,6 +187,15 @@ impl Options {
             (self.registry.is_empty() || self.registry.contains(&item.registry))
                 && self.package.as_ref().is_none_or(|name| name == &item.name)
         });
+        if let Some(tag) = &self.container_tag {
+            for item in &mut inspection.packages {
+                if matches!(item.registry, Registry::DockerHub | Registry::Ghcr) {
+                    item.version = Some(tag.clone());
+                    item.audit
+                        .insert("version_source".into(), json!("--container-tag"));
+                }
+            }
+        }
         if let Some(file) = &self.workflow {
             for item in &mut inspection.packages {
                 if item.workflow_candidates.contains(file) {
@@ -288,6 +308,13 @@ impl Options {
                 .as_str()
                 .map(str::to_owned)
                 .or_else(|| item.version.clone());
+            if item
+                .audit
+                .get("version_source")
+                .is_some_and(|source| source == "--container-tag")
+            {
+                expected.clone_from(&item.version);
+            }
             if item.registry == Registry::GoModules {
                 if let Some(version) = &mut expected {
                     if !version.starts_with('v') {
@@ -308,9 +335,19 @@ impl Options {
                 && !excluded(item)
                 && expected.is_some()
                 && (expected != item.version
+                    || matches!(item.registry, Registry::Ghcr | Registry::Swiftpm)
+                    || (providers::supplemental(item.registry)
+                        && item.exists_on_registry == Some(true))
                     || (self.wait && release["state"] == "succeeded" && present != Some(true)))
             {
-                let key = (item.registry, item.name.clone(), expected.clone());
+                let key = (
+                    item.registry,
+                    item.name.clone(),
+                    expected.clone(),
+                    item.audit
+                        .get("distribution_repository")
+                        .and_then(Value::as_str),
+                );
                 let (seen, state) = match refreshed.entry(key) {
                     std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
                     std::collections::btree_map::Entry::Vacant(slot) => {
@@ -318,7 +355,8 @@ impl Options {
                         probe.version.clone_from(&expected);
                         let mut delays = [500, 1500].into_iter();
                         let state = loop {
-                            let state = client.probe_package(&probe).await;
+                            let state =
+                                Box::pin(providers::probe(client, &probe, slug.as_deref())).await;
                             present = state
                                 .audit
                                 .get("manifest_version_exists")
@@ -328,7 +366,10 @@ impl Options {
                                         && item.registry != Registry::DockerHub)
                                         .then_some(false)
                                 });
-                            if !self.wait || present != Some(false) {
+                            if !self.wait
+                                || release["state"] != "succeeded"
+                                || present != Some(false)
+                            {
                                 break state;
                             }
                             let Some(ms) = delays.next() else {
@@ -340,7 +381,7 @@ impl Options {
                     }
                 };
                 present = *seen;
-                if expected == item.version {
+                if expected == item.version || providers::supplemental(item.registry) {
                     updated.exists_on_registry = state.exists;
                     updated.registry_http_status = state.registry_http_status;
                     for key in [

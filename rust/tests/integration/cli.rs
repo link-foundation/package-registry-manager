@@ -376,3 +376,36 @@ fn status_offline_rejects_empty_coverage_with_valid_json() {
         }
     }
 }
+
+#[test]
+fn status_checks_an_explicit_container_tag_without_release_reads() {
+    let registry = MockRegistry::start(|path| match path {
+        "/docker/namespaces/acme/repositories/widgets" => {
+            Some(r#"{"namespace":"acme","name":"widgets"}"#.into())
+        }
+        "/docker/namespaces/acme/repositories/widgets/tags/test" => {
+            Some(r#"{"name":"test"}"#.into())
+        }
+        _ => None,
+    });
+    let output = run(
+        &[
+            "status",
+            "--no-release",
+            "--registry",
+            "docker-hub",
+            "--container-tag",
+            "test",
+            "--repository",
+            &polyglot(),
+            "--format",
+            "json",
+            "--require-published",
+        ],
+        Some(&registry),
+    );
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["packages"][0]["expected_version"], "test");
+    assert_eq!(report["packages"][0]["state"], "published");
+    assert_eq!(registry.requests().len(), 2);
+}
