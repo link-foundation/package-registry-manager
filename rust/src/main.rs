@@ -749,6 +749,12 @@ async fn main() -> Result<()> {
                 )
                 .await?;
             }
+            if recover_release.is_some() {
+                package_registry_manager::release_recovery::prepare_targets(
+                    &mut inspection,
+                    options.workflow.as_deref(),
+                );
+            }
             let mut plans = build_plans_with(&inspection, &selected, &options);
             for root in args.repository.iter().skip(1) {
                 let mut local = inspect_repository_with(

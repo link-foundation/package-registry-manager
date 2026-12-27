@@ -495,6 +495,19 @@ also checks the upload log, trusted publisher, provenance and version commit.
 Use `status --run <run-id> --wait --require-published` to recheck a completed
 run after a registry delay. The local manifest can still name an older release.
 
+For SwiftPM use the bare version. For CMake use the exact GitHub release tag.
+For Go modules include the leading `v`. Marketplace and Open VSX use the
+manifest's `publisher.extension` identity. These other destinations require
+explicit configuration in the environment running PRM.
+
+- Set `PRM_CONAN_REMOTE` to the named remote used by Conan 2.
+- Set `PRM_VCPKG_REGISTRY` to the GitHub `owner/repository` with the port's
+  version database. PRM checks the version entry and Git tree.
+- Set `PRM_CHROME_WEB_STORE_ITEM` to `publishers/PUBLISHER_ID/items/EXTENSION_ID`
+  and supply `PRM_CHROME_WEB_STORE_TOKEN` through a secret manager. Use a
+  read-only Chrome Web Store OAuth access token. Pending submissions block
+  another release.
+
 See npm's official
 [trusted publishing documentation](https://docs.npmjs.com/trusted-publishers/)
 and [`npm trust`](https://docs.npmjs.com/cli/v11/commands/npm-trust).

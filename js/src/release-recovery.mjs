@@ -5,6 +5,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { githubServices } from "./github.mjs";
 import { probePackage } from "./registry-state.mjs";
 import { repositorySlug } from "./repository-identity.mjs";
+import { recoveryEvidence } from "./recovery-evidence.mjs";
 import { triggerRelease } from "./release-trigger.mjs";
 
 export async function recoverRelease(plan, options, version, authorize) {
@@ -47,9 +48,16 @@ export async function recoverRelease(plan, options, version, authorize) {
       },
       log: (id) => rest.text(`/repos/${slug}/actions/jobs/${id}/logs`),
       probe: () =>
-        probePackage(
-          { ...item, version },
-          { ...options, slug, statusOnly: true, probeReads: new Map() },
+        recoveryEvidence(
+          { ...item, slug, version },
+          {
+            request: rest.request,
+            probe: () =>
+              probePackage(
+                { ...item, version },
+                { ...options, slug, statusOnly: true, probeReads: new Map() },
+              ),
+          },
         ),
     },
   );
@@ -98,5 +106,16 @@ export function planRecovery(plan, version, authorize) {
         "confirm-oidc-cleanup",
       ].includes(s.id),
   );
+  for (const check of plan.steps) {
+    if (check.id === "verify-swift-release") {
+      check.tag = version.replace(/^v/, "");
+    }
+    if (check.id === "verify-central-publication" && check.coordinates) {
+      check.coordinates.version = version;
+    }
+  }
+  if (["packagist", "nuget"].includes(plan.registry)) {
+    plan.package = { ...plan.package, version };
+  }
   plan.steps.splice(index < 0 ? plan.steps.length : index, 0, step);
 }

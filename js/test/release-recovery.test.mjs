@@ -224,3 +224,117 @@ test("a successful check in a Release job cannot mask skipped publication", asyn
   };
   await assert.rejects(triggerRelease(options, run), /ran checks/);
 });
+
+test("release dispatch refuses implicit choices and checks-only modes", () => {
+  const { document } = mock();
+  delete document.jobs.release.if;
+  for (const input of [
+    { type: "choice", options: ["publish", "checks"] },
+    { default: "checks-only" },
+  ]) {
+    document.on.workflow_dispatch.inputs.release_mode = input;
+    assert.deepEqual(
+      releaseJobs(document, "main", "workflow_dispatch", options),
+      [],
+    );
+  }
+});
+
+test("both recovery hosts use exact destination reads for additional providers", async () => {
+  const { recoveryEvidence } = await import("../src/recovery-evidence.mjs");
+  const source = async (path) =>
+    readFile(new URL(path, import.meta.url), "utf8");
+  assert.equal(
+    await source("../src/recovery-evidence.mjs"),
+    await source("../../rust/src/recovery-evidence.mjs"),
+  );
+  const item = `publishers/demo/items/${"a".repeat(32)}`;
+  const env = {
+    PRM_CONAN_REMOTE: "example",
+    PRM_VCPKG_REGISTRY: "org/ports",
+    PRM_CHROME_WEB_STORE_ITEM: item,
+    PRM_CHROME_WEB_STORE_TOKEN: "test",
+  };
+  for (const registry of [
+    "conan",
+    "vcpkg",
+    "chrome-web-store",
+    "swiftpm",
+    "cmake",
+    "vscode-marketplace",
+    "open-vsx",
+  ]) {
+    const name = ["open-vsx", "vscode-marketplace"].includes(registry)
+      ? "org.demo"
+      : "demo";
+    const target = { ...options, registry, name };
+    if (["conan", "vcpkg", "chrome-web-store"].includes(registry)) {
+      await assert.rejects(
+        recoveryEvidence(target, { env: {} }),
+        /Release blocked/,
+      );
+    }
+    for (const published of [false, true]) {
+      const version = published ? options.version : "1.0.0";
+      const state = await recoveryEvidence(target, {
+        env,
+        run: async (program, args) => {
+          assert.equal(program, "conan");
+          assert.deepEqual(args, [
+            "list",
+            "demo/2.0.0",
+            "--remote",
+            "example",
+            "--format=json",
+          ]);
+          return {
+            stdout: JSON.stringify({
+              example: published ? { "demo/2.0.0": {} } : {},
+            }),
+          };
+        },
+        read: async (url, init) => {
+          if (registry === "chrome-web-store") {
+            assert.equal(init.headers.Authorization, "Bearer test");
+            return {
+              ok: true,
+              json: async () => ({
+                name: item,
+                publishedItemRevisionStatus: {
+                  distributionChannels: [{ crxVersion: version }],
+                },
+              }),
+            };
+          }
+          assert.match(url, /2\.0\.0/);
+          return {
+            ok: published,
+            status: published ? 200 : 404,
+            headers: { get: () => "application/vsix" },
+            json: async () => ({ namespace: "org", name: "demo", version }),
+          };
+        },
+        request: async (path, { method }) => {
+          assert.equal(method, "GET");
+          if (registry === "vcpkg") {
+            assert.equal(
+              path,
+              "/repos/org/ports/contents/versions/d-/demo.json",
+            );
+            return {
+              content: Buffer.from(
+                JSON.stringify({
+                  versions: [{ "version-semver": version, "git-tree": tree }],
+                }),
+              ).toString("base64"),
+            };
+          }
+          return path.includes("matching-refs")
+            ? [{ ref: `refs/tags/${version}` }]
+            : { tag_name: version, published_at: "2026-12-20" };
+        },
+      });
+      assert.equal(state.manifest_version_exists, published, registry);
+    }
+  }
+});

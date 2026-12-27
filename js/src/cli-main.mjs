@@ -550,6 +550,7 @@ async function runCommand(values, command, browserOptions, probeOptions) {
     deleteTokenSecrets: values["delete-token-secrets"],
     ref: values.ref,
     verifyRelease: values["verify-release"],
+    recoverRelease: values["recover-release"],
     manual: values.manual,
     workflow: await workflowOverride(
       repository,

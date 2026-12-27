@@ -1,5 +1,5 @@
-//! Current-head release recovery. The shared policy engine receives only public
-//! metadata. The host owns GitHub authentication and registry requests.
+//! Current-head release recovery. The host owns GitHub authentication.
+//! Shared provider checks read explicit destination settings from the environment.
 use crate::{
     github::{GhManager, GithubGateway},
     model::{SetupStep, StepKind},
@@ -18,6 +18,7 @@ use tokio::{
 
 const ENGINE: &str = concat!(
     include_str!("release-trigger.mjs"),
+    include_str!("recovery-evidence.mjs"),
     r"
 import {createInterface} from 'node:readline';
 import {setTimeout as sleep} from 'node:timers/promises';
@@ -25,14 +26,33 @@ const lines=createInterface({input:process.stdin})[Symbol.asyncIterator]();
 const read=async()=>JSON.parse((await lines.next()).value);
 const ask=async message=>{console.log(JSON.stringify(message));return read();};
 try{
- const id=await triggerRelease(await read(),{
- request:(endpoint,{method,body})=>ask({endpoint,method,body}),
- parse:source=>ask({source}),probe:()=>ask({probe:true}),log:job=>ask({job}),sleep
+ const options=await read();
+ const request=(endpoint,{method,body})=>ask({endpoint,method,body});
+ const id=await triggerRelease(options,{
+ request, parse:source=>ask({source}),
+ probe:()=>recoveryEvidence(options,{request,probe:()=>ask({probe:true})}),
+ log:job=>ask({job}),sleep
  });
  console.log(JSON.stringify({id}));
 }catch(error){console.log(JSON.stringify({error:error.message}));}
 "
 );
+
+/// Reconcile setup independently from the local manifest's release status.
+/// The recovery step will probe the explicitly requested version separately.
+pub fn prepare_targets(inspection: &mut crate::model::Inspection, workflow: Option<&str>) {
+    for item in &mut inspection.packages {
+        item.audit.remove("version_state");
+        item.audit.remove("manifest_version_exists");
+        if item.registry == crate::Registry::Npm && item.publisher_settings_verified != Some(true) {
+            item.trusted_publishing = None;
+        }
+        if let Some(file) = workflow.filter(|file| item.workflow.as_deref() != Some(*file)) {
+            item.workflow = Some(file.to_owned());
+            item.workflow_jobs.clear();
+        }
+    }
+}
 
 /// Replace historical retry steps with a single explicit release target.
 pub fn plan_recovery(plan: &mut SetupPlan, version: &str, authorize: Option<&str>) -> Result<()> {
@@ -80,6 +100,25 @@ pub fn plan_recovery(plan: &mut SetupPlan, version: &str, authorize: Option<&str
                 )
         })
         .unwrap_or(plan.steps.len());
+    for check in &mut plan.steps {
+        if check.id == "verify-swift-release" {
+            check.details.insert(
+                "tag".into(),
+                json!(version.strip_prefix('v').unwrap_or(version)),
+            );
+        }
+        if check.id == "verify-central-publication" {
+            if let Some(coords) = check.details.get_mut("coordinates") {
+                coords["version"] = json!(version);
+            }
+        }
+    }
+    if matches!(
+        plan.registry,
+        crate::Registry::Packagist | crate::Registry::NuGet
+    ) {
+        plan.package.version = Some(version.into());
+    }
     plan.steps.insert(pos, step);
     Ok(())
 }
@@ -93,7 +132,12 @@ async fn github(request: &Value, slug: &str, cwd: &Path) -> Result<Value> {
         .context("missing release endpoint")?
         .trim_start_matches('/');
     ensure!(
-        endpoint.starts_with(&format!("repos/{slug}")),
+        endpoint == format!("repos/{slug}")
+            || endpoint.starts_with(&format!("repos/{slug}/"))
+            || (request["method"] == "GET"
+                && std::env::var("PRM_VCPKG_REGISTRY").is_ok_and(
+                    |repo| endpoint.starts_with(&format!("repos/{repo}/contents/versions/"))
+                )),
         "unexpected release repository"
     );
     match request["method"].as_str() {

@@ -89,6 +89,7 @@ const tools = {
   "maven-central": /mvn|gradle|sonatype|maven/i,
   "vscode-marketplace": /vsce/i,
   "open-vsx": /ovsx/i,
+  cmake: /gh release|action-gh-release|cpack/i,
   "chrome-web-store": /chrome.?web.?store/i,
 };
 
@@ -128,7 +129,7 @@ export function releaseJobs(document, branch, event, { jobs, registry }) {
   } else {
     for (const [name, input] of Object.entries(config.inputs ?? {})) {
       if (
-        input.required &&
+        (input.required || input.type === "choice" || input.options) &&
         (input.default === undefined || input.default === null)
       ) {
         return [];
@@ -145,7 +146,7 @@ export function releaseJobs(document, branch, event, { jobs, registry }) {
     }
     // Instant publishing can bypass changeset consumption.
     if (
-      /^(checks?|instant|changeset-pr|preview|dry-run)$/i.test(
+      /^(checks?(?:[-_]only)?|instant|changeset-pr|preview|dry-run)$/i.test(
         context["inputs.release_mode"] ?? "",
       )
     ) {
@@ -252,6 +253,8 @@ export async function triggerRelease(options, io) {
     requireEvidence(
       before.manifest_version_exists === false ||
         (before.manifest_version_exists === undefined &&
+          registry !== "docker-hub" &&
+          !before.registry_state_reason &&
           before.exists === false),
       `Cannot establish that ${name}@${version} is unpublished. An existing version cannot verify a new release.`,
     );
