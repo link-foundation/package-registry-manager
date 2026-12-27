@@ -72,8 +72,8 @@ fn nuget(item: &mut Package, slug: &str, snapshot: &Value, ids: &Value) -> Optio
             )
         });
     let verified = if let Some(p) = candidate {
-        p["owner_id"] == ids["owner"]["id"].as_u64()?.to_string()
-            && p["repository_id"] == ids["id"].as_u64()?.to_string()
+        p["owner_id"].as_str()?.parse::<u64>().ok()? == ids["owner"]["id"].as_u64()?
+            && p["repository_id"].as_str()?.parse::<u64>().ok()? == ids["id"].as_u64()?
             && p["activation"] == "active"
             && !p["package_owner"].as_str()?.is_empty()
             && scoped(p)
@@ -100,7 +100,7 @@ async fn read(page: &mut Automation, url: &str, expression: &str) -> Option<Valu
 }
 
 #[allow(clippy::future_not_send)]
-pub(crate) async fn verify(
+pub async fn verify(
     inspection: &mut Inspection,
     browser: &BrowserOptions,
     profile: &std::path::Path,

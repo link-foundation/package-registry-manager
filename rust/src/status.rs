@@ -1,6 +1,6 @@
 //! Read-only release and registry status. No setup or sign-in is implicit.
 mod providers;
-pub(super) mod web;
+pub mod web;
 use super::{write_stdout, Args, Inspection, OutputFormat, Registry, RegistryClient};
 use anyhow::{bail, Result};
 use package_registry_manager::{repository_identity::repository_slug, Package};
