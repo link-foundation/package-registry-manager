@@ -1,5 +1,6 @@
 //! Read-only release and registry status. No setup or sign-in is implicit.
 mod providers;
+pub(super) mod web;
 use super::{write_stdout, Args, Inspection, OutputFormat, Registry, RegistryClient};
 use anyhow::{bail, Result};
 use package_registry_manager::{repository_identity::repository_slug, Package};
@@ -299,6 +300,7 @@ impl Options {
         }
         let mut packages = Vec::new();
         let mut refreshed = BTreeMap::new();
+        let mut variables = BTreeMap::new();
         for item in &inspection.packages {
             let release = releases
                 .iter()
@@ -394,6 +396,14 @@ impl Options {
                         updated.audit.remove(key);
                     }
                     updated.audit.extend(state.audit.clone());
+                }
+            }
+            if !args.offline && item.authentication_gate.is_some() && !excluded(item) {
+                if let Some(name) = &slug {
+                    let state = providers::gate_state(item, name, &mut variables)
+                        .await
+                        .unwrap_or("unknown");
+                    updated.audit.insert("gate_state".into(), json!(state));
                 }
             }
             packages.push(package_status(
@@ -551,7 +561,16 @@ fn package_status(
     );
     let cached =
         item.publisher_settings_reason.as_deref() == Some("recently confirmed npm publisher");
-    let readiness = if excluded(item) {
+    let gate = item.audit.get("gate_state").and_then(Value::as_str);
+    let readiness = if item.publisher_settings_verified == Some(false)
+        && !item.repository_mismatches.is_empty()
+        && item
+            .repository_mismatches
+            .iter()
+            .all(|m| m.source == "trusted publisher")
+    {
+        "mismatch"
+    } else if excluded(item) {
         "excluded"
     } else if !oidc {
         "unsupported"
@@ -572,14 +591,19 @@ fn package_status(
         .publishing_policy
         .as_deref()
         .is_some_and(|mode| mode.contains("oidc"))
-        || item.authentication_gate.is_some()
+        || (item.authentication_gate.is_some() && !matches!(gate, Some("enabled" | "disabled")))
     {
         "unknown"
+    } else if gate == Some("disabled") {
+        "missing"
     } else if staged {
         "staged"
     } else {
         "verified"
     };
+    if let Some(state) = gate {
+        row["authentication_gate"]["state"] = json!(state);
+    }
     row["expected_version"] = json!(expected);
     if let Some(value) = present {
         row["expected_version_exists"] = json!(value);
@@ -626,8 +650,12 @@ pub fn summarize(report: &mut Value, packages: &[Value], errors: bool) {
     report["summary"]["publishable"] = json!(total);
     report["summary"]["ok"] =
         json!(!errors && total > 0 && counts.get("published") == Some(&total));
+    let targets = packages
+        .iter()
+        .filter(|row| row["readiness"]["state"] != "excluded")
+        .count();
     report["readiness"] =
-        json!({"total":total,"verified":verified,"ok":!errors&&total>0&&verified==total});
+        json!({"total":targets,"verified":verified,"ok":!errors&&targets>0&&verified==targets});
 }
 
 fn render(report: &Value) -> Result<()> {

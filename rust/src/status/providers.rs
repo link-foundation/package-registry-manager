@@ -4,7 +4,7 @@ use package_registry_manager::registry_state::{
     encode_uri_component as encode, Lookup, PackageState,
 };
 
-pub(super) fn supplemental(registry: Registry) -> bool {
+pub(super) const fn supplemental(registry: Registry) -> bool {
     matches!(
         registry,
         Registry::Ghcr | Registry::Swiftpm | Registry::RubyGems | Registry::DockerHub
@@ -136,4 +136,98 @@ pub(super) async fn probe(
             .insert("version_state".into(), json!("manifest-version-unknown"));
     }
     state
+}
+
+/// Cache paginated reads within one repository. Keep variable values out of the report.
+pub(super) async fn gate_state(
+    item: &Package,
+    slug: &str,
+    cache: &mut std::collections::BTreeMap<String, Value>,
+) -> Option<&'static str> {
+    let gate = item.authentication_gate.as_ref()?;
+    if gate.ineffective {
+        return None;
+    }
+    let root = format!("repos/{slug}");
+    let mut scopes = Vec::new();
+    if let Some(env) = &item.environment {
+        scopes.push(format!("{root}/environments/{}/variables", encode(env)));
+    }
+    scopes.push(format!("{root}/actions/variables"));
+    scopes.push(format!("{root}/actions/organization-variables"));
+    for scope in scopes {
+        let pages = match cache.entry(scope) {
+            std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
+            std::collections::btree_map::Entry::Vacant(entry) => {
+                let pages = gh(&["api", entry.key(), "--paginate", "--slurp"])
+                    .await
+                    .unwrap_or_default();
+                entry.insert(pages)
+            }
+        };
+        let pages = pages.as_array()?;
+        if pages.is_empty() {
+            return None;
+        }
+        for page in pages {
+            for variable in page["variables"].as_array()? {
+                if variable["name"]
+                    .as_str()?
+                    .eq_ignore_ascii_case(&gate.variable)
+                {
+                    return Some(
+                        if variable["value"]
+                            .as_str()?
+                            .eq_ignore_ascii_case(&gate.value)
+                        {
+                            "enabled"
+                        } else {
+                            "disabled"
+                        },
+                    );
+                }
+            }
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use package_registry_manager::model::AuthenticationGate;
+    #[tokio::test]
+    async fn environment_precedes_repository_and_denial_remains_unknown() {
+        let mut item = Package::new(Registry::Npm, "demo".into(), None, "package.json".into());
+        item.authentication_gate = Some(AuthenticationGate {
+            variable: "MODE".into(),
+            value: "oidc".into(),
+            ineffective: false,
+        });
+        item.environment = Some("prod".into());
+        let mut cache = std::collections::BTreeMap::from([
+            (
+                "repos/org/repo/environments/prod/variables".into(),
+                json!([{"variables":[{"name":"MODE","value":"token"}]}]),
+            ),
+            (
+                "repos/org/repo/actions/variables".into(),
+                json!([{"variables":[{"name":"MODE","value":"OIDC"}]}]),
+            ),
+        ]);
+        assert_eq!(
+            gate_state(&item, "org/repo", &mut cache).await,
+            Some("disabled")
+        );
+        cache.insert(
+            "repos/org/repo/environments/prod/variables".into(),
+            Value::Null,
+        );
+        assert_eq!(gate_state(&item, "org/repo", &mut cache).await, None);
+        item.environment = None;
+        assert_eq!(
+            gate_state(&item, "org/repo", &mut cache).await,
+            Some("enabled")
+        );
+    }
 }

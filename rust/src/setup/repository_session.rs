@@ -10,7 +10,7 @@ use crate::repository_identity::{
     npm_publishers, publisher_identities, publisher_matches, repository_slug,
 };
 
-const PYPI_PUBLISHERS_SCRIPT: &str = r##"(() => [...document.querySelectorAll(".table--publisher-list tbody tr")].flatMap(row => {
+pub const PYPI_PUBLISHERS_SCRIPT: &str = r##"(() => [...document.querySelectorAll(".table--publisher-list tbody tr")].flatMap(row => {
   const details = row.querySelector("small");
   const link = details?.querySelector('a[href^="https://github.com/"]');
   const remove = row.querySelector('a[href^="#remove-publisher-"]');

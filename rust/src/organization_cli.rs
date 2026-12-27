@@ -206,6 +206,15 @@ pub async fn run(args: &Args) -> Result<()> {
                     package,
                 )
                 .await?;
+                if matches!(args.command, Commands::Status(_)) {
+                    Box::pin(super::status::web::verify(
+                        inspection,
+                        &browser,
+                        &profile,
+                        args.verbose,
+                    ))
+                    .await;
+                }
                 scan.report
                     .findings
                     .extend(package_registry_manager::organization_scan::findings(

@@ -46,6 +46,7 @@ mod process_session;
 mod publisher_session;
 mod release_session;
 mod repository_session;
+pub use repository_session::PYPI_PUBLISHERS_SCRIPT;
 mod token_inventory;
 pub use batch::{execute_plan, execute_plans, execute_plans_with, execute_plans_with_output};
 pub use npm_settings::{npm_publisher_session, verify_npm_publishers};

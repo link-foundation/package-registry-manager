@@ -547,6 +547,15 @@ async fn main() -> Result<()> {
             package,
         )
         .await?;
+        if matches!(args.command, Commands::Status(_)) {
+            Box::pin(status::web::verify(
+                &mut inspection,
+                &browser,
+                &profile,
+                args.verbose,
+            ))
+            .await;
+        }
     }
     let selected = match &args.command {
         Commands::Status(options) => {
