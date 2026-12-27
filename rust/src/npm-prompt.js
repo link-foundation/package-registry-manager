@@ -7,11 +7,22 @@ function run() {
   const system = Application("System Events");
   const hosts =
     /^(?:LocalAuthenticationRemoteService|SecurityAgent|AuthenticationServicesAgent|Google Chrome.*|Chromium|Brave Browser|Microsoft Edge|Vivaldi|Firefox)$/;
-  for (const name of system.applicationProcesses
-    .name()
-    .filter((n) => hosts.test(n))) {
-    const host = system.applicationProcesses.byName(name);
-    for (const window of host.windows()) {
+  const processes = system.applicationProcesses;
+  const names = processes.name();
+  for (let index = 0; index < names.length; index++) {
+    const name = names[index];
+    if (!hosts.test(name)) {
+      continue;
+    }
+    // The dedicated profile may be a second process with the same name.
+    const host = processes[index];
+    let windows;
+    try {
+      windows = host.windows();
+    } catch {
+      continue;
+    }
+    for (const window of windows) {
       const dialogs = window.sheets();
       if (
         /^AX(?:Dialog|SystemDialog)$/.test(window.subrole()) ||
@@ -28,7 +39,7 @@ function run() {
             .map((group) => group.staticTexts.value().join(" ")),
         ].join(" ");
         if (
-          !/\bnpmjs\.com\b/i.test(label) ||
+          !/(?:^|[^a-z0-9.-])(?:www\.)?npmjs\.com(?![a-z0-9.-])/i.test(label) ||
           !/touch id|passkey|security key/i.test(label)
         ) {
           continue;

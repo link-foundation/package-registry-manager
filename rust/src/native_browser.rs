@@ -227,6 +227,7 @@ impl NativeTab {
                 progress.focused = true;
                 eprintln!("  Choose the browser's saved login if prompted.");
             }
+            (Action::Key, None) => progress.requested_key = true,
             (Action::Key, Some("clicked")) => {
                 progress.requested_key = true;
                 eprintln!(

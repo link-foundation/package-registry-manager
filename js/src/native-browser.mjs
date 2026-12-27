@@ -123,7 +123,7 @@ const PRESS = {
   const label = (element) => (element.innerText || element.value || element.getAttribute('aria-label') || '').trim();
   const shown = (element) => Boolean(element) && !element.disabled && element.getClientRects().length > 0;
   const button = Array.from(document.querySelectorAll('button, input[type=submit], a[role=button]'))
-    .find((candidate) => /^(?:use|authenticate with|continue with)\\s+security key$/i.test(label(candidate)) && shown(candidate));
+    .find((candidate) => /^(?:use|authenticate with|continue with|sign in with|log in with)\\s+(?:a\\s+|your\\s+|this\\s+)?(?:security key|passkey|touch id|device)$/i.test(label(candidate)) && shown(candidate));
   if (!button) return 'missing';
   button.click();
   return 'clicked';
@@ -374,7 +374,9 @@ export async function driveNativeSignIn(
       }
       if (step.press === "key") {
         const pressed = await run(tabScript(app, id, PRESS.key));
-        if (pressed.stdout === "clicked") {
+        if (pressed.stdout === "missing") {
+          request.pending = false;
+        } else if (pressed.stdout === "clicked") {
           log(
             `  Clicked "${parsed.state?.keyLabel || "Use security key"}"; approve with Touch ID or your security key.`,
           );

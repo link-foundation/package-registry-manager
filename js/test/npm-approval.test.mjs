@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { runInNewContext } from "node:vm";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -469,4 +470,55 @@ test("slow native prompts get one raise per approval and only confirmed cancella
     "absent",
     "absent",
   ]);
+});
+
+test("native Accessibility raises only the window containing an npm prompt", async () => {
+  const source = await readFile(
+    new URL("../src/npm-prompt.js", import.meta.url),
+    "utf8",
+  );
+  assert.equal(
+    source,
+    await readFile(
+      new URL("../../rust/src/npm-prompt.js", import.meta.url),
+      "utf8",
+    ),
+  );
+  const events = [];
+  let origin = "npmjs.com.example.org";
+  let front = false;
+  const dialog = {
+    name: () => "Touch ID",
+    staticTexts: { value: () => [origin] },
+    groups: () => [],
+  };
+  const owner = {
+    windows: () => [
+      {
+        sheets: () => [dialog],
+        subrole: () => "AXStandardWindow",
+        attributes: { byName: () => ({ value: () => true }) },
+        actions: { byName: (name) => ({ perform: () => events.push(name) }) },
+      },
+    ],
+    get frontmost() {
+      return () => front;
+    },
+    set frontmost(value) {
+      events.push(value);
+      front = value;
+    },
+  };
+  const processes = [{ windows: () => [] }, owner];
+  processes.name = () => ["Google Chrome", "Google Chrome"];
+  const observe = () =>
+    runInNewContext(`${source}\nrun()`, {
+      Application: () => ({ applicationProcesses: processes }),
+    });
+  assert.equal(observe(), "absent");
+  assert.deepEqual(events, []);
+  origin = "www.npmjs.com";
+  assert.equal(observe(), "raised");
+  assert.equal(observe(), "visible");
+  assert.deepEqual(events, ["AXRaise", true]);
 });

@@ -358,10 +358,6 @@ function confirmedAbsent({ registry, registry_state_reason: reason }, exists) {
   return exists === false && registry !== "docker-hub" && !reason;
 }
 
-/**
- * Probe the version named by the release tag. A tag dispatch runs from the
- * release commit, so the checkout's manifest may still be one version behind.
- */
 const exactFields = [
   "version_commit",
   "version_provenance",
@@ -369,6 +365,10 @@ const exactFields = [
   "version_trusted",
 ];
 
+/**
+ * Probe the version named by the release tag. A tag dispatch runs from the
+ * release commit, so the checkout's manifest may still be one version behind.
+ */
 export async function addExpectedVersions(
   packages,
   expectedVersion,

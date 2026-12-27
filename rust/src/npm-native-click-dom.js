@@ -10,7 +10,7 @@
   const password = document.querySelector('input[type=password]');
   if (!key && !(password && password.matches(':autofill') && password.form?.checkValidity())) return 'missing';
   const label = key
-    ? /^(?:use|authenticate with|continue with)\s+security key$/i
+    ? /^(?:use|authenticate with|continue with|sign in with|log in with)\s+(?:a\s+|your\s+|this\s+)?(?:security key|passkey|touch id|device)$/i
     : /^(?:sign in|log in|continue)$/i;
   const buttons = (key ? document : password.form)
     ?.querySelectorAll('button, input[type=submit], a[role=button]') ?? [];

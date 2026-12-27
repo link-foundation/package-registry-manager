@@ -21,8 +21,8 @@ const STATE: &str = r"(() => {
     return { failure: 'the approval page reported an expired or invalid link' };
   }
   const box = document.querySelector('#cooldownOptin_didOptForCooldown');
-  const button = Array.from(document.querySelectorAll('button')).find((candidate) =>
-    /^(?:use|authenticate with|continue with)\s+security key$/i.test(candidate.innerText.trim()) &&
+  const button = Array.from(document.querySelectorAll('button, input[type=submit], [role=button]')).find((candidate) =>
+    /^(?:use|authenticate with|continue with|sign in with|log in with)\s+(?:a\s+|your\s+|this\s+)?(?:security key|passkey|touch id|device)$/i.test((candidate.innerText || candidate.value || candidate.getAttribute('aria-label') || '').trim()) &&
     !candidate.matches(':disabled') && candidate.getClientRects().length
   );
   for (const marked of document.querySelectorAll('[data-prm-npm-security-key]')) {
