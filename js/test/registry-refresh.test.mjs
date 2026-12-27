@@ -79,6 +79,10 @@ test("PyPI searches later unique distributions and preserves unknown evidence", 
     );
   assert.equal((await probe({ attestation_bundles: [] })).trusted, undefined);
   assert.equal(
+    (await probe({ attestation_bundles: [null] })).trusted,
+    undefined,
+  );
+  assert.equal(
     (
       await probe({
         attestation_bundles: [

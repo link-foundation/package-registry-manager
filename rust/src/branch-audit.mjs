@@ -51,7 +51,14 @@ async function workflows(root, selected) {
   for (const name of selected.length ? selected : files.keys()) {
     visit(name, []);
   }
-  return chains;
+  return {
+    chains,
+    usesPrivateKey: chains.some((chain) =>
+      chain.some((file) =>
+        /secrets\.RELEASE_APP_PRIVATE_KEY\b/.test(files.get(file)),
+      ),
+    ),
+  };
 }
 
 function allowed(list, key) {
@@ -171,7 +178,9 @@ export async function branchAudit({
   descriptions.push(
     `push restrictions ${restricted === null ? "unknown" : restricted ? "present" : "absent"}`,
   );
-  const chains = await workflows(root, selected).catch(() => []);
+  const { chains = [], usesPrivateKey } = await workflows(root, selected).catch(
+    () => ({}),
+  );
   if (chains.length) {
     let identity = "unverified";
     const presence = async (kind, key) => {
@@ -264,7 +273,9 @@ export async function branchAudit({
     }
     const blocker =
       annotations.some((a) => a.release_app) ||
-      (state === "protected" && ["missing", "empty"].includes(client));
+      (state === "protected" &&
+        (["missing", "empty"].includes(client) ||
+          (usesPrivateKey && key === "missing")));
     const action =
       restricted === false
         ? "Review the ref_protected guard. Rules can protect a ref without restricting routine pushes."
@@ -278,6 +289,16 @@ export async function branchAudit({
       authorized_identity: identity,
       action: `${action} Verify the caller passes the intended App credentials. After review, rerun only the current failed preparation and dependents. Registry authentication is a separate check.`,
     };
+    if (blocker) {
+      descriptions.push(
+        "Release preparation blocked by Release App configuration",
+      );
+    }
+    for (const annotation of annotations) {
+      descriptions.push(
+        `${annotation.job} failed at ${annotation.failed_steps?.join(", ") || "unknown step"}. Release App annotation ${annotation.release_app ?? "unknown"}`,
+      );
+    }
     descriptions.push(
       `Release App guard ${chains.map((chain) => chain.join(" → ")).join(", ")}. Client ID ${client}, private key ${key}. Identity ${identity}. ${result.release_preparation.action}`,
     );

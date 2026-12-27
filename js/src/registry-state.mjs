@@ -717,11 +717,11 @@ async function pypiProvenance(document, options) {
     if (
       Array.isArray(bundles) &&
       bundles.some(
-        ({ publisher } = {}) =>
-          publisher?.kind === "GitHub" &&
-          /^[\w.-]+\/[\w.-]+$/.test(publisher.repository) &&
-          typeof publisher.workflow === "string" &&
-          publisher.workflow,
+        (bundle) =>
+          bundle?.publisher?.kind === "GitHub" &&
+          /^[\w.-]+\/[\w.-]+$/.test(bundle.publisher.repository) &&
+          typeof bundle.publisher.workflow === "string" &&
+          bundle.publisher.workflow,
       )
     ) {
       return doc;
