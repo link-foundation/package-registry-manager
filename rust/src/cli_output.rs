@@ -8,13 +8,30 @@ use package_registry_manager::{Inspection, Package, PlanMode, Registry, SetupPla
 
 use super::OutputFormat;
 
-pub fn output_inspection(inspection: &Inspection, format: OutputFormat) -> Result<()> {
+pub fn output_inspection(
+    inspection: &Inspection,
+    format: OutputFormat,
+    audit: &serde_json::Value,
+) -> Result<()> {
     match format {
         OutputFormat::Json => {
-            write_stdout(&format!("{}\n", serde_json::to_string_pretty(inspection)?))?;
+            write_stdout(&format!(
+                "{}\n",
+                serde_json::to_string_pretty(&{
+                    let mut document = serde_json::to_value(inspection)?;
+                    if !audit.is_null() {
+                        document["branch_protection"] = audit.clone();
+                    }
+                    document
+                })?
+            ))?;
         }
         OutputFormat::Text => {
             let mut output = format!("Repository: {}\n", inspection.repository.root);
+            if let Some(summary) = audit["summary"].as_str() {
+                output.push_str(summary);
+                output.push('\n');
+            }
             if inspection.packages.is_empty() {
                 output.push_str("No supported package manifests found.\n");
             }

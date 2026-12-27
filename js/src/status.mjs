@@ -716,6 +716,9 @@ export function renderStatusText(report, options = {}) {
   const lines = [];
   const repository = report.repository;
   lines.push(`Repository: ${repository.name ?? repository.root}`);
+  if (report.branch_protection) {
+    lines.push(report.branch_protection.summary);
+  }
   if (repository.root && repository.name) {
     lines.push(`  ${repository.root}`);
   }

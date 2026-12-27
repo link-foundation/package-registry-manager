@@ -142,13 +142,42 @@ pub async fn run(args: &Args) -> Result<()> {
         },
     )
     .await?;
+    if !args.offline && matches!(args.command, Commands::Inspect) {
+        for repo in &scan.report.repositories {
+            let Some(inspection) = &repo.inspection else {
+                continue;
+            };
+            let failed = scan
+                .report
+                .findings
+                .iter()
+                .filter(|f| f["repository"] == repo.repository)
+                .filter_map(|f| f["evidence"]["runId"].as_u64())
+                .collect();
+            let evidence = Box::pin(crate::branch_audit::audit(
+                inspection,
+                repo.default_branch.as_deref(),
+                vec![],
+                failed,
+            ))
+            .await;
+            if let Some(summary) = evidence["summary"].as_str() {
+                if !args.verify_publishers && matches!(args.format, OutputFormat::Text) {
+                    write_stdout(&format!("{}\t-\t-\t{summary}\n", repo.repository))?;
+                }
+                scan.report.findings.push(serde_json::json!({"type":"branch-protection","repository":repo.repository,"evidence":evidence}));
+            }
+        }
+    }
     if let Commands::Status(options) = &args.command {
         // Account discovery has already resolved the canonical repository.
         // Probe the requested packages only and leave all release reads to status.
         for repo in &mut scan.report.repositories {
             if let Some(inspection) = &mut repo.inspection {
                 options.select(inspection);
-                *inspection = client.probe_known_repository(inspection).await;
+                if !args.offline {
+                    *inspection = client.probe_known_repository(inspection).await;
+                }
             }
         }
     }

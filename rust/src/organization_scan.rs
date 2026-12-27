@@ -602,7 +602,10 @@ impl ScanReport {
                 finding["repository"].as_str().unwrap_or("-"),
                 finding["registry"].as_str().unwrap_or("-"),
                 finding["package"].as_str().unwrap_or("-"),
-                finding["type"].as_str().unwrap_or("-").replace('-', " "),
+                finding["evidence"]["summary"].as_str().map_or_else(
+                    || finding["type"].as_str().unwrap_or("-").replace('-', " "),
+                    str::to_owned
+                ),
                 finding["evidence"]["expires_at"].as_str().map_or_else(
                     String::new,
                     |expiry| format!(

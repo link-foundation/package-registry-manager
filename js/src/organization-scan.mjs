@@ -1,3 +1,4 @@
+import { auditRepository } from "./repository-audit.mjs";
 import { selectedInspection } from "./readiness.mjs";
 import { markIdentityConflicts } from "./identity-conflicts.mjs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -364,6 +365,22 @@ export async function withAccountScan(options, callback) {
         scan.findings.push(...packageFindings(item.inspection));
         if (!options.offline && !options.statusOnly) {
           await releaseHealth(github, item, scan.findings, onError);
+          if (options.inspectProtection) {
+            const evidence = await auditRepository(item.inspection, {
+              github,
+              branch: item.default_branch,
+              failed: scan.findings
+                .slice(findingStart)
+                .map((f) => f.evidence?.runId),
+            });
+            if (evidence) {
+              scan.findings.push({
+                type: "branch-protection",
+                repository: item.repository,
+                evidence,
+              });
+            }
+          }
         }
       } catch (error) {
         if (saved) {
@@ -532,7 +549,7 @@ export function renderScan(scan) {
   }
   for (const item of scan.findings) {
     rows.push(
-      `${item.repository}\t${item.registry ?? "-"}\t${item.package ?? "-"}\t${item.type.replaceAll("-", " ")}${item.evidence?.expires_at ? `: ${item.evidence.name} expires ${item.evidence.expires_at}` : ""}`,
+      `${item.repository}\t${item.registry ?? "-"}\t${item.package ?? "-"}\t${item.evidence?.summary ?? item.type.replaceAll("-", " ")}${item.evidence?.expires_at ? `: ${item.evidence.name} expires ${item.evidence.expires_at}` : ""}`,
     );
   }
   for (const item of scan.repositories.filter((repo) => repo.error)) {

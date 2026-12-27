@@ -330,13 +330,31 @@ impl Options {
         }
         let first=releases.first().cloned().unwrap_or_else(||json!({"state":if skipped{"skipped"}else{"unavailable"},"workflow":null,"run":null,"jobs":[]}));
         let mut report = json!({"schema_version":1,"repository":{"root":inspection.repository.root,"name":slug},"packages":packages,"release":first,"releases":releases});
+        if !skipped && !packages.is_empty() {
+            let failed = releases
+                .iter()
+                .filter(|r| r["run"]["conclusion"] == "failure")
+                .filter_map(|r| r["run"]["id"].as_u64())
+                .collect();
+            let selected = releases
+                .iter()
+                .filter_map(|r| r["workflow"].as_str())
+                .collect();
+            report["branch_protection"] = Box::pin(crate::branch_audit::audit(
+                inspection,
+                branch.as_deref(),
+                selected,
+                failed,
+            ))
+            .await;
+        }
         summarize(&mut report, &packages, false);
         Ok(report)
     }
     pub fn output(&self, report: &Value, format: OutputFormat) -> Result<()> {
         match format {
             OutputFormat::Json => {
-                write_stdout(&format!("{}\n", serde_json::to_string_pretty(report)?))?
+                write_stdout(&format!("{}\n", serde_json::to_string_pretty(report)?))?;
             }
             OutputFormat::Text => {
                 if let Some(repos) = report["repositories"].as_array() {
@@ -479,6 +497,9 @@ pub fn summarize(report: &mut Value, packages: &[Value], errors: bool) {
 
 fn render(report: &Value) -> Result<()> {
     write_stdout(&format!("Repository {}\n", report["repository"]["root"]))?;
+    if let Some(summary) = report["branch_protection"]["summary"].as_str() {
+        write_stdout(&format!("{summary}\n"))?;
+    }
     for run in report["releases"].as_array().into_iter().flatten() {
         write_stdout(&format!(
             "Release {} {} {}\n",

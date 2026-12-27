@@ -1,3 +1,4 @@
+import { auditRepository } from "./repository-audit.mjs";
 import { repositorySlug } from "./repository-identity.mjs";
 import { exclusion } from "./readiness.mjs";
 import {
@@ -50,7 +51,7 @@ export async function workflowReport(inspection, options) {
     run: null,
     jobs: [],
   };
-  return buildStatusReport(inspection, {
+  const report = await buildStatusReport(inspection, {
     ...options,
     release,
     releases,
@@ -62,4 +63,19 @@ export async function workflowReport(inspection, options) {
       readNpmPublishers: undefined,
     },
   });
+  if (
+    !skipped &&
+    report.packages.length &&
+    (!options.capture || options.github)
+  ) {
+    report.branch_protection = await auditRepository(inspection, {
+      github: options.github,
+      branch,
+      selected: workflows,
+      failed: releases
+        .filter((r) => r.run?.conclusion === "failure")
+        .map((r) => r.run.id),
+    });
+  }
+  return report;
 }

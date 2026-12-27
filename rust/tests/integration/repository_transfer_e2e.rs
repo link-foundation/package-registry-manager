@@ -119,7 +119,7 @@ fn release_retry_skips_newer_pr_and_lint_runs() {
             path.starts_with("/npm/").then(|| {
                 if fs::read_to_string(&logfile).unwrap_or_default().contains(r#""run","rerun""#) {
                     r#"{"version":"0.1.1","_npmUser":{"trustedPublisher":{}},"dist":{"attestations":{}}}"#.into()
-                } else { r#"{"version":"0.1.0"}"#.into() }
+                } else if repair { r#"{"version":"0.1.0","repository":{"url":"https://github.com/old/pipeline-app"}}"#.into() } else { r#"{"version":"0.1.0"}"#.into() }
             })
         });
         let mut env = vec![("FAKE_RELEASE_RUN", "mixed")];

@@ -18,6 +18,7 @@ use package_registry_manager::sign_in_import::import_sources;
 use package_registry_manager::{
     inspect_repository_with, InspectOptions, Inspection, Registry, SetupPlan,
 };
+mod branch_audit;
 mod cli_output;
 mod default_scope;
 mod organization_cli;
@@ -510,7 +511,14 @@ async fn main() -> Result<()> {
             .await?;
             return options.output(&report, args.format);
         }
-        Commands::Inspect => return output_inspection(&inspection, args.format),
+        Commands::Inspect => {
+            let audit = if args.offline {
+                serde_json::Value::Null
+            } else {
+                Box::pin(branch_audit::audit(&inspection, None, vec![], vec![])).await
+            };
+            return output_inspection(&inspection, args.format, &audit);
+        }
         Commands::Plan { registry, .. } => registry.iter().copied().collect::<BTreeSet<_>>(),
         Commands::Setup { registry, .. } => registry.iter().copied().collect::<BTreeSet<_>>(),
     };

@@ -1,3 +1,4 @@
+import { auditRepository } from "./repository-audit.mjs";
 import { publisherSession } from "./publisher-session.mjs";
 import { probeDocker } from "./container-publish.mjs";
 import { readFileSync } from "node:fs";
@@ -449,6 +450,9 @@ async function runCommand(values, command, browserOptions, probeOptions) {
       ? probeSelection
       : await probeRegistryState(probeSelection, probeOptions);
   if (command === "inspect") {
+    if (!values.offline) {
+      inspection.branch_protection = await auditRepository(inspection);
+    }
     outputInspection(inspection, values.format);
     return;
   }
@@ -725,6 +729,9 @@ function outputInspection(inspection, format) {
     return;
   }
   process.stdout.write(`Repository: ${inspection.repository.root}\n`);
+  if (inspection.branch_protection) {
+    process.stdout.write(`${inspection.branch_protection.summary}\n`);
+  }
   if (inspection.packages.length === 0) {
     process.stdout.write("No supported package manifests found.\n");
   }

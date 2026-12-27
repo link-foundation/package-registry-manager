@@ -76,6 +76,7 @@ export async function accountCommand(command, options, outputPlans) {
     }
   }
   const scanOptions = {
+    inspectProtection: command === "inspect",
     statusOnly: command === "status",
     ...options,
     scanProgress: options.scanProgress ?? console.error,
@@ -124,6 +125,7 @@ export async function accountCommand(command, options, outputPlans) {
         }
         const report = await workflowReport(item.inspection, {
           ...options,
+          github,
           branch: item.default_branch,
         });
         report.repository.root = `https://github.com/${item.repository}`;
