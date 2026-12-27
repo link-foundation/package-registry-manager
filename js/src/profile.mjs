@@ -1,4 +1,4 @@
-import { mkdir, stat, writeFile } from "node:fs/promises";
+import { mkdir, stat, writeFile, realpath, readdir } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
@@ -71,13 +71,26 @@ export async function ensureProfileIgnored(profile, options = {}) {
   const top = String(worktree.stdout).trim();
   const parent = path.dirname(profile);
   const guarded =
-    path.basename(parent) === REPOSITORY_DIRECTORY ? parent : profile;
-  await writeFile(path.join(guarded, ".gitignore"), "*\n");
-  // Relative to the profile, so symbolic links in its path do not matter.
+    path.basename(parent) === REPOSITORY_DIRECTORY &&
+    path.basename(profile) === PROFILE
+      ? parent
+      : profile;
   const probe = path.join("Default", "Cookies");
-  const ignored = await git("check-ignore", "--quiet", "--", probe);
   const tracked = await git("ls-files", "--", ".");
-  if (ignored.code !== 0 || String(tracked.stdout).trim() !== "") {
+  const safe =
+    tracked.code === 0 &&
+    !String(tracked.stdout).trim() &&
+    (await realpath(guarded)) !== (await realpath(top));
+  if (safe && (await git("check-ignore", "--quiet", "--", probe)).code === 0) {
+    return;
+  }
+  if (!safe || (guarded === profile && (await readdir(profile)).length)) {
+    throw new Error(
+      `the browser profile ${profile} is inside the Git work tree ${top} and Git does not ignore it safely; choose a dedicated empty directory`,
+    );
+  }
+  await writeFile(path.join(guarded, ".gitignore"), "*\n", { flag: "wx" });
+  if ((await git("check-ignore", "--quiet", "--", probe)).code !== 0) {
     throw new Error(
       `the browser profile ${profile} is inside the Git work tree ${top} and Git does not ignore it; ` +
         "move it with --browser-profile or ignore it (and untrack its files) before signing in",

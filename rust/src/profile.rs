@@ -115,20 +115,31 @@ pub async fn ensure_profile_ignored(profile: &Path, verbose: bool) -> Result<()>
         return Ok(());
     };
     let guarded = match profile.parent() {
-        Some(parent) if parent.file_name() == Some(REPOSITORY_DIRECTORY.as_ref()) => parent,
+        Some(parent)
+            if profile.file_name() == Some(PROFILE.as_ref())
+                && parent.file_name() == Some(REPOSITORY_DIRECTORY.as_ref()) =>
+        {
+            parent
+        }
         _ => profile,
     };
     let ignore = guarded.join(".gitignore");
-    std::fs::write(&ignore, "*\n").with_context(|| format!("cannot write {}", ignore.display()))?;
-    // Relative to the profile, so symbolic links in its path do not matter.
-    let ignored = git(
-        profile,
-        &["check-ignore", "--quiet", "--", "Default/Cookies"],
-    )
-    .await;
+    use std::io::Write;
     let tracked = git(profile, &["ls-files", "--", "."]).await;
-    let untracked = matches!(tracked, Some((true, ref files)) if files.is_empty());
-    if !matches!(ignored, Some((true, _))) || !untracked {
+    if guarded.canonicalize()? == Path::new(&top).canonicalize()?
+        || !matches!(tracked, Some((true, ref files)) if files.is_empty())
+    {
+        bail!("the browser profile is inside the Git work tree {top} and Git does not ignore it safely");
+    }
+    let check = &["check-ignore", "--quiet", "--", "Default/Cookies"];
+    if matches!(git(profile, check).await, Some((true, _))) {
+        return Ok(());
+    }
+    if guarded == profile && std::fs::read_dir(profile)?.next().is_some() {
+        bail!("choose a dedicated empty browser profile directory");
+    }
+    std::fs::File::create_new(&ignore)?.write_all(b"*\n")?;
+    if !matches!(git(profile, check).await, Some((true, _))) {
         bail!(
             "the browser profile {} is inside the Git work tree {top} and Git does not ignore it; \
              move it with --browser-profile or ignore it (and untrack its files) before signing in",

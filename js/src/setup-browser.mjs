@@ -76,7 +76,7 @@ export class SetupBrowserSession {
       );
       if (result.imported > 0) {
         this.importedIdentityProviderCookies = true;
-        console.log(
+        console.error(
           `  Imported ${result.imported} ${result.domains.join(" / ")} sign-in cookies from ${result.source.browser}.`,
         );
       }

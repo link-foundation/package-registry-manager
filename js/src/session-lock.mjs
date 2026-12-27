@@ -123,9 +123,15 @@ export async function waitForScreenUnlock({
 } = {}) {
   const read = locked ?? cachedLockReader();
   let lockedAt;
+  let failures = 0;
   while (!signal?.aborted) {
-    if ((await read()) !== true) {
+    const state = await read();
+    if (state === false || (state !== true && lockedAt === undefined)) {
       break;
+    }
+    failures = state === true ? 0 : failures + 1;
+    if (failures === 3) {
+      log("Console lock state unavailable; waiting for a confirmed unlock.");
     }
     if (lockedAt === undefined) {
       lockedAt = Date.now();

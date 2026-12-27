@@ -10,9 +10,9 @@ import {
 export function bootstrapNames(log) {
   const names = [];
   for (const match of log.matchAll(
-    /npm owner setup required for ([^:\n]+):/gi,
+    /npm owner setup required for ([^:\n]+):|npm has no package (\S+) yet\b/gi,
   )) {
-    for (const name of match[1].split(/[,\s]+/).filter(Boolean)) {
+    for (const name of (match[1] ?? match[2]).split(/[,\s]+/).filter(Boolean)) {
       if (!/^(?:@[a-z0-9._-]+\/)?[a-z0-9][a-z0-9._-]*$/.test(name)) {
         return [];
       }

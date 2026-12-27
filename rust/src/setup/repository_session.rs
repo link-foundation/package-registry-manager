@@ -101,15 +101,46 @@ impl Session<'_> {
         }
         let publishers = self.verify_repository_publisher().await?;
         let current = repository_slug(&self.plan.repository).unwrap_or_default();
-        let old: std::collections::BTreeSet<_> = publishers
+        let pkg = &self.plan.package;
+        let former: std::collections::BTreeSet<_> = pkg
+            .repository_mismatches
             .iter()
-            .filter(|publisher| !publisher.repository.eq_ignore_ascii_case(&current))
-            .map(|publisher| publisher.repository.to_lowercase())
+            .filter(|m| {
+                matches!(m.source.as_str(), "registry" | "manifest" | "provenance")
+                    && !m.repository.eq_ignore_ascii_case(&current)
+            })
+            .map(|m| m.repository.to_lowercase())
             .collect();
-        for publisher in publishers
+        if former.len() != 1 {
+            bail!("cannot identify a unique former repository");
+        }
+        let expected = self
+            .plan
+            .oidc_publisher
+            .clone()
+            .ok_or_else(|| anyhow!("missing publisher"))?;
+        let matches = |p: &PublisherIdentity| {
+            former.contains(&p.repository.to_lowercase())
+                && p.workflow.as_ref() == Some(&expected.workflow)
+                && p.environment == expected.environment
+        };
+        let planned: Vec<_> = pkg
+            .configured_publishers
+            .as_ref()
+            .ok_or_else(|| anyhow!("missing planned settings"))?
             .iter()
-            .filter(|publisher| old.contains(&publisher.repository.to_lowercase()))
+            .filter(|p| matches(p))
+            .collect();
+        let live: Vec<_> = publishers.iter().filter(|p| matches(p)).collect();
+        if planned != live
+            || live.len() > 1
+            || live
+                .iter()
+                .any(|item| publishers.iter().filter(|p| p.id == item.id).count() != 1)
         {
+            bail!("publisher settings changed or ambiguous; refresh the repair plan");
+        }
+        for publisher in live {
             let id = publisher
                 .id
                 .as_deref()
@@ -197,7 +228,7 @@ impl Session<'_> {
             .verify_repository_publisher()
             .await?
             .iter()
-            .any(|publisher| old.contains(&publisher.repository.to_lowercase()))
+            .any(matches)
         {
             bail!("the old repository still has a trusted publisher; release retry stopped");
         }

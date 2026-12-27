@@ -59,7 +59,11 @@ impl Session<'_> {
             }
         }
         let trust_create = npm && step.id == "attach-trusted-publisher";
+        let mut lock = crate::session_lock::ConsoleLock::default();
         for attempt in 1.. {
+            if npm {
+                lock.wait(async {}).await;
+            }
             // Each attempt holds the subprocess buffer and browser watcher across awaits.
             let (result, linked, failure) =
                 Box::pin(self.run_once(&command, &cwd, &env, mirror, npm, trust_create)).await?;
@@ -126,7 +130,7 @@ impl Session<'_> {
                         if let Some(tab) = crate::native_browser::NativeTab::open(app, &url).await {
                             tokio::select! {
                                 biased;
-                                _ = done.wait_for(|finished| *finished) => {}
+                                _ = done.wait_for(|finished| *finished) => {tab.close().await;}
                                 link = urls.recv() => {
                                     tab.close().await;
                                     next = link;
@@ -147,7 +151,7 @@ impl Session<'_> {
                 }
                 if !monitor || !*done.borrow() {
                     if let Err(error) = self.open(&url, automate).await {
-                        eprintln!("warning: could not open {url}: {error:#}");
+                        eprintln!("warning: could not open browser link: {error:#}");
                     } else if let Some(page) = self.browser.as_ref().filter(|_| monitor) {
                         tokio::select! {
                             biased;

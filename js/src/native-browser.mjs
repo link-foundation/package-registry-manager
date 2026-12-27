@@ -264,7 +264,13 @@ export async function driveNativeSignIn(
       // The unlock may have dismissed the security-key prompt; press again.
       requestedKey = false;
     }
+    if (signal?.aborted) {
+      return undefined;
+    }
     const result = await run(tabScript(app, prefix, PAGE_STATE));
+    if (signal?.aborted) {
+      return undefined;
+    }
     const parsed = readStateResult(result);
     if (parsed.unsupported) {
       log(`  ${APPLE_EVENTS_HINT}`);
@@ -284,7 +290,9 @@ export async function driveNativeSignIn(
       }
       // A human needs time to pass the check; do not spend the approval
       // window while the check is showing.
-      deadline += Date.now() - started;
+      await delay(pollIntervalMs, undefined, { signal }).catch(() => {});
+      deadline += Math.max(0, Date.now() - started - lockedFor);
+      continue;
     } else {
       if (sawChallenge) {
         sawChallenge = false;

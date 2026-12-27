@@ -473,6 +473,7 @@ impl RegistryClient {
                         if serde_json::from_str::<Value>(&text)
                             .is_ok_and(|doc| doc["Version"].as_str() == Some(version)) =>
                     {
+                        state.exists = Some(true);
                         state
                             .audit
                             .insert("manifest_version_exists".into(), json!(true));

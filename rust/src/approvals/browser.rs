@@ -15,6 +15,7 @@ const STATE: &str = r"(() => {
   if (location.protocol === 'chrome-error:') return { failure: 'the approval page could not load' };
   if (location.protocol !== 'https:' || !/(^|\.)npmjs\.com$/i.test(location.hostname)) return {};
   const text = document.body?.innerText ?? '';
+  if (document.querySelector('#challenge-form,#challenge-stage,iframe[src*=cloudflare]') || /performing security verification|checking your browser|just a moment|verify you are human/i.test(text)) return { challenge:true };
   if (/something went wrong/i.test(text)) return { failure: 'the approval page reported Something went wrong' };
   if (/\bexpired\b|\binvalid (?:approval|link|session)\b/i.test(text)) {
     return { failure: 'the approval page reported an expired or invalid link' };
@@ -36,6 +37,8 @@ struct State {
     cooldown: Option<bool>,
     #[serde(default)]
     key: bool,
+    #[serde(default)]
+    challenge: bool,
     failure: Option<String>,
 }
 
@@ -82,7 +85,18 @@ async fn watch_page(page: &impl ApprovalPage, timeout: Duration, interval: Durat
         let paused = lock.wait(page.focus()).await;
         deadline += paused;
         strategy.pause(paused);
+        if !paused.is_zero() {
+            requested_key = false;
+        }
+        let started = Instant::now();
         let state = page.state().await;
+        if state.challenge {
+            sleep(interval).await;
+            let spent = started.elapsed();
+            deadline += spent;
+            strategy.pause(spent);
+            continue;
+        }
         if let Some(failure) = state.failure {
             return failure;
         }
@@ -92,7 +106,7 @@ async fn watch_page(page: &impl ApprovalPage, timeout: Duration, interval: Durat
             // Navigation can interrupt the driver's acknowledgement after a click.
             requested_key = true;
             if page.click(KEY).await.is_ok() {
-                println!(
+                eprintln!(
                     "  Clicked \"Use security key\"; approve with Touch ID or your security key."
                 );
             }
@@ -125,6 +139,7 @@ mod tests {
             let mut state = State {
                 cooldown: Some(self.box_clicks.get() >= 2),
                 key: true,
+                challenge: false,
                 failure: None,
             };
             if self.clicks.borrow().iter().any(|selector| selector == KEY) {

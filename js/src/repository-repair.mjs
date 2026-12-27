@@ -191,14 +191,41 @@ async function removeOldPublishers(session) {
   }
   const publishers = await verifyPublisher(session);
   const current = repositorySlug(session.plan.repository).toLowerCase();
-  const old = new Set(
-    publishers
-      .filter((publisher) => publisher.repository.toLowerCase() !== current)
-      .map((publisher) => publisher.repository.toLowerCase()),
+  const pkg = session.plan.package;
+  const former = new Set(
+    (pkg.repository_mismatches ?? [])
+      .filter(({ source }) =>
+        ["registry", "manifest", "provenance"].includes(source),
+      )
+      .map((item) => item.repository.toLowerCase())
+      .filter((name) => name !== current),
   );
-  for (const publisher of publishers.filter((item) =>
-    old.has(item.repository.toLowerCase()),
-  )) {
+  if (former.size !== 1 || !pkg.configured_publishers) {
+    throw new Error(
+      "cannot identify a unique former repository and planned publisher",
+    );
+  }
+  const expected = session.plan.trusted_publisher;
+  const matches = (item) =>
+    former.has(item.repository.toLowerCase()) &&
+    item.workflow === expected.workflow &&
+    (item.environment ?? null) === (expected.environment ?? null);
+  const planned = pkg.configured_publishers.filter(matches);
+  const live = publishers.filter(matches);
+  if (
+    planned.length !== live.length ||
+    live.length > 1 ||
+    live.some(
+      (item) =>
+        item.id !== planned[0].id ||
+        publishers.filter((p) => p.id === item.id).length !== 1,
+    )
+  ) {
+    throw new Error(
+      "publisher settings changed or ambiguous; refresh the repair plan",
+    );
+  }
+  for (const publisher of live) {
     if (!publisher.id || !/^[\w-]+$/.test(publisher.id)) {
       throw new Error("the old publisher has no usable registry identifier");
     }
@@ -246,11 +273,7 @@ async function removeOldPublishers(session) {
       }
     }
   }
-  if (
-    (await verifyPublisher(session)).some((publisher) =>
-      old.has(publisher.repository.toLowerCase()),
-    )
-  ) {
+  if ((await verifyPublisher(session)).some(matches)) {
     throw new Error(
       "the old repository still has a trusted publisher; release retry stopped",
     );

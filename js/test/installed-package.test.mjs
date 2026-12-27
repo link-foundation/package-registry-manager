@@ -58,7 +58,9 @@ before(
     try {
       await install("--prefer-offline");
     } catch (error) {
-      if (!/\bETARGET\b/.test(error.stderr)) throw error;
+      if (!/\bETARGET\b/.test(error.stderr)) {
+        throw error;
+      }
       await install("--prefer-online");
     }
     bins = path.join(directory, "install", "node_modules", ".bin");

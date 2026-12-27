@@ -386,6 +386,7 @@ async function runCommand(values, command, browserOptions, probeOptions) {
       command,
       {
         ...probeOptions,
+        workflow: values.workflow,
         noRelease: values["no-release"],
         requireReady: values["require-ready"],
         requirePublished: values["require-published"],
@@ -482,7 +483,8 @@ async function runCommand(values, command, browserOptions, probeOptions) {
     }
     if (
       values.wait &&
-      report.releases.some((r) => r.state === "failed" || r.wait_timeout)
+      (!report.releases.length ||
+        report.releases.some((r) => r.state !== "succeeded" || r.wait_timeout))
     ) {
       process.exitCode = 1;
     }

@@ -466,7 +466,7 @@ for (const [reason, result, runId] of [
       runId,
       capture: async () => result,
     });
-    assert.equal(status.state, "missing");
+    assert.equal(status.state, result.code ? "unavailable" : "missing");
     assert.equal(status.run, null);
     assert.deepEqual(status.jobs, []);
     assert.equal(status.publish_failure, false);
@@ -477,3 +477,58 @@ for (const [reason, result, runId] of [
     }
   });
 }
+
+test("empty strict status exits unsuccessfully", async () => {
+  await assert.rejects(
+    execute(process.execPath, [
+      cli,
+      "status",
+      "--repository",
+      fixture,
+      "--offline",
+      "--no-release",
+      "--registry",
+      "chrome-web-store",
+      "--require-published",
+      "--format",
+      "json",
+    ]),
+    (e) => e.code === 1 && JSON.parse(e.stdout).summary.ok === false,
+  );
+  assert.equal(summarizeReports([]).ok, false);
+});
+
+test("permission denied stops waiting and explicit runs skip branch discovery", async () => {
+  let calls = 0;
+  const status = await waitForReleaseStatus({
+    slug: "a/b",
+    workflow: "release.yml",
+    runId: 123,
+    timeoutMs: 20,
+    intervalMs: 1,
+    capture: async () => {
+      calls++;
+      return { code: 1, stderr: "permission denied" };
+    },
+  });
+  assert.equal(calls, 1);
+  assert.equal(status.state, "unavailable");
+  assert.match(status.error, /permission denied/);
+});
+
+test("Go tag expectations preserve canonical positive evidence", async () => {
+  const [result] = await addExpectedVersions(
+    [
+      {
+        registry: "go-modules",
+        name: "example.org/demo",
+        version: "v1.2.3-beta.1",
+        publishable: true,
+        manifest_version_exists: true,
+      },
+    ],
+    "1.2.3-beta.1",
+    { probePackage: async () => assert.fail() },
+  );
+  assert.equal(result.expected_version_exists, true);
+});

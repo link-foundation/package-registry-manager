@@ -83,8 +83,8 @@ export async function openLink(
   }
   try {
     await session.open(url, automate);
-  } catch (error) {
-    console.error(`warning: could not open ${url}: ${error.message}`);
+  } catch {
+    console.error("warning: could not open approval link");
     return undefined;
   }
   if (!automate) {
@@ -96,7 +96,7 @@ export async function openLink(
     // Close the tab whether the sign-in succeeded, failed, or threw: the
     // maintainer's browser must not keep an npm tab from every attempt.
     try {
-      return await drive(url, { app, signal, log: console.log });
+      return await drive(url, { app, signal, log });
     } finally {
       await closeTab(url, { app }).catch(() => {});
     }
@@ -114,6 +114,7 @@ export async function openLink(
   const signIn = session.submitPrefilledSignIn({
     formGraceMs,
     signal: active,
+    registry: undefined, // The approval watcher owns security-key interaction.
   });
   let outcome;
   try {
@@ -122,7 +123,8 @@ export async function openLink(
       signal: active,
       focus: () => session.activateBrowser?.(),
       snapshot: session.automation.snapshot
-        ? (reason) => session.automation.snapshot({ reason })
+        ? (reason) =>
+            session.automation.snapshot({ reason, log, sensitive: true })
         : undefined,
     });
   } finally {

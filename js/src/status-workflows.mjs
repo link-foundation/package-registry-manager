@@ -13,7 +13,13 @@ export async function workflowReport(inspection, options) {
   const workflows = [
     ...new Set(
       inspection.packages
-        .filter((item) => !exclusion(item))
+        .filter(
+          (item) =>
+            !exclusion(item) &&
+            (!options.package || item.name === options.package) &&
+            (!options.registries?.length ||
+              options.registries.includes(item.registry)),
+        )
         .map((item) => options.workflow ?? item.workflow)
         .filter(Boolean),
     ),
@@ -26,7 +32,7 @@ export async function workflowReport(inspection, options) {
   const skipped = options.offline || options.noRelease;
   const branch =
     options.branch ??
-    (!skipped && slug && workflows.length
+    (!skipped && !options.runId && slug && workflows.length
       ? await readDefaultBranch({ slug, capture: options.capture })
       : null);
   const releases = [];

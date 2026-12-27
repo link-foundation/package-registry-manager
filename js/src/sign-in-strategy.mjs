@@ -99,6 +99,17 @@ export async function activateSignInStrategy(
     github:
       "  No passkey completed; trying the GitHub sign-in instead of the password form.",
   };
+  if (signal?.aborted) {
+    return EMPTY;
+  }
+  const started = now();
+  await waitForUnlock?.();
+  if (signal?.aborted) {
+    return EMPTY;
+  }
+  if (state.changedAt !== undefined) {
+    state.changedAt += now() - started;
+  }
   const snapshot = await page
     .evaluate(signInStrategyScript({ github }))
     .catch(() => null);
@@ -143,7 +154,6 @@ export async function activateSignInStrategy(
         log(messages[strategy]);
       }
       try {
-        await waitForUnlock?.();
         await select(selector);
         return { strategy, selector, clicked: true };
       } catch (error) {

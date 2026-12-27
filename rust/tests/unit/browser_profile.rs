@@ -293,3 +293,12 @@ async fn notices_an_expired_approval_on_stderr() {
         ))
     );
 }
+
+#[tokio::test]
+async fn rejects_worktree_root_without_changing_ignore_file() {
+    let (_temporary, root) = repository();
+    let file = root.join(".gitignore");
+    fs::write(&file, "dist/\n").expect("write");
+    assert!(ensure_profile_ignored(&root, false).await.is_err());
+    assert_eq!(fs::read_to_string(file).expect("read"), "dist/\n");
+}

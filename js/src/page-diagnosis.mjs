@@ -40,11 +40,16 @@ export async function capturePageLinks(
   {
     directory = diagnosticsDirectory(),
     reason = "page",
-    log = console.log,
+    log = console.error,
+    sensitive = false,
     now = new Date(),
   } = {},
   { trace = startTrace } = {},
 ) {
+  // Trace bundles include navigation events and cannot safely capture one-time links.
+  if (sensitive) {
+    return undefined;
+  }
   if (typeof page?.evaluate !== "function" || typeof page?.on !== "function") {
     return undefined;
   }

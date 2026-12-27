@@ -184,3 +184,30 @@ test("gates GitHub login by registry and NuGet sign-in route", () => {
   assert.equal(supportsGithubSignIn("maven-central"), false);
   assert.equal(supportsGithubSignIn(undefined), false);
 });
+
+test("unlock time cannot consume a passkey attempt or override cancellation", async () => {
+  const page = fakePage({
+    url: "https://example.org",
+    passkey: "key",
+    github: "github",
+  });
+  let time = 0;
+  const options = {
+    registry: "npm",
+    state: {},
+    now: () => time,
+    waitForUnlock: async () => {
+      time += 60000;
+    },
+  };
+  await activateSignInStrategy(page, options);
+  await activateSignInStrategy(page, options);
+  const controller = new globalThis.AbortController();
+  await activateSignInStrategy(page, {
+    ...options,
+    state: {},
+    signal: controller.signal,
+    waitForUnlock: async () => controller.abort(),
+  });
+  assert.deepEqual(page.clicks, ["key"]);
+});

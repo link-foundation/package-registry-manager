@@ -213,6 +213,7 @@ function sessionWith(publishers) {
   }));
   const commands = [];
   const plan = buildPlans(fixture)[0];
+  plan.package.configured_publishers = publisherIdentities(stored);
   return {
     plan,
     options: { yes: true },
@@ -697,4 +698,34 @@ test("repair cannot remove a publisher using a stage-only replacement", async ()
     /old publishers were kept/,
   );
   assert.ok(!session.conditions.has("repository-publisher-verified"));
+});
+
+test("automatic transfer cleanup preserves unrelated publishers and stops on changed IDs", async () => {
+  const extra = {
+    ...evidence.publishers[0],
+    repository: "acme/release-tools",
+    id: "extra",
+  };
+  for (const changed of [false, true]) {
+    const session = sessionWith([...evidence.publishers, extra]);
+    const planned = session.plan.package.configured_publishers;
+    if (changed) {
+      planned[0].id = "different";
+    }
+    await runRepositoryRepair(session, { id: "verify-repository-publisher" });
+    const cleanup = runRepositoryRepair(session, {
+      id: "remove-old-publisher",
+    });
+    if (changed) {
+      await assert.rejects(cleanup);
+    } else {
+      await cleanup;
+    }
+    assert.deepEqual(
+      session.commands
+        .filter((args) => args.includes("revoke"))
+        .map((args) => args.at(-2)),
+      changed ? [] : ["old-id"],
+    );
+  }
 });

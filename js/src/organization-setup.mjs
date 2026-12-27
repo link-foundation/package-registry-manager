@@ -136,7 +136,12 @@ export async function accountCommand(command, options, outputPlans) {
       }
       const summary = summarizeReports(reports);
       const readiness = summarizeReadiness(reports.flatMap((r) => r.packages));
-      if (scan.repositories.some((item) => item.error)) {
+      if (
+        scan.repositories.some(
+          (item) => item.error || !item.inspection || item.errors?.length,
+        )
+      ) {
+        summary.ok = false;
         readiness.ok = false;
       }
       if (options.requireReady && !readiness.ok) {

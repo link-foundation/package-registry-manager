@@ -214,7 +214,7 @@ function releaseRecord({ workflow, branch, run, jobs = [], error }) {
   return {
     workflow,
     default_branch: branch ?? null,
-    state: runState(run),
+    state: error ? "unavailable" : runState(run),
     run: normalizedRun(run),
     jobs: summarized,
     active_jobs: summarized.filter(
@@ -266,7 +266,7 @@ export async function collectReleaseStatus(options) {
     };
   }
   const branch =
-    options.branch === undefined
+    options.branch === undefined && runId === undefined
       ? await readDefaultBranch({ slug, capture })
       : options.branch;
   let selected = runId;
@@ -308,11 +308,27 @@ export async function waitForReleaseStatus(options) {
   } = options;
   const started = Date.now();
   let runId = options.runId;
+  let branch = options.branch;
+  let previous;
+  let failures = 0;
   for (;;) {
-    const status = await collectReleaseStatus({ ...options, runId });
+    let status = await collectReleaseStatus({ ...options, branch, runId });
+    branch ??= status.default_branch;
+    const transient =
+      status.error &&
+      /timeout|timed out|ECONNRESET|temporar|HTTP (?:429|5\d\d)|network is unreachable/i.test(
+        status.error,
+      );
+    failures = transient ? failures + 1 : 0;
+    if (status.run) {
+      previous = status;
+    }
+    if (status.error && previous) {
+      status = { ...previous, state: "unavailable", error: status.error };
+    }
     onPoll?.(status);
     runId ??= status.run?.id;
-    if (!["running", "missing"].includes(status.state)) {
+    if (!transient && !["running", "missing"].includes(status.state)) {
       return { ...status, waited_ms: Date.now() - started };
     }
     const remaining = timeoutMs - (Date.now() - started);
@@ -323,7 +339,9 @@ export async function waitForReleaseStatus(options) {
         waited_ms: Date.now() - started,
       };
     }
-    await sleep(Math.max(1, Math.min(intervalMs, remaining)));
+    await sleep(
+      Math.max(1, Math.min(intervalMs * 2 ** Math.min(failures, 4), remaining)),
+    );
   }
 }
 
@@ -344,12 +362,22 @@ export async function addExpectedVersions(
   const probe = options.probePackage ?? probePackage;
   return Promise.all(
     packages.map(async (packageInfo) => {
-      const expected = expectedVersion ?? packageInfo.version ?? null;
+      let expected = expectedVersion ?? packageInfo.version ?? null;
+      if (
+        packageInfo.registry === "go-modules" &&
+        expected &&
+        /^\d/.test(expected)
+      ) {
+        expected = `v${expected}`;
+      }
       const result = { ...packageInfo, expected_version: expected };
       if (exclusion(packageInfo) || !expected || options.offline) {
         return result;
       }
-      if (packageInfo.version === expected) {
+      if (
+        packageInfo.version === expected &&
+        (!options.refresh || packageInfo.manifest_version_exists === true)
+      ) {
         result.expected_version_exists =
           packageInfo.manifest_version_exists ??
           (confirmedAbsent(packageInfo, packageInfo.exists_on_registry)
@@ -576,6 +604,7 @@ export function summarizeReports(reports) {
     summary.publishable += report.summary.publishable;
     summary.ok &&= report.summary.ok;
   }
+  summary.ok &&= summary.publishable > 0;
   return summary;
 }
 
@@ -589,7 +618,9 @@ export function summarizeStatus(packages) {
     ...counts,
     total: packages.length,
     publishable: publishable.length,
-    ok: publishable.every((item) => PUBLISHABLE_STATES.has(item.state)),
+    ok:
+      publishable.length > 0 &&
+      publishable.every((item) => PUBLISHABLE_STATES.has(item.state)),
   };
 }
 
@@ -784,6 +815,39 @@ export async function buildStatusReport(inspection, options = {}) {
       (!options.package || packageInfo.name === options.package),
   );
   const release = options.release ?? { state: "unavailable" };
+  const refreshes = new Map();
+  const refresh = (pkg, opts) => {
+    const key = JSON.stringify([pkg.registry, pkg.name, pkg.version]);
+    if (!refreshes.has(key)) {
+      refreshes.set(
+        key,
+        (async () => {
+          let state;
+          for (const ms of [0, 500, 1500]) {
+            if (ms) {
+              await (
+                opts.sleep ??
+                ((duration) =>
+                  new Promise((resolve) => setTimeout(resolve, duration)))
+              )(ms);
+            }
+            state = await (options.probeOptions?.probePackage ?? probePackage)(
+              pkg,
+              { ...opts, probeReads: new Map() },
+            );
+            if (
+              state.manifest_version_exists !== false &&
+              state.exists !== false
+            ) {
+              break;
+            }
+          }
+          return state;
+        })(),
+      );
+    }
+    return refreshes.get(key);
+  };
   const statuses = await Promise.all(
     filtered.map(async (item) => {
       const current =
@@ -797,7 +861,13 @@ export async function buildStatusReport(inspection, options = {}) {
               (current?.workflow && current.workflow !== item.workflow)
               ? undefined
               : current?.version,
-            options.probeOptions ?? {},
+            {
+              ...options.probeOptions,
+              offline: options.offline ?? options.probeOptions?.offline,
+              ...(options.wait && current?.state === "succeeded"
+                ? { refresh: true, probePackage: refresh }
+                : {}),
+            },
           )
         : [item];
       return packageStatuses(packages, current)[0];

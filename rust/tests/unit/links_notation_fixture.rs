@@ -20,7 +20,10 @@ fn root() -> PathBuf {
 }
 
 fn inspection() -> Inspection {
-    inspect_repository(&root()).expect("inspect links-notation")
+    static FIXTURE: std::sync::OnceLock<Inspection> = std::sync::OnceLock::new();
+    FIXTURE
+        .get_or_init(|| inspect_repository(&root()).expect("inspect links-notation"))
+        .clone()
 }
 
 fn summary(package: &Package) -> Value {

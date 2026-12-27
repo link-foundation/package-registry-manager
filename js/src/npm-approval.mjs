@@ -117,8 +117,8 @@ export async function watchNpmApproval(
       }
       // A human needs time to pass the check; do not spend the approval
       // window while the check is showing.
-      deadline += Date.now() - started;
       await delay(pollIntervalMs, undefined, { signal }).catch(() => {});
+      deadline += Math.max(0, Date.now() - started - lockedFor);
       continue;
     }
     if (sawChallenge) {

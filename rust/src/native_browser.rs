@@ -43,6 +43,8 @@ pub struct NativeTab {
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct State {
+    #[serde(default)]
+    challenge: bool,
     failure: String,
     key: bool,
     submit: bool,
@@ -163,14 +165,24 @@ impl NativeTab {
         let mut lock = ConsoleLock::default();
         let mut progress = Progress::default();
         loop {
-            deadline += lock.wait(self.focus()).await;
+            let paused = lock.wait(self.focus()).await;
+            deadline += paused;
+            if !paused.is_zero() {
+                progress.requested_key = false;
+            }
+            let started = Instant::now();
             match self.evaluate(STATE).await {
                 Err(()) => {
-                    println!("  {HINT}");
+                    eprintln!("  {HINT}");
                     return None;
                 }
                 Ok(Some(value)) => {
                     if let Ok(state) = serde_json::from_str::<State>(&value) {
+                        if state.challenge {
+                            sleep(Duration::from_millis(500)).await;
+                            deadline += started.elapsed();
+                            continue;
+                        }
                         if !state.failure.is_empty() {
                             return Some(state.failure);
                         }
@@ -199,11 +211,11 @@ impl NativeTab {
         match (action, outcome.as_deref()) {
             (Action::Focus, Some("focused")) => {
                 progress.focused = true;
-                println!("  Choose the browser's saved login if prompted.");
+                eprintln!("  Choose the browser's saved login if prompted.");
             }
             (Action::Key, Some("clicked")) => {
                 progress.requested_key = true;
-                println!(
+                eprintln!(
                     "  Clicked \"Use security key\"; approve with Touch ID or your security key."
                 );
             }

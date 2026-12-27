@@ -296,7 +296,11 @@ export async function distributionState(item, options, base) {
         info === null
           ? { version_evidence_url: evidence, manifest_version_exists: false }
           : found === item.version
-            ? { version_evidence_url: evidence, manifest_version_exists: true }
+            ? {
+                exists: true,
+                version_evidence_url: evidence,
+                manifest_version_exists: true,
+              }
             : {
                 version_evidence_url: evidence,
                 version_state: "manifest-version-unknown",

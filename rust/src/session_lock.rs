@@ -39,7 +39,7 @@ impl ConsoleLock {
             wake_display(),
             focus,
             Duration::from_secs(1),
-            |message| println!("{message}"),
+            |message| eprintln!("{message}"),
         )
         .await
     }
@@ -58,10 +58,21 @@ impl ConsoleLock {
         }
         log("The screen is locked; waiting for you to unlock it before continuing.");
         wake.await;
+        let mut failures = 0;
         loop {
             sleep(interval).await;
-            if !self.locked(Instant::now(), read()).await {
-                break;
+            match read().await {
+                Some(false) => {
+                    self.previous = Some((Instant::now(), Some(false)));
+                    break;
+                }
+                Some(true) => failures = 0,
+                None => {
+                    failures += 1;
+                    if failures == 3 {
+                        log("Console lock state unavailable; waiting for a confirmed unlock.");
+                    }
+                }
             }
         }
         log("Screen unlocked; continuing.");
@@ -144,7 +155,11 @@ mod tests {
             .wait_with(
                 || {
                     reads.set(reads.get() + 1);
-                    ready(Some(reads.get() == 1))
+                    ready(match reads.get() {
+                        1 | 3 => Some(true),
+                        2 => None,
+                        _ => Some(false),
+                    })
                 },
                 async {
                     events.borrow_mut().push("wake".to_owned());
@@ -156,7 +171,8 @@ mod tests {
                 |message| events.borrow_mut().push(message.to_owned()),
             )
             .await;
-        assert!(waited >= Duration::from_millis(1500));
+        assert_eq!(reads.get(), 4);
+        assert!(waited >= Duration::from_millis(300));
         assert!(events.into_inner().iter().map(String::as_str).eq([
             "The screen is locked; waiting for you to unlock it before continuing.",
             "wake",
