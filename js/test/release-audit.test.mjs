@@ -465,3 +465,50 @@ jobs:
   assert.equal(results.find((p) => p.name === "client").state, "failed");
   assert.equal(results.find((p) => p.name === "server").state, "missing");
 });
+
+test("shared NuGet action separates a library from its dotted native sibling", async (t) => {
+  const items = await fixture(t, {
+    "csharp/Platform.Memory/Platform.Memory.csproj":
+      "<PackageId>Platform.Memory</PackageId><Version>0.18.0</Version>",
+    "cpp/Platform.Memory/Platform.Memory.TemplateLibrary.nuspec":
+      "<package><metadata><id>Platform.Memory.TemplateLibrary</id><version>0.9.0</version></metadata></package>",
+    ...Object.fromEntries(
+      ["FunctionMemory", "Fixture", "Persistence"].map((name) => [
+        `examples/${name}/${name}.csproj`,
+        "<OutputType>Exe</OutputType><ProjectReference Include='../../csharp/Platform.Memory/Platform.Memory.csproj'/>",
+      ]),
+    ),
+    ".github/actions/publish-nuget/action.yml": `runs:
+  using: composite
+  steps:
+    - uses: NuGet/login@v1
+    - run: dotnet nuget push "${"${{ inputs.package }}"}"`,
+    "csharp.yml": `jobs:
+  publish-nuget:
+    permissions: {id-token: write}
+    steps:
+      - uses: $/.github/actions/publish-nuget
+        with:
+          package: \${{ runner.temp }}/csharp-package/Platform.Memory.\${{ needs.pack.outputs.version }}.nupkg`,
+    "deploy-cpp.yml": `jobs:
+  build:
+    steps:
+      - run: unzip -t "$RUNNER_TEMP/cpp-release/Platform.Memory.TemplateLibrary.$VERSION.nupkg"
+  publish-nuget:
+    permissions: {id-token: write}
+    steps:
+      - uses: $/.github/actions/publish-nuget
+        with:
+          package: \${{ runner.temp }}/cpp-release/*.nupkg`,
+  });
+  assert.deepEqual(
+    items
+      .filter((p) => p.publishable)
+      .map((p) => [p.name, p.workflow])
+      .sort(),
+    [
+      ["Platform.Memory", "csharp.yml"],
+      ["Platform.Memory.TemplateLibrary", "deploy-cpp.yml"],
+    ],
+  );
+});

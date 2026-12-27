@@ -725,3 +725,22 @@ fn bindings_publish_through_caller_even_with_pull_request_checks() {
     let report = inspect_repository(root.path()).unwrap();
     assert_eq!(report.packages[0].workflow.as_deref(), Some("release.yml"));
 }
+
+#[test]
+fn nuget_artifact_version_must_not_match_a_dotted_sibling() {
+    let root = repository(&[
+        ("csharp/Platform.Memory/Platform.Memory.csproj", "<PackageId>Platform.Memory</PackageId>"),
+        ("cpp/Platform.Memory/Platform.Memory.TemplateLibrary.nuspec", "<package><metadata><id>Platform.Memory.TemplateLibrary</id><version>0.9.0</version></metadata></package>"),
+        (".github/actions/publish-nuget/action.yml", "runs:\n  using: composite\n  steps:\n    - run: dotnet nuget push \"${{ inputs.package }}\"\n"),
+        (".github/workflows/csharp.yml", "jobs:\n  ship:\n    steps:\n      - uses: $/.github/actions/publish-nuget\n        with:\n          package: dist/Platform.Memory.${{ needs.pack.outputs.version }}.nupkg\n"),
+        (".github/workflows/deploy-cpp.yml", "jobs:\n  build:\n    steps:\n      - run: unzip -t dist/Platform.Memory.TemplateLibrary.$VERSION.nupkg\n  ship:\n    steps:\n      - uses: $/.github/actions/publish-nuget\n        with:\n          package: dist/*.nupkg\n"),
+    ]);
+    let report = inspect_repository(root.path()).unwrap();
+    for (name, file) in [
+        ("Platform.Memory", "csharp.yml"),
+        ("Platform.Memory.TemplateLibrary", "deploy-cpp.yml"),
+    ] {
+        let item = report.packages.iter().find(|p| p.name == name).unwrap();
+        assert_eq!(item.workflow.as_deref(), Some(file));
+    }
+}

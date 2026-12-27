@@ -129,6 +129,7 @@ export function packageWorkflows(
     child !== cwd && (cwd === "." || child.startsWith(`${cwd}/`));
   const escape = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const namesPackage = (text, cwd) => {
+    const end = packageInfo.registry === "nuget" ? "(?![\\w.-])" : "(?![\\w-])";
     const relative =
       cwd === "."
         ? packageInfo.manifest
@@ -136,10 +137,19 @@ export function packageWorkflows(
     return [packageInfo.name, relative]
       .filter(Boolean)
       .some((token) =>
-        new RegExp(`(?<![\\w./-])${escape(token)}(?![\\w-])`).test(text),
+        new RegExp(`(?<![\\w./-])${escape(token)}${end}`).test(text),
       );
   };
   return workflows.map((workflow) => {
+    // Pack and push may live in separate jobs. Only a version, variable
+    // or wildcard can follow the ID, never a dotted sibling's name.
+    const nuget = packageInfo.registry === "nuget";
+    const packaged =
+      nuget &&
+      new RegExp(
+        `(?:^|[^\\w.-])${escape(packageInfo.name)}[.](?:(?:\\d+(?:[.]\\d+){0,3}(?:[-+][\\w.+-]+)?|[$][\\w]+|[$][{][^}\\r\\n]+[}]{1,2}|[*])[.])?nupkg\\b`,
+        "i",
+      ).test(workflow.contents);
     const parsed = parseWorkflow(workflow.contents);
     const jobs = parsed.jobs.flatMap((job) => {
       const start = job.lines.findIndex((line) => /^\s*steps\s*:/.test(line));
@@ -163,13 +173,6 @@ export function packageWorkflows(
         }
       }
       const fallback = working(prefix) ?? working(parsed.header) ?? ".";
-      const nuget = packageInfo.registry === "nuget";
-      const packaged =
-        nuget &&
-        new RegExp(
-          `${escape(packageInfo.name)}[.]([^/\\s]+[.])?nupkg`,
-          "i",
-        ).test(workflow.contents);
       const packed =
         nuget &&
         blocks.some((block) =>
