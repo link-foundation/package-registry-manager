@@ -1,10 +1,10 @@
-import { permissionAliases } from "./workflow-evidence.mjs";
-import { swiftReleaseEvidence } from "./swift-distribution.mjs";
+import { permissionAliases, RELEASE_EVIDENCE } from "./workflow-evidence.mjs";
 import { authenticationFacts, publishingPolicy } from "./publishing-state.mjs";
 import { readFile, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import { stripComments, commandPosition } from "./source-code.mjs";
 import { publishesWithWrapper } from "./publishing-scripts.mjs";
+export { RELEASE_EVIDENCE };
 
 /** Registries whose trusted publisher is bound to a workflow file. */
 export const TRUSTED_REGISTRIES = Object.freeze([
@@ -43,23 +43,6 @@ export const JOB_PATTERNS = new Map([
     "pypi",
     /pypa\/gh-action-pypi-publish|\b(?:python(?:3(?:\.\d+)?)?\s+-m\s+)?twine\s+upload\b|\b(?:uv|poetry|hatch|flit|pdm)\s+publish\b/,
   ],
-]);
-
-/**
- * Registries without an upload command: a release is a tag, a GitHub release
- * asset or a registry update hook. The evidence is matched anywhere in the
- * job's executable lines, as the URL is usually an argument.
- */
-export const RELEASE_EVIDENCE = new Map([
-  ["packagist", /packagist\.org\/api\/(?:update|create)-package/],
-  [
-    "go-modules",
-    /\bgh\s+release\s+create\b|\bgit\s+push\b[^\n]*\btags?\b|proxy\.golang\.org/,
-  ],
-  ["cmake", /\bgh\s+release\s+(?:create|upload)\b/],
-  // SwiftPM consumers resolve Git tags: a tag or release that names the
-  // Swift package is the publication.
-  ["swiftpm", { test: swiftReleaseEvidence }],
 ]);
 
 // Scripts usually pass the subcommand as a separate argument, as in
@@ -136,9 +119,7 @@ const LOCAL_WORKFLOW =
   /^\s*uses\s*:\s*["']?\.\/\.github\/workflows\/([\w.-]+\.ya?ml)/;
 const MAX_SCRIPT_BYTES = 1024 * 1024;
 
-/**
- * Split workflow jobs by indentation, retaining source positions.
- */
+/** Split workflow jobs by indentation, retaining source positions. */
 export function parseWorkflow(contents) {
   const lines = stripComments(permissionAliases(contents)).split(/\r?\n/);
   const start = lines.findIndex((line) => /^jobs\s*:\s*$/.test(line));
@@ -225,19 +206,11 @@ export async function detectPublisher(root, workflows, registry) {
       );
     }
   }
-  if (result.workflow) {
+  if (registry === "maven-central" && result.workflow) {
     const selected = parseWorkflow(
       workflows.find((w) => w.name === result.workflow).contents,
     ).jobs.filter((j) => result.jobs.includes(j.name));
-    const names = selected
-      .map((j) => childBlock(j.lines, childIndent(j.lines), "name")?.inline)
-      .filter(Boolean)
-      .map(unquote);
-    if (names.length) {
-      result.jobNames = names;
-    }
     if (
-      registry === "maven-central" &&
       selected.some((j) =>
         /\bpublishToMavenCentral\b/.test(executableLines(j.lines).join(" ")),
       )
@@ -372,6 +345,7 @@ async function detectPublisherDetails(root, workflows, registry) {
       )?.[1];
       const callee = called ? parsedWorkflows.get(called) : null;
       const chain = [];
+      const labels = [];
       const environments = callee
         ? await calledEnvironments(
             root,
@@ -380,6 +354,8 @@ async function detectPublisherDetails(root, workflows, registry) {
             registry,
             new Set([workflow.name]),
             chain,
+            labels,
+            jobLabel(job),
           )
         : (await jobPublishes(root, parsed, job, registry))
           ? [
@@ -400,6 +376,7 @@ async function detectPublisherDetails(root, workflows, registry) {
           workflow: workflow.name,
           job: job.name,
           callees: chain,
+          labels: callee ? labels : [jobLabel(job)],
           idToken:
             grantsIdToken(childBlock(job.lines, indent, "permissions")) ??
             workflowGrant ??
@@ -459,9 +436,15 @@ function described(workflow, found) {
     );
   }
   const callees = [...new Set(jobs.flatMap((item) => item.callees ?? []))];
+  const jobNames = [
+    ...new Set(
+      jobs.flatMap((item) => item.labels.filter((label) => label !== item.job)),
+    ),
+  ];
   return {
     workflow,
     ...(callees.length ? { callees } : {}),
+    ...(jobNames.length ? { jobNames } : {}),
     jobs: [...new Set(jobs.map((item) => item.job))],
     environment: environments.length === 1 ? environments[0] : null,
     candidates: [],
@@ -475,10 +458,7 @@ function jobList(found) {
     .join(", ");
 }
 
-/**
- * Lists the long-lived registry token secrets that workflows read, which
- * trusted publishing makes unnecessary.
- */
+/** List token secrets that trusted publishing makes unnecessary. */
 export function tokenSecrets(workflows, registry) {
   const names = TOKEN_SECRETS.get(registry) ?? [];
   const found = [];
@@ -509,13 +489,21 @@ export function registryTokenSecrets(registry) {
   return TOKEN_SECRETS.get(registry) ?? [];
 }
 
+function jobLabel(job) {
+  return unquote(
+    childBlock(job.lines, childIndent(job.lines), "name")?.inline || job.name,
+  );
+}
+
 async function calledEnvironments(
   root,
   workflows,
   name,
   registry,
   visited,
-  chain = [],
+  chain,
+  labels,
+  prefix,
 ) {
   if (visited.has(name)) {
     return [];
@@ -527,6 +515,7 @@ async function calledEnvironments(
   const seen = new Set([...visited, name]);
   const environments = [];
   for (const job of parsed.jobs) {
+    const label = `${prefix} / ${jobLabel(job)}`;
     const called = job.lines.find((line) => LOCAL_WORKFLOW.test(line));
     if (called) {
       environments.push(
@@ -537,10 +526,12 @@ async function calledEnvironments(
           registry,
           seen,
           chain,
+          labels,
+          label,
         )),
       );
     } else if (await jobPublishes(root, parsed, job, registry)) {
-      // Exact reusable-workflow identity: each callee job that publishes.
+      labels.push(label);
       chain.push(`${[...seen].slice(1).join(" -> ")} -> ${job.name}`);
       environments.push(
         environmentName(

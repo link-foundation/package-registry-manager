@@ -1,6 +1,24 @@
 import { parse } from "yaml";
 import path from "node:path";
 import { readInside, scriptReferences } from "./publishers.mjs";
+import { swiftReleaseEvidence } from "./swift-distribution.mjs";
+
+/**
+ * Registries without an upload command: a release is a tag, a GitHub release
+ * asset or a registry update hook. The evidence is matched anywhere in the
+ * job's executable lines, as the URL is usually an argument.
+ */
+export const RELEASE_EVIDENCE = new Map([
+  ["packagist", /packagist\.org\/api\/(?:update|create)-package/],
+  [
+    "go-modules",
+    /\bgh\s+release\s+create\b|\bgit\s+push\b[^\n]*\btags?\b|proxy\.golang\.org/,
+  ],
+  ["cmake", /\bgh\s+release\s+(?:create|upload)\b/],
+  // SwiftPM consumers resolve Git tags: a tag or release that names the
+  // Swift package is the publication.
+  ["swiftpm", { test: swiftReleaseEvidence }],
+]);
 
 // Resolve before filtering jobs, which can drop the job defining an anchor.
 // Keep run blocks intact for the command scanner and never rewrite the source.

@@ -416,14 +416,22 @@ function matchingRelease(item, release) {
     ...(item.workflow_jobs ?? []),
     ...(item.workflow_job_names ?? []),
   ].map((name) => name.toLowerCase());
-  const matching = release.jobs.filter((job) =>
-    job.name
-      ?.toLowerCase()
-      .split(" / ")
-      .some((part) =>
-        names.some((n) => part === n || part.startsWith(`${n} (`)),
-      ),
-  );
+  const matching = release.jobs.filter((job) => {
+    const actual = job.name?.toLowerCase().split(" / ");
+    return (
+      actual &&
+      names.some((name) => {
+        const path = name.split(" / ");
+        return (
+          path.length === actual.length &&
+          path.every(
+            (part, index) =>
+              actual[index] === part || actual[index].startsWith(`${part} (`),
+          )
+        );
+      })
+    );
+  });
   const failed = matching.some((j) => FAILED_CONCLUSIONS.has(j.conclusion));
   const succeeded = matching.some((j) => j.conclusion === "success");
   return {

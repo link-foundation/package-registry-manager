@@ -428,3 +428,40 @@ jobs:
   assert.equal(native.workflow, "deploy-cpp.yml");
   assert.equal(native.version, "0.4.1");
 });
+
+test("sibling jobs under the same reusable release cannot fail each other", async (t) => {
+  const items = await fixture(t, {
+    "package.json": '{"name":"client","version":"1.0.0"}',
+    "Cargo.toml": '[package]\nname="server"\nversion="1.0.0"',
+    "js.yml": `jobs:
+  release:
+    uses: ./.github/workflows/release.yml`,
+    "release.yml": `on: workflow_call
+jobs:
+  javascript:
+    name: JS release
+    steps:
+      - run: npm publish
+  rust:
+    uses: ./.github/workflows/crates.yml`,
+    "crates.yml": `on: workflow_call
+jobs:
+  upload:
+    name: Ship crate
+    steps:
+      - run: cargo publish`,
+  });
+  const results = packageStatuses(
+    items.map((item) => ({ ...item, expected_version_exists: false })),
+    {
+      workflow: "js.yml",
+      state: "failed",
+      jobs: [
+        { name: "release / JS release", conclusion: "failure" },
+        { name: "release / rust / Ship crate", conclusion: "success" },
+      ],
+    },
+  );
+  assert.equal(results.find((p) => p.name === "client").state, "failed");
+  assert.equal(results.find((p) => p.name === "server").state, "missing");
+});
