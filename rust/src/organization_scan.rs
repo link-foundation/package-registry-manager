@@ -33,6 +33,7 @@ pub fn scan_matches() -> Vec<String> {
         "*.csproj",
         "*.fsproj",
         "*.vbproj",
+        "*.nuspec",
         "*.gemspec",
         "Dockerfile*",
         "Containerfile*",

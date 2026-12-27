@@ -83,7 +83,9 @@ jobs:
   ship:
     steps:
       - uses: rust-lang/crates-io-auth-action@v1
-        if: vars.TRUSTED == 'true'
+        if: >-
+          steps.check.outputs.release == 'true' &&
+          (vars.TRUSTED == 'true' || env.LEGACY_CARGO_TOKEN == '')
       - working-directory: rust
         run: node ../scripts/rust-publish-crate.mjs
         env:
@@ -230,11 +232,18 @@ test("a bindings callee maps tarball and NuGet uploads to its token-only caller"
     "release.yml": `jobs:
   bindings:
     uses: ./.github/workflows/bindings.yml`,
-    "bindings.yml": `on: workflow_call
+    "bindings.yml": `on:
+  pull_request:
+  workflow_call:
+    inputs:
+      release_version:
+        type: string
 jobs:
   ship:
+    if: inputs.release_version != '' && github.ref == 'refs/heads/main'
     steps:
-      - run: npm publish "dist/links-fs-$VERSION.tgz"
+      - run: | # zizmor: ignore[use-trusted-publishing]
+          npm publish "dist/links-fs-$VERSION.tgz"
         env:
           NODE_AUTH_TOKEN: ${"${{ secrets.NPM_TOKEN }}"}
       - run: dotnet nuget push "dist/LinksFs.$VERSION.nupkg"
@@ -382,4 +391,36 @@ test("NuGet login or a GitHub feed alone does not publish on nuget.org", async (
       - run: dotnet nuget push demo.nupkg --source github`,
   });
   assert.equal(item.workflow, undefined);
+});
+
+test("scope NuGet helpers to relative dotnet pack and native nuspec artifacts", async (t) => {
+  const items = await fixture(t, {
+    "csharp/Interfaces/Interfaces.csproj":
+      "<PackageId>Platform.Interfaces</PackageId>",
+    "cpp/Interfaces/Native.nuspec":
+      "<package><metadata><id>Platform.Interfaces.TemplateLibrary</id><version>0.4.1</version></metadata></package>",
+    ".github/scripts/push-nuget-package.sh":
+      'dotnet nuget push "$1" --api-key "$NUGET_API_KEY"',
+    "csharp.yml": `defaults:
+  run:
+    working-directory: csharp
+jobs:
+  push:
+    steps:
+      - run: dotnet pack Interfaces/Interfaces.csproj
+      - run: ../.github/scripts/push-nuget-package.sh "$RUNNER_TEMP/nuget-packages"/*.nupkg`,
+    "deploy-cpp.yml": `jobs:
+  push:
+    steps:
+      - run: .github/scripts/push-nuget-package.sh "$RUNNER_TEMP/cpp-nuget"/*.nupkg`,
+  });
+  assert.equal(
+    items.find((p) => p.name === "Platform.Interfaces").workflow,
+    "csharp.yml",
+  );
+  const native = items.find(
+    (p) => p.name === "Platform.Interfaces.TemplateLibrary",
+  );
+  assert.equal(native.workflow, "deploy-cpp.yml");
+  assert.equal(native.version, "0.4.1");
 });

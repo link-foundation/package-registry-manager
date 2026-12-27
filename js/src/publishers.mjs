@@ -137,8 +137,7 @@ const LOCAL_WORKFLOW =
 const MAX_SCRIPT_BYTES = 1024 * 1024;
 
 /**
- * Splits a GitHub Actions workflow into its jobs by indentation, since no YAML
- * parser is bundled. Full-line comments are dropped.
+ * Split workflow jobs by indentation, retaining source positions.
  */
 export function parseWorkflow(contents) {
   const lines = stripComments(permissionAliases(contents)).split(/\r?\n/);
@@ -723,7 +722,10 @@ function onlyCalled(header) {
         .replace(/\s*:.*$/, ""),
     );
   return (
-    triggers.length > 0 && triggers.every((item) => item === "workflow_call")
+    triggers.includes("workflow_call") &&
+    triggers.every(
+      (item) => item === "workflow_call" || item === "pull_request",
+    )
   );
 }
 
@@ -765,7 +767,7 @@ export function executableLines(lines) {
     if (!match) {
       continue;
     }
-    if (/^[|>][-+\d]*$/.test(match[1])) {
+    if (/^[|>][-+\d]*$/.test(match[1].trimEnd())) {
       blockIndent = indent + (line.trimStart().startsWith("-") ? 2 : 0);
     } else {
       result.push(unquote(match[1]));

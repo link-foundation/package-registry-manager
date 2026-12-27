@@ -172,13 +172,19 @@ export function packageWorkflows(
         ).test(workflow.contents);
       const packed =
         nuget &&
-        workflow.contents
-          .split("\n")
-          .some(
-            (line) =>
-              /\bdotnet\s+pack\b/.test(line) &&
-              line.includes(packageInfo.manifest),
-          );
+        blocks.some((block) =>
+          executableLines(block).some((line) => {
+            const project =
+              /\bdotnet\s+pack\s+["']?([\w./-]+\.(?:cs|fs|vb)proj)\b/.exec(
+                line,
+              )?.[1];
+            return (
+              project &&
+              path.posix.join(working(block) ?? fallback, project) ===
+                packageInfo.manifest
+            );
+          }),
+        );
       const matching = blocks.filter((block) => {
         const commands = executableLines(block);
         if (!commands.length) {
@@ -221,6 +227,16 @@ export function packageWorkflows(
           workflow.swiftScripts?.some((script) =>
             text.includes(`${script} publish`),
           )
+        ) {
+          return true;
+        }
+        // A native build may hand off an artifact directory such as cpp-nuget.
+        if (
+          nuget &&
+          directory !== "." &&
+          packageInfo.manifest.endsWith(".nuspec") &&
+          text.includes(`/${directory.split("/")[0]}-nuget`) &&
+          text.includes(".nupkg")
         ) {
           return true;
         }

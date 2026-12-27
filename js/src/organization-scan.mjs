@@ -40,6 +40,7 @@ export const SCAN_MATCHES = [
     "*.csproj",
     "*.fsproj",
     "*.vbproj",
+    "*.nuspec",
     "*.gemspec",
     "Dockerfile*",
     "Containerfile*",

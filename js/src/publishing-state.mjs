@@ -90,7 +90,7 @@ export function authenticationFacts(contents, registry) {
         : false,
   );
   const gate = auth
-    ? /\bif:.*\bvars\.(\w+)\s*==\s*['"]true['"]/.exec(auth)?.[1]
+    ? /\bif:[\s\S]*\bvars\.(\w+)\s*==\s*['"]true['"]/.exec(auth)?.[1]
     : null;
   if (gate) {
     facts.gate = { variable: gate, value: "true" };

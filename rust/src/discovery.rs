@@ -486,7 +486,7 @@ fn is_manifest(path: &Path) -> bool {
             | "vcpkg.json"
     ) || matches!(
         path.extension().and_then(|extension| extension.to_str()),
-        Some("csproj" | "fsproj" | "vbproj" | "gemspec")
+        Some("csproj" | "fsproj" | "vbproj" | "nuspec" | "gemspec")
     )
 }
 
@@ -571,6 +571,17 @@ fn parse_manifest(path: &Path, root: &Path, config: &JsonValue) -> Result<Option
             )))
         }
         "composer.json" => parse_composer(contents, relative),
+        _ if path.extension().is_some_and(|ext| ext == "nuspec") => {
+            let id = xml_tag(contents, "id").filter(|id| {
+                id.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
+            });
+            let version = xml_tag(contents, "version")
+                .filter(|v| v.starts_with(|c: char| c.is_ascii_digit()));
+            Ok(id
+                .zip(version)
+                .map(|(name, value)| Package::new(Registry::NuGet, name, Some(value), relative)))
+        }
         _ if matches!(
             path.extension().and_then(|extension| extension.to_str()),
             Some("csproj" | "fsproj" | "vbproj")

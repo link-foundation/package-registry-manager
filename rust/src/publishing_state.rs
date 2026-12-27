@@ -224,7 +224,7 @@ pub fn authentication_facts(text: &str, registry: Registry) -> AuthenticationFac
         _ => false,
     });
     if let Some(gate) =
-        auth.and_then(|step| rx(r#"\bif:.*\bvars\.(\w+)\s*==\s*['"]true['"]"#).captures(step))
+        auth.and_then(|step| rx(r#"(?s)\bif:.*\bvars\.(\w+)\s*==\s*['"]true['"]"#).captures(step))
     {
         facts.gate = Some(AuthenticationGate {
             variable: gate[1].to_string(),

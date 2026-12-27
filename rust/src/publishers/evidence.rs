@@ -130,11 +130,11 @@ pub fn operation(root: &Path, item: &mut Package, workflows: &[Workflow]) {
             let target = format!("{} -> {}", workflow.name, job.name);
             let caller = item.workflow.as_ref() == Some(&workflow.name)
                 && item.workflow_jobs.contains(&job.name);
-            let callee = item
+            let nested = item
                 .workflow_callees
                 .iter()
                 .any(|chain| chain == &target || chain.ends_with(&format!(" -> {target}")));
-            if !caller && !callee {
+            if !caller && !nested {
                 continue;
             }
             let matches = |pattern| {
@@ -180,7 +180,9 @@ fn swift_export(root: &Path, item: &mut Package, workflows: &[Workflow]) {
         for job in parse_workflow(&workflow.contents).jobs {
             let lines = executable_lines(&job.lines);
             for script in super::script_references(&lines) {
-                if !script.ends_with(".py")
+                if !Path::new(&script)
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("py"))
                     || !script.contains("swift")
                     || !lines
                         .iter()

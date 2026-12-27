@@ -176,6 +176,21 @@ pub fn package_workflows(workflows: &[Workflow], package: &Package) -> Vec<Workf
     scoped_workflows(workflows, package, true, &NpmCoverage::default())
 }
 
+fn packs_project(blocks: &[Vec<String>], fallback: &str, package: &Package) -> bool {
+    if package.registry != Registry::NuGet {
+        return false;
+    }
+    let pack = crate::publishers::regex(r#"\bdotnet\s+pack\s+["']?([\w./-]+\.(?:cs|fs|vb)proj)\b"#);
+    blocks.iter().any(|block| {
+        let cwd = working(block);
+        let base = Path::new(cwd.as_deref().unwrap_or(fallback).trim_start_matches("./"));
+        executable_lines(block).iter().any(|line| {
+            pack.captures(line)
+                .is_some_and(|project| base.join(&project[1]) == Path::new(&package.manifest))
+        })
+    })
+}
+
 pub(crate) fn scoped_workflows(
     workflows: &[Workflow],
     package: &Package,
@@ -224,6 +239,7 @@ pub(crate) fn scoped_workflows(
                     let fallback = working(prefix)
                         .or_else(|| working(&parsed.header))
                         .unwrap_or_else(|| ".".into());
+                    let project_matches = packs_project(&blocks, &fallback, package);
                     let matching: Vec<bool> = blocks
                         .iter()
                         .map(|block| {
@@ -255,13 +271,21 @@ pub(crate) fn scoped_workflows(
                                     return npm.members.contains(directory);
                                 }
                             }
-                            if package.registry == Registry::NuGet
-                                && workflow.contents.lines().any(|line| {
-                                    (line.contains("dotnet pack")
-                                        && line.contains(&package.manifest))
-                                        || (line.contains(&format!("{}.", package.name))
-                                            && line.contains(".nupkg"))
-                                })
+                            if project_matches
+                                || (package.registry == Registry::NuGet
+                                    && ((directory != "."
+                                        && Path::new(&package.manifest)
+                                            .extension()
+                                            .is_some_and(|ext| ext == "nuspec")
+                                        && text.contains(&format!(
+                                            "/{}-nuget",
+                                            directory.split('/').next().unwrap_or_default()
+                                        ))
+                                        && text.contains(".nupkg"))
+                                        || workflow.contents.lines().any(|line| {
+                                            line.contains(&format!("{}.", package.name))
+                                                && line.contains(".nupkg")
+                                        })))
                             {
                                 return true;
                             }

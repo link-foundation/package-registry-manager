@@ -694,3 +694,34 @@ fn swift_export_matches_the_root_and_explicit_destination_only() {
     assert_eq!(parser.audit["distribution_repository"], "org/parser");
     assert_eq!(parser.workflow_jobs, ["release"]);
 }
+
+#[test]
+fn separate_native_and_managed_nuget_artifacts() {
+    let root = repository(&[
+        ("csharp/Interfaces/Interfaces.csproj", "<PackageId>Platform.Interfaces</PackageId>"),
+        ("cpp/Interfaces/Native.nuspec", "<package><metadata><id>Platform.Interfaces.TemplateLibrary</id><version>0.4.1</version></metadata></package>"),
+        (".github/scripts/push.sh", "dotnet nuget push \"$1\""),
+        (".github/workflows/csharp.yml", "defaults:\n  run:\n    working-directory: csharp\njobs:\n  ship:\n    steps:\n      - run: dotnet pack Interfaces/Interfaces.csproj\n      - run: ../.github/scripts/push.sh dist/*.nupkg\n"),
+        (".github/workflows/deploy-cpp.yml", "jobs:\n  ship:\n    steps:\n      - run: .github/scripts/push.sh \"$RUNNER_TEMP/cpp-nuget\"/*.nupkg\n"),
+    ]);
+    let report = inspect_repository(root.path()).unwrap();
+    assert_eq!(report.packages.len(), 2);
+    for (name, file) in [
+        ("Platform.Interfaces", "csharp.yml"),
+        ("Platform.Interfaces.TemplateLibrary", "deploy-cpp.yml"),
+    ] {
+        let item = report.packages.iter().find(|p| p.name == name).unwrap();
+        assert_eq!(item.workflow.as_deref(), Some(file));
+    }
+}
+
+#[test]
+fn bindings_publish_through_caller_even_with_pull_request_checks() {
+    let root = repository(&[
+        ("bindings/js/package.json", r#"{"name":"links-fs"}"#),
+        (".github/workflows/release.yml", "jobs:\n  bindings:\n    uses: ./.github/workflows/bindings.yml\n"),
+        (".github/workflows/bindings.yml", "on:\n  pull_request:\n  workflow_call:\njobs:\n  ship:\n    if: inputs.version != ''\n    steps:\n      - run: | # audit exception\n          npm publish dist/links-fs-$VERSION.tgz\n"),
+    ]);
+    let report = inspect_repository(root.path()).unwrap();
+    assert_eq!(report.packages[0].workflow.as_deref(), Some("release.yml"));
+}

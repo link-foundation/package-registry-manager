@@ -486,7 +486,7 @@ async function collectManifests(directory, manifests, dockerfiles) {
     } else if (
       entry.isFile() &&
       (MANIFEST_NAMES.has(entry.name) ||
-        /\.(?:csproj|fsproj|vbproj|gemspec)$/.test(entry.name))
+        /\.(?:csproj|fsproj|vbproj|nuspec|gemspec)$/.test(entry.name))
     ) {
       manifests.push(item);
     }
@@ -564,6 +564,13 @@ async function parseManifest(manifestPath, manifest, root, config = {}) {
           capture(contents, /\.version\s*=\s*['"]([^'"]+)/),
           manifest,
         );
+      }
+      if (filename.endsWith(".nuspec")) {
+        const id = xmlTag(contents, "id");
+        const version = xmlTag(contents, "version");
+        return id && /^[\w.-]+$/.test(id) && /^\d/.test(version)
+          ? packageInfo("nuget", id, version, manifest)
+          : null;
       }
       if (/\.(?:csproj|fsproj|vbproj)$/.test(filename)) {
         return parseDotnet(contents, manifestPath, manifest);

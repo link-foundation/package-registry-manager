@@ -623,7 +623,10 @@ pub(crate) fn only_called(header: &[String]) -> bool {
             trigger.split(':').next().unwrap_or_default().trim_end()
         })
         .collect::<Vec<_>>();
-    !triggers.is_empty() && triggers.iter().all(|trigger| *trigger == "workflow_call")
+    triggers.contains(&"workflow_call")
+        && triggers
+            .iter()
+            .all(|trigger| matches!(*trigger, "workflow_call" | "pull_request"))
 }
 
 static USES_PREFIX: LazyLock<Regex> =
@@ -673,7 +676,7 @@ pub fn executable_lines(lines: &[String]) -> Vec<String> {
         let Some(captures) = RUN_LINE.captures(line) else {
             continue;
         };
-        if BLOCK_SCALAR.is_match(&captures[1]) {
+        if BLOCK_SCALAR.is_match(captures[1].trim_end()) {
             block_indent = Some(
                 indent
                     + if line.trim_start().starts_with('-') {
