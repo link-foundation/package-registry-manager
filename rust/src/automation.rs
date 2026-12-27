@@ -240,7 +240,7 @@ impl Automation {
         let port = browser_cdp::configured_port()?;
         options.remote_debugging_port = port;
         let start = domains.first().map_or_else(
-            || "chrome://version/".to_owned(),
+            || browser_cdp::DEFAULT_START.to_owned(),
             |domain| format!("https://{domain}/"),
         );
         options.args.push(start.clone());

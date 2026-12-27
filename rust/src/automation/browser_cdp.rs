@@ -217,6 +217,17 @@ fn background_target(url: &str) -> CreateTargetParams {
     target
 }
 
+pub(super) const DEFAULT_START: &str = "chrome://version/";
+
+fn matches_start(url: &str, start: &str) -> bool {
+    if start == DEFAULT_START {
+        // A connection without a registry should resume the running page.
+        url != "about:blank"
+    } else {
+        same_origin(url, start)
+    }
+}
+
 fn same_origin(url: &str, start: &str) -> bool {
     Url::parse(url)
         .ok()
@@ -255,7 +266,7 @@ pub(super) async fn attach(
     };
     let client = cdp_client()?;
     let tabs = page_tabs(&client, port).await?;
-    let target = tabs.iter().find(|tab| same_origin(&tab.url, start));
+    let target = tabs.iter().find(|tab| matches_start(&tab.url, start));
     let connection = tokio::time::timeout(
         ATTACH_TIMEOUT,
         AttachedBrowser::connect(socket, target, start),
@@ -384,7 +395,16 @@ pub(super) async fn start_slot(
 
 #[cfg(test)]
 mod tests {
-    use super::{background_target, same_origin};
+    use super::{background_target, matches_start, DEFAULT_START};
+
+    #[test]
+    fn generic_reconnect_keeps_the_running_page() {
+        let page = "data:text/html,<main>approval smoke</main>";
+        assert!(matches_start(page, DEFAULT_START));
+        assert!(!matches_start("about:blank", DEFAULT_START));
+        assert!(!matches_start(page, "https://crates.io/"));
+    }
+
     #[test]
     fn repeated_passive_checks_reuse_only_the_requested_origin() {
         let tabs = [
@@ -398,7 +418,7 @@ mod tests {
             "https://www.npmjs.com/",
             "https://crates.io/",
         ] {
-            let matching = tabs.iter().filter(|url| same_origin(url, start)).count();
+            let matching = tabs.iter().filter(|url| matches_start(url, start)).count();
             created += usize::from(matching == 0);
             assert_eq!(matching, 1);
         }
@@ -407,6 +427,9 @@ mod tests {
             background_target("https://crates.io/").background,
             Some(true)
         );
-        assert!(!same_origin("https://crates.io:123/", "https://crates.io/"));
+        assert!(!matches_start(
+            "https://crates.io:123/",
+            "https://crates.io/"
+        ));
     }
 }
