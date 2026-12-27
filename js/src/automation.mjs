@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { cp } from "node:fs/promises";
 import path from "node:path";
 
@@ -284,6 +285,34 @@ export async function connectAutomation(
         await forgetEndpoint(profile, connection.remoteDebuggingPort);
       }
     })());
+  async function newRegistryPage() {
+    if (!passive || (!endpoint && headless) || !context.newCDPSession) {
+      return context.newPage();
+    }
+    const source = context.pages().find((tab) => !tab.isClosed?.());
+    if (!source) {
+      return context.newPage();
+    }
+    // Playwright opens a foreground tab by default. Match our own target
+    // even when another page opens concurrently in this shared profile.
+    const client = await context.newCDPSession(source);
+    try {
+      const { targetInfo } = await client.send("Target.getTargetInfo");
+      const url = `about:blank#prm-${randomUUID()}`;
+      await client.send("Target.createTarget", {
+        url,
+        background: true,
+        browserContextId: targetInfo.browserContextId,
+      });
+      const matches = (tab) => tab.url() === url;
+      return (
+        context.pages().find(matches) ??
+        context.waitForEvent("page", { predicate: matches, timeout: 10000 })
+      );
+    } finally {
+      await client.detach();
+    }
+  }
   async function selectOrigin(url) {
     const origin = new URL(url).origin;
     const existing = context
@@ -296,7 +325,7 @@ export async function connectAutomation(
       page?.isClosed?.() ||
       page?.url()?.startsWith("https://")
     ) {
-      page = await context.newPage();
+      page = await newRegistryPage();
     }
   }
   let focused = false;
@@ -353,7 +382,7 @@ export async function connectAutomation(
         throw new Error("A real target URL is required");
       }
       if (!page || page.isClosed?.()) {
-        page = await context.newPage();
+        page = await newRegistryPage();
       }
       try {
         return await page.goto(url);

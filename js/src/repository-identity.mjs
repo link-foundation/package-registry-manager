@@ -135,6 +135,7 @@ export function compareRepositories(packageInfo, repository, evidence = {}) {
   if (!packageInfo.repository_mismatches.length) {
     delete packageInfo.repository_mismatches;
   }
+  delete packageInfo.registry_identity;
   const warnings = (packageInfo.warnings ?? []).filter(
     (warning) => !warning.startsWith("repository mismatch:"),
   );

@@ -327,6 +327,11 @@ export async function waitForReleaseStatus(options) {
   }
 }
 
+// Docker Hub also returns 404 for images hidden from the current reader.
+function confirmedAbsent({ registry, registry_state_reason: reason }, exists) {
+  return exists === false && registry !== "docker-hub" && !reason;
+}
+
 /**
  * Probe the version named by the release tag. A tag dispatch runs from the
  * release commit, so the checkout's manifest may still be one version behind.
@@ -345,7 +350,11 @@ export async function addExpectedVersions(
         return result;
       }
       if (packageInfo.version === expected) {
-        result.expected_version_exists = packageInfo.manifest_version_exists;
+        result.expected_version_exists =
+          packageInfo.manifest_version_exists ??
+          (confirmedAbsent(packageInfo, packageInfo.exists_on_registry)
+            ? false
+            : undefined);
         return result;
       }
       const errors = [];
@@ -368,7 +377,12 @@ export async function addExpectedVersions(
         }
         if (state.manifest_version_exists !== undefined) {
           result.expected_version_exists = state.manifest_version_exists;
-        } else if (state.exists === false && !state.registry_state_reason) {
+        } else if (
+          confirmedAbsent(
+            { ...state, registry: packageInfo.registry },
+            state.exists,
+          )
+        ) {
           result.expected_version_exists = false;
         }
         if (state.version_state !== undefined) {

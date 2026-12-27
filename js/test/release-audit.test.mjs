@@ -193,6 +193,10 @@ test("foreign registry and patched dependencies stay visible outside the release
   const [result] = packageStatuses([item], { state: "failed" });
   assert.equal(result.state, "excluded");
   assert.doesNotMatch(result.action, /retry/);
+  item.registry_repository = "https://github.com/org/project";
+  compareRepositories(item, repo, item);
+  assert.equal(item.registry_identity, undefined);
+  assert.equal(item.repository_mismatches, undefined);
 });
 
 test("dispatchers follow only publish mode, including Rust workspace scripts", async (t) => {

@@ -586,3 +586,59 @@ test("expired crate settings are retried and closed connections replaced", async
   }
   assert.deepEqual([connections, reads, closed], [2, 2, 2]);
 });
+
+test("attached passive reads create missing registry tabs in the background", async (t) => {
+  const profile = await temporary(t);
+  const calls = [];
+  const tabs = [];
+  const context = {
+    pages: () => tabs,
+    newPage: () => assert.fail("would open a foreground tab"),
+    newCDPSession: async () => ({
+      send(method, args) {
+        calls.push(method);
+        if (method === "Target.getTargetInfo") {
+          return { targetInfo: { browserContextId: "profile" } };
+        }
+        assert.equal(args.background, true);
+        assert.equal(args.browserContextId, "profile");
+        tabs.push({ url: () => args.url, context: () => context });
+      },
+      detach: async () => calls.push("detach"),
+    }),
+  };
+  tabs.push({ url: () => "https://example.org/", context: () => context });
+  const page = await connectAutomation(
+    { browser, profile, domains: ["crates.io"], passive: true },
+    {
+      runningEndpoint: async () => "ws://localhost/",
+      connectBrowser: async () => ({
+        page: tabs[0],
+        detach: async () => calls.push("disconnect"),
+      }),
+    },
+  );
+  await page.close();
+  assert.equal(tabs[0].url(), "https://example.org/");
+  assert.deepEqual(calls, [
+    "Target.getTargetInfo",
+    "Target.createTarget",
+    "detach",
+    "disconnect",
+  ]);
+});
+
+test("a cached public crate 404 proves absence but an inaccessible image does not", async () => {
+  const { addExpectedVersions } = await import("../src/status.mjs");
+  const results = await addExpectedVersions(
+    ["crates-io", "docker-hub"].map((registry) => ({
+      ...crate,
+      registry,
+      exists_on_registry: false,
+    })),
+    undefined,
+    { probePackage: () => assert.fail("duplicate lookup") },
+  );
+  assert.equal(results[0].expected_version_exists, false);
+  assert.equal(results[1].expected_version_exists, undefined);
+});
