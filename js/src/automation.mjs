@@ -312,7 +312,7 @@ export async function connectAutomation(
         if (
           tab.url()?.startsWith("https://") &&
           !tab.url().startsWith(`${origin}/`) &&
-          !/^https:\/\/(identity.sonatype.com|github.com|login\.live\.com|login\.microsoft\.com|login\.microsoftonline\.com)\//.test(
+          !/^https:\/\/(identity\.sonatype\.com|github\.com|login\.live\.com|login\.microsoft\.com|login\.microsoftonline\.com)\//.test(
             tab.url(),
           )
         ) {
@@ -428,6 +428,7 @@ export async function connectAutomation(
         return;
       }
       if (
+        !refresh &&
         selected === origin &&
         (owned.has(page) || !endpoint) &&
         origin === "https://www.nuget.org" &&

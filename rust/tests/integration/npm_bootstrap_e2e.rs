@@ -1,5 +1,5 @@
 //! End-to-end npm bootstrap through the binary, with Node.js stand-ins for
-//! node, npm, npx, git, gh, the default-browser openers, and the default-browser
+//! npm, npx, git, gh, the default-browser openers, and the default-browser
 //! queries on PATH and a mock registry.
 
 use std::fs;
@@ -40,7 +40,6 @@ fn install_fake_tools(node: &Path, state: &Path) -> PathBuf {
     let bin = state.join("bin");
     fs::create_dir_all(&bin).expect("create fake bin");
     for tool in [
-        "node",
         "npm",
         "npx",
         "git",

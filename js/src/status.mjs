@@ -180,11 +180,19 @@ async function readRun({ slug, runId, capture }) {
     },
     cwd: ".",
   });
+  let details;
+  if (result.code === 0) {
+    try {
+      details = JSON.parse(result.stdout);
+    } catch {
+      return { error: `gh returned invalid details for release run ${runId}` };
+    }
+  }
   if (
     (result.code !== 0 && /50[234]|gateway/i.test(result.stderr ?? "")) ||
     (result.code === 0 &&
       /"jobs"/.test(result.stdout) &&
-      JSON.parse(result.stdout).jobs?.length >= 100)
+      details?.jobs?.length >= 100)
   ) {
     const request = async (path) => {
       const response = await capture({
@@ -220,7 +228,9 @@ async function readRun({ slug, runId, capture }) {
     };
   }
   try {
-    const details = JSON.parse(String(result.stdout || "{}"));
+    if (!Array.isArray(details?.jobs)) {
+      return { error: `Incomplete job evidence for run ${runId}` };
+    }
     return {
       run: normalizedRun({
         ...details,

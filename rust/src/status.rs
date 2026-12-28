@@ -89,7 +89,7 @@ async fn poll(
     ])
     .await;
     let run = match details {
-        Ok(run) if run["jobs"].as_array().is_none_or(|j| j.len() < 100) => run,
+        Ok(run) if run["jobs"].as_array().is_some_and(|j| j.len() < 100) => run,
         Ok(_) | Err("temporary GitHub failure") => {
             let path = format!("repos/{slug}/actions/runs/{number}");
             let mut run = gh(&["api", &path]).await?;

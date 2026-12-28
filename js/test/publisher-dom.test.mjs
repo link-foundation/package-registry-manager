@@ -37,7 +37,9 @@ test(
   },
   async () => {
     const browser = await chromium.launch({
-      channel: "chrome",
+      ...(process.env.PRM_TEST_CHROME
+        ? { executablePath: process.env.PRM_TEST_CHROME }
+        : { channel: "chrome" }),
       headless: true,
     });
     try {
@@ -100,7 +102,9 @@ test(
   },
   async () => {
     const browser = await chromium.launch({
-      channel: "chrome",
+      ...(process.env.PRM_TEST_CHROME
+        ? { executablePath: process.env.PRM_TEST_CHROME }
+        : { channel: "chrome" }),
       headless: true,
     });
     try {
@@ -178,7 +182,9 @@ test(
   },
   async () => {
     const browser = await chromium.launch({
-      channel: "chrome",
+      ...(process.env.PRM_TEST_CHROME
+        ? { executablePath: process.env.PRM_TEST_CHROME }
+        : { channel: "chrome" }),
       headless: true,
     });
     const form = (withValues) => `<!doctype html>
@@ -257,7 +263,9 @@ test(
   },
   async () => {
     const browser = await chromium.launch({
-      channel: "chrome",
+      ...(process.env.PRM_TEST_CHROME
+        ? { executablePath: process.env.PRM_TEST_CHROME }
+        : { channel: "chrome" }),
       headless: true,
     });
     try {
@@ -314,7 +322,9 @@ test(
   },
   async () => {
     const browser = await chromium.launch({
-      channel: "chrome",
+      ...(process.env.PRM_TEST_CHROME
+        ? { executablePath: process.env.PRM_TEST_CHROME }
+        : { channel: "chrome" }),
       headless: true,
     });
     try {

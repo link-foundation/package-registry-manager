@@ -276,7 +276,11 @@ test("Microsoft advances once on NuGet and stops at direct account entry", async
 test("native capability probes are origin bound, redacted and cached", async () => {
   const { nativeCapabilities } = await import("../src/native-capabilities.mjs");
   const vm = await import("node:vm");
-  for (const state of ["unsupported", "available", "permission-required"]) {
+  for (const state of [
+    "unsupported",
+    "native-account-selection",
+    "permission-required",
+  ]) {
     let calls = 0;
     const session = {
       options: {
@@ -295,7 +299,12 @@ test("native capability probes are origin bound, redacted and cached", async () 
                   ? "nuget.org.example"
                   : "login.microsoftonline.com",
             },
-            document: { querySelector: () => ({ value: "sensitive" }) },
+            document: {
+              querySelector: (selector) =>
+                selector.includes("accountTile")
+                  ? null
+                  : { value: "sensitive" },
+            },
             PublicKeyCredential: {
               isConditionalMediationAvailable: async () => {
                 if (state === "permission-required") {
@@ -333,6 +342,8 @@ test("Microsoft account entry stays on the selected provider and rejects lookali
   assert.equal(allowed("work", "login.microsoftonline.com"), true);
   assert.equal(allowed("personal", "login.live.com"), true);
   assert.equal(allowed("auto", "login.live.com"), true);
+  assert.equal(allowed("auto", "login.microsoft.com"), true);
+  assert.equal(allowed("auto", "other.login.microsoft.com"), false);
   assert.equal(allowed("work", "login.live.com"), false);
   assert.equal(allowed("personal", "login.live.com.example"), false);
 });

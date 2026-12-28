@@ -393,6 +393,7 @@ pub fn failure_patterns(registry: Option<crate::Registry>) -> Vec<String> {
 }
 
 /// Collect a complete run or attempt before making recovery decisions.
+#[allow(clippy::future_not_send)]
 pub async fn run_jobs(gateway: &impl GithubGateway, path: &str, cwd: &Path) -> Result<Value> {
     let (mut size, mut offset) = (100usize, 0usize);
     let mut jobs = Vec::new();
@@ -401,7 +402,8 @@ pub async fn run_jobs(gateway: &impl GithubGateway, path: &str, cwd: &Path) -> R
     for _ in 0..100 {
         let mut endpoint = format!("{path}?per_page={size}");
         if offset > 0 {
-            endpoint.push_str(&format!("&page={}", offset / size + 1));
+            use std::fmt::Write as _;
+            write!(endpoint, "&page={}", offset / size + 1)?;
         }
         let doc = match gateway.rest(&endpoint, cwd).await {
             Ok(Some(doc)) => doc,

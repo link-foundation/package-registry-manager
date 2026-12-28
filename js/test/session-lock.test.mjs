@@ -137,7 +137,7 @@ test("focusApplication prefers the pid, then the app name, only on macOS", async
   const calls = [];
   const runCommand = async (program, args) => {
     calls.push([program, ...args]);
-    return { stdout: "" };
+    return { stdout: "true" };
   };
   assert.equal(
     await focusApplication({ pid: 4321, runCommand, platform: "darwin" }),
@@ -163,12 +163,16 @@ test("focusApplication prefers the pid, then the app name, only on macOS", async
     }),
     false,
   );
-  assert.deepEqual(calls, [
+  assert.ok(calls.every((call) => call[4].includes("AXMinimized")));
+  assert.deepEqual(
+    calls.map((call) => call.slice(0, 3)),
     [
-      "osascript",
-      "-e",
-      'tell application "System Events" to set frontmost of first process whose unix id is 4321 to true',
+      [
+        "osascript",
+        "-e",
+        'tell application "System Events" to set frontmost of first process whose unix id is 4321 to true',
+      ],
+      ["osascript", "-e", 'tell application "Google Chrome" to activate'],
     ],
-    ["osascript", "-e", 'tell application "Google Chrome" to activate'],
-  ]);
+  );
 });

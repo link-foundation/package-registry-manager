@@ -141,3 +141,17 @@ pub(super) fn references(lines: &[String]) -> impl Iterator<Item = String> + '_ 
             .collect::<Vec<_>>()
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn distinguish_dispatch_arguments() {
+        let skip =
+            |line, registry| checks_script(line, "shared.js", "process.argv", Some(registry));
+        assert!(skip("node shared.js pack", Registry::Npm));
+        assert!(!skip("node shared.js publish", Registry::Npm));
+        assert!(skip("node shared.js nuget", Registry::PyPi));
+        assert!(!skip("node shared.js nuget", Registry::NuGet));
+    }
+}

@@ -91,3 +91,15 @@ mod tests {
         assert_eq!(versions["@org/alias"], "2.0.1");
     }
 }
+
+#[cfg(test)]
+mod first_publication {
+    #[test]
+    fn diagnostic_requires_both_identifiers() {
+        let log = "Publish git-hosting-sync manually once, then configure npm trusted publishing for test.yml";
+        let names = |name, workflow| super::bootstrap_for(log, Some((name, workflow)));
+        assert_eq!(names("git-hosting-sync", "test.yml"), ["git-hosting-sync"]);
+        assert!(names("git-hosting-sync", "other.yml").is_empty());
+        assert!(names("other", "test.yml").is_empty());
+    }
+}

@@ -126,7 +126,7 @@ impl Session<'_> {
                 Some("https://identity.sonatype.com") => {
                     strategy
                         .advance(page, crate::Registry::MavenCentral, "")
-                        .await
+                        .await;
                 }
                 Some("https://central.sonatype.com" | "null" | "chrome-error://chromewebdata") => {
                     page.navigate("https://central.sonatype.com/usertoken", true)

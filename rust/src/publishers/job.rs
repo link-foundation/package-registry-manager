@@ -121,11 +121,13 @@ fn commands_publish(
     }
     // A package script may run from the job, its changesets command, or a
     // script, as in `$`npm run changeset:publish``.
-    for line in executable.iter().chain(&scripts) {
+    let mut visited = std::collections::BTreeSet::new();
+    scripts.extend_from_slice(executable);
+    while let Some(line) = scripts.pop() {
         if line.contains("--dry-run") {
             continue;
         }
-        for captures in RUN_SCRIPT.captures_iter(line) {
+        for captures in RUN_SCRIPT.captures_iter(&line) {
             if !command_position(&line[..captures.get(0).expect("match").start()]) {
                 continue;
             }
@@ -133,9 +135,13 @@ fn commands_publish(
                 .get(1)
                 .or_else(|| captures.get(2))
                 .map_or("", |name| name.as_str());
+            if !visited.insert(name.to_owned()) {
+                continue;
+            }
             let command = read_inside(root, directories, "package.json")
                 .and_then(|manifest| package_script(&manifest, name));
             if let Some(command) = command {
+                scripts.push(command.clone());
                 let command = [command];
                 if publishing_line(&command, pattern)
                     || follows_publisher(&command, &mut Vec::new())

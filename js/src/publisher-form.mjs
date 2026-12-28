@@ -656,7 +656,7 @@ export async function fillPublisherForm(
         rejected = code.rejected;
       } else if (
         codeAnnounced &&
-        /^https:\/\/pypi.org\/(?:account\/|$)/.test(page.url?.() ?? "") &&
+        /^https:\/\/pypi\.org\/(?:account\/|$)/.test(page.url?.() ?? "") &&
         !page.url().includes("two-factor")
       ) {
         codeAnnounced = false;

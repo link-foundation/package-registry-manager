@@ -101,8 +101,22 @@ export async function focusApplication({
     return false;
   }
   try {
-    await runCommand("osascript", ["-e", script]);
-    return true;
+    const processFilter = Number.isInteger(pid)
+      ? `unix id is ${pid}`
+      : `name is ${JSON.stringify(app)}`;
+    const check = `tell application "System Events"
+      tell first application process whose ${processFilter}
+        if not frontmost or not visible or (count of windows) is 0 then return false
+        return not (value of attribute "AXMinimized" of front window)
+      end tell
+    end tell`;
+    const { stdout } = await runCommand("osascript", [
+      "-e",
+      script,
+      "-e",
+      check,
+    ]);
+    return stdout.trim() === "true";
   } catch {
     return false;
   }

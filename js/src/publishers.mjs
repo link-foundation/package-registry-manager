@@ -701,7 +701,9 @@ async function commandsPublish(
   }
   // A package script may run from the job, its changesets command, or a
   // script, as in `$\`npm run changeset:publish\``.
-  for (const line of [...executable, ...scripts]) {
+  const visited = new Set();
+  const queue = [...executable, ...scripts];
+  for (const line of queue) {
     if (line.includes("--dry-run")) {
       continue;
     }
@@ -709,11 +711,19 @@ async function commandsPublish(
       if (!commandPosition(line.slice(0, match.index))) {
         continue;
       }
+      const key = match[1] ?? match[2];
+      if (visited.has(key)) {
+        continue;
+      }
+      visited.add(key);
       const manifest = await readInside(root, directories, "package.json");
       const command =
         manifest === null
           ? null
           : packageScript(manifest, match[1] ?? match[2]);
+      if (command) {
+        queue.push(command);
+      }
       if (
         command &&
         (publishingLine([command], pattern) ||

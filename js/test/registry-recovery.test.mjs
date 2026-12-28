@@ -1,0 +1,242 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, mkdir, rm, writeFile, readFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { runInNewContext } from "node:vm";
+import { bootstrapNames } from "../src/bootstrap-recovery.mjs";
+import { githubPages } from "../src/github-pages.mjs";
+import { distributionEvidence } from "../src/distribution-evidence.mjs";
+import { publishingPolicy } from "../src/publishing-state.mjs";
+import { checksScript } from "../src/script-references.mjs";
+import nugetPage from "../src/nuget-page.mjs";
+import { selectAccount } from "../src/account-choice.mjs";
+import { convertNugetStep } from "../src/nuget-migration.mjs";
+
+test("bootstrap evidence binds both package and workflow", () => {
+  const log =
+    "Publish git-hosting-sync manually once, then configure npm trusted publishing for test.yml";
+  const plan = {
+    registry: "npm",
+    package: { name: "git-hosting-sync" },
+    trusted_publisher: { workflow: "test.yml" },
+  };
+  assert.deepEqual(bootstrapNames(log, plan), ["git-hosting-sync"]);
+  for (const other of ["test.yml", "git-hosting-sync"]) {
+    assert.deepEqual(bootstrapNames(log.replace(other, "other"), plan), []);
+  }
+});
+test("script subcommands and conditional PyPI credentials", () => {
+  for (const arg of [
+    "test",
+    "preflight",
+    "pack",
+    "verify",
+    "dry-run",
+    "nuget",
+    "pypi",
+    "publish",
+  ]) {
+    assert.equal(
+      checksScript(
+        `node shared.js ${arg}`,
+        "shared.js",
+        "process.argv",
+        "pypi",
+      ),
+      !["publish", "pypi"].includes(arg),
+    );
+  }
+  const action = "uses: pypa/gh-action-pypi-publish@release/v1";
+  assert.equal(
+    publishingPolicy(
+      [action, "password: ${{ secrets.PYPI_API_TOKEN }}"],
+      "pypi",
+      true,
+    ),
+    "token-if-nonempty-otherwise-oidc",
+  );
+  assert.equal(publishingPolicy([action], "pypi", true), "oidc-only");
+});
+test("106 attempt jobs, repeated ID, adaptive recovery and failed continuation", async () => {
+  const jobs = Array.from({ length: 106 }, (_, id) => ({ id }));
+  const first = { total_count: 106, jobs: jobs.slice(0, 100) };
+  const cache = new Map();
+  const request = async (url) =>
+    url.includes("page=2") ? { total_count: 106, jobs: jobs.slice(99) } : first;
+  assert.deepEqual(
+    await githubPages(request, "attempts/3/jobs", "jobs", cache),
+    jobs,
+  );
+  assert.deepEqual(
+    await githubPages(assert.fail, "attempts/3/jobs", "jobs", cache),
+    jobs,
+  );
+  await assert.rejects(
+    githubPages(async (url) => {
+      if (url.includes("page=2")) {
+        throw Error("denied");
+      }
+      return first;
+    }, "jobs"),
+    /denied/,
+  );
+  assert.deepEqual(
+    await githubPages(async (url) => {
+      const q = new URL(`https://example.org/${url}`).searchParams;
+      if (q.get("per_page") !== "10") {
+        throw Error("502");
+      }
+      const start = (Number(q.get("page") ?? 1) - 1) * 10;
+      return { total_count: 106, jobs: jobs.slice(start, start + 10) };
+    }, "jobs"),
+    jobs,
+  );
+});
+test("verified distribution and green fallback stay separate from publication", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "prm-assets-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await mkdir(path.join(root, ".github/workflows"), { recursive: true });
+  await writeFile(
+    path.join(root, ".github/workflows/cpp.yml"),
+    'TAG="cpp_${PACKAGE_VERSION}"\necho "asset=links-$PACKAGE_VERSION.tar.gz"\ngh release upload "$TAG" "$ASSET.sha256"',
+  );
+  const archive = "links-1.tar.gz",
+    hash = "a".repeat(64);
+  const item = {
+    workflow: "js.yml",
+    publishable: true,
+    registry: "cmake",
+    version: "1",
+    workflow_callees: ["js.yml -> cpp.yml -> publishRelease"],
+  };
+  const release = {
+    workflow: item.workflow,
+    run: { head_sha: "abc" },
+    jobs: [{ name: "publish_python", id: 6, conclusion: "success" }],
+  };
+  let reads = 0;
+  const result = await distributionEvidence(
+    root,
+    "org/repo",
+    [
+      item,
+      { ...item },
+      {
+        ...item,
+        registry: "pypi",
+        workflow_jobs: ["publish_python"],
+        release_evidence: {},
+      },
+    ],
+    [release],
+    async (_, args) => {
+      reads++;
+      if (args[1].endsWith("/logs")) {
+        return "OIDC request rejected: HTTP 422; codes=invalid-publisher fallback";
+      }
+      if (args[1].endsWith("/5")) {
+        return `${hash}  ${archive}`;
+      }
+      return JSON.stringify({
+        tag_name: "cpp_1",
+        target_commitish: "abc",
+        assets: [
+          { name: archive, digest: `sha256:${hash}` },
+          { name: `${archive}.sha256`, id: 5 },
+        ].map((a) => ({ ...a, size: 80, state: "uploaded" })),
+      });
+    },
+  );
+  assert.equal(reads, 3);
+  assert.equal(result[0].github_distribution.state, "verified");
+  assert.match(result[2].action, /422 invalid-publisher, fallback attempted/);
+});
+test("Microsoft rejection is distinct from MFA, lookalikes and throttling", () => {
+  const read = (status, innerText, origin = "https://login.live.com") =>
+    runInNewContext(`(${nugetPage})({})`, {
+      location: { origin },
+      document: {
+        body: { innerText },
+        readyState: "complete",
+        querySelector: () => null,
+      },
+      performance: { getEntriesByType: () => [{ responseStatus: status }] },
+    });
+  const message = "Try a different device or authentication method";
+  assert.equal(read(400, message).rejected, true);
+  assert.equal(read(200, "Approve sign-in request").mfa, true);
+  assert.equal(
+    read(400, message, "https://login.live.com.example").rejected,
+    undefined,
+  );
+  assert.match(read(429, message).error, /throttled/);
+});
+test("private chooser supports arbitrary numbers and fails closed on unavailable state", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "prm-state-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  process.env.PRM_STATE_DIR = root;
+  const choose = (n) =>
+    selectAccount(
+      Array.from({ length: n }, (_, i) => ({
+        credential: String(i),
+        login: "masked",
+      })),
+      "nuget",
+      "profile",
+      [],
+    );
+  assert.equal(choose(0), undefined);
+  assert.equal(choose(1).credential, "0");
+  for (const count of [2, 3, 64]) {
+    assert.throws(
+      () => choose(count),
+      (e) =>
+        new Set(e.selection.choices.map((x) => x.reference)).size === count,
+    );
+  }
+  process.env.PRM_STATE_DIR = path.join(root, "file");
+  await writeFile(process.env.PRM_STATE_DIR, "");
+  assert.throws(
+    () => choose(3),
+    (e) => e.selection.error === "storage_unavailable",
+  );
+});
+test("captured guarded NuGet push retains duplicate protection and rejects extra commands", () => {
+  const step = [
+    "- name: Upload",
+    "  env:",
+    "    NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}",
+    "  run: |",
+    '    if ! OUT=$(dotnet nuget push packages/*.nupkg --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate 2>&1); then',
+    '      echo "$OUT"',
+    "      exit 1",
+    "    fi",
+  ];
+  const changed = convertNugetStep(step, [{ name: "Widget" }], 1).join("\n");
+  assert.match(changed, /NuGet\/login@/);
+  assert.ok(changed.includes(step[4]));
+  assert.throws(() =>
+    convertNugetStep([...step, "    eval arbitrary"], [{ name: "Widget" }], 1),
+  );
+});
+test("both CLIs use the same evidence and browser scripts", async () => {
+  for (const file of [
+    "distribution-evidence.mjs",
+    "github-pages.mjs",
+    "bin-check.mjs",
+    "publisher-readback-dom.js",
+    "authenticator-dom.js",
+    "nuget-page.mjs",
+    "account-choice.mjs",
+    "native-capabilities-dom.js",
+  ]) {
+    assert.equal(
+      await readFile(new URL(`../src/${file}`, import.meta.url), "utf8"),
+      await readFile(
+        new URL(`../../rust/src/${file}`, import.meta.url),
+        "utf8",
+      ),
+    );
+  }
+});

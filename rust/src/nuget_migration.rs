@@ -434,7 +434,7 @@ fn captured_push(step: &[String], index: usize) -> Result<Vec<String>> {
     let guard = step
         .iter()
         .find_map(|l| l.trim().strip_prefix("if:"))
-        .map(|s| {
+        .map_or_else(String::new, |s| {
             format!(
                 "({}) && ",
                 s.trim()
@@ -442,8 +442,7 @@ fn captured_push(step: &[String], index: usize) -> Result<Vec<String>> {
                     .trim_end_matches("}}")
                     .trim()
             )
-        })
-        .unwrap_or_default();
+        });
     let id = format!("prm_nuget_login_{index}");
     let mut result = vec![
         format!("{prefix}- uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841"),
