@@ -220,7 +220,7 @@ impl Automation {
         } else {
             launch_options(browser, profile, verbose, domains)
         };
-        let background = !headless && domains.iter().any(|d| d.ends_with("npmjs.com"));
+        let background = !headless;
         if background {
             options
                 .restrictions
@@ -265,6 +265,9 @@ impl Automation {
             |domain| match *domain {
                 "nuget.org" | "www.nuget.org" => {
                     "https://www.nuget.org/account/TrustedPublishing".to_owned()
+                }
+                "sonatype.com" | "central.sonatype.com" => {
+                    "https://central.sonatype.com/publishing/namespaces".to_owned()
                 }
                 "npmjs.com" => "https://www.npmjs.com/".to_owned(),
                 _ => format!("https://{domain}/"),
@@ -360,10 +363,24 @@ impl Automation {
         let Self::Extension { relay, session } = self else {
             unreachable!("only the extension has no launched browser")
         };
-        if let Some(session) = session {
-            session.send("Page.navigate", json!({ "url": url })).await?;
+        let tabs = relay.tabs().await?;
+        if let Some(active) = session
+            .as_ref()
+            .filter(|s| tabs.iter().any(|t| t.tab_id == s.tab_id()))
+        {
+            if !refresh
+                && tabs
+                    .iter()
+                    .any(|t| t.tab_id == active.tab_id() && t.url == url)
+            {
+                return Ok(());
+            }
+            let response = active.send("Page.navigate", json!({ "url": url })).await?;
+            anyhow::ensure!(
+                response["errorText"].is_null(),
+                "Extension navigation failed"
+            );
         } else {
-            let _existing = relay.tabs().await?;
             let tab = relay.new_tab(Some(url)).await?;
             *session = Some(relay.session(tab).await?);
         }
@@ -520,7 +537,11 @@ async fn connect_extension() -> Result<Automation> {
         source != background,
         "Background extension tabs unsupported"
     );
-    std::fs::write(handler, background)?;
+    let background=background.replace("return { tabId: tab.id };","prmCreated.add(tab.id); return { tabId: tab.id };").replace("await chrome.debugger.attach({ tabId }, DEBUGGER_PROTOCOL_VERSION);","try {await chrome.debugger.attach({ tabId }, DEBUGGER_PROTOCOL_VERSION);} catch {if(prmCreated.delete(tabId)) await chrome.tabs.remove(tabId); throw new Error('Cannot attach to registry tab');} prmCreated.delete(tabId);");
+    std::fs::write(
+        handler,
+        format!("const prmCreated=new Set();\n{background}"),
+    )?;
     let relay = ExtensionRelay::listen(RelayOptions {
         timeout: EXTENSION_TIMEOUT,
         ..RelayOptions::default()

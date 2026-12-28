@@ -131,6 +131,13 @@ pub async fn submit_form(
 ) -> Result<()> {
     page.pause().await;
     if pypi {
+        if page
+            .evaluate(&confirmation_script(config, pending)?)
+            .await
+            .is_ok_and(|state| state["confirmed"] == true)
+        {
+            return Ok(());
+        }
         page.evaluate("document.documentElement.setAttribute('data-prm-submitting','1')")
             .await?;
     }

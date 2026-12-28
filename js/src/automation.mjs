@@ -1,4 +1,8 @@
-import { registryTarget, reapTargets } from "./registry-target.mjs";
+import {
+  attachRegistryBrowser,
+  registryTarget,
+  reapTargets,
+} from "./registry-target.mjs";
 import os from "node:os";
 import {
   readFile,
@@ -12,10 +16,8 @@ import path from "node:path";
 
 import {
   attachViaExtension,
-  connectBrowser,
   EXTENSION_DIRECTORY,
   launchRealBrowser,
-  launchWebDriver,
   resolveLaunchExecutable,
   findBrowserSource,
 } from "browser-commander";
@@ -241,7 +243,7 @@ export async function connectAutomation(
     ) {
       throw new Error("Safari requires an isolated automation session");
     }
-    const connection = await (dependencies.launchWebDriver ?? launchWebDriver)({
+    const connection = await (dependencies.launchWebDriver ?? launchSafari)({
       browser: source.id,
       driverPath: browser.executable ?? undefined,
       headless: false,
@@ -293,13 +295,14 @@ export async function connectAutomation(
     return undefined;
   }
   const connection = endpoint
-    ? await (dependencies.connectBrowser ?? connectBrowser)({
+    ? await (dependencies.connectBrowser ?? attachRegistryBrowser)({
         engine: "playwright",
         wsEndpoint: endpoint,
+        destination: options.args[0],
         timeout: 10_000,
         verbose,
       })
-    : await launchWindow(options, passive, dependencies);
+    : await launchWindow(options, dependencies);
   let page = connection.page;
   const context = page.context();
   const placeholder = (tab) => !tab.url?.() || /^about:blank/i.test(tab.url());
@@ -342,6 +345,10 @@ export async function connectAutomation(
     });
   }
   let selected;
+  if (connection.created) {
+    selected = new URL(options.args[0]).origin;
+    owned.set(page, { origin: selected, forget: connection.forget });
+  }
   async function selectOrigin(url) {
     const origin = new URL(url).origin;
     if (selected === origin && page && !page.isClosed?.()) {
@@ -445,6 +452,13 @@ export async function connectAutomation(
         }
         return result;
       } catch {
+        if (
+          owned.has(page) &&
+          origin === "https://central.sonatype.com" &&
+          page.url()?.startsWith("chrome-error:")
+        ) {
+          return;
+        }
         if (owned.has(page)) {
           await page.close().catch(() => {});
         }
@@ -517,7 +531,10 @@ async function connectExtension(dependencies) {
   if (background === source) {
     throw new Error("Background extension tabs unsupported");
   }
-  await writeFile(handler, background);
+  await writeFile(
+    handler,
+    `const prmCreated=new Set();\n${background.replace("return { tabId: tab.id };", "prmCreated.add(tab.id); return { tabId: tab.id };").replace("await chrome.debugger.attach({ tabId }, DEBUGGER_PROTOCOL_VERSION);", "try {await chrome.debugger.attach({ tabId }, DEBUGGER_PROTOCOL_VERSION);} catch {if(prmCreated.delete(tabId)) await chrome.tabs.remove(tabId); throw new Error('Cannot attach to registry tab');} prmCreated.delete(tabId);")}`,
+  );
   const relay = await (dependencies.attachViaExtension ?? attachViaExtension)({
     timeoutMs: EXTENSION_TIMEOUT_MS,
     onListening: () => console.error(extensionInstructions(directory)),
@@ -619,7 +636,7 @@ async function connectExtension(dependencies) {
 
 // LaunchServices -g keeps a fresh Chrome behind the user's application.
 // A private symlink keeps paths out of the script and preserves browser argv.
-async function launchWindow(options, passive, dependencies) {
+async function launchWindow(options, dependencies) {
   const launch = dependencies.launchRealBrowser ?? launchRealBrowser;
   if (options.restrictions) {
     options.restrictions = options.restrictions.filter(
@@ -627,7 +644,6 @@ async function launchWindow(options, passive, dependencies) {
     );
   }
   if (
-    !passive ||
     options.headless ||
     process.platform !== "darwin" ||
     dependencies.launchRealBrowser
@@ -652,4 +668,45 @@ async function launchWindow(options, passive, dependencies) {
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
+}
+
+// SafariDriver accepts a real first navigation. Avoid the generic adapter's
+// unconditional driver.get("about:blank") before handing the session back.
+async function launchSafari({ browser, driverPath }) {
+  const { default: safari } = await import("selenium-webdriver/safari.js");
+  const { By, Builder } = await import("selenium-webdriver");
+  const preview =
+    browser === "safari-tp" || browser === "safari-technology-preview";
+  const builder = new Builder()
+    .forBrowser("safari")
+    .setSafariOptions(new safari.Options().setTechnologyPreview(preview));
+  const service = driverPath
+    ? new safari.ServiceBuilder(driverPath).build()
+    : null;
+  let driver;
+  try {
+    if (service) {
+      builder.usingServer(await service.start());
+    }
+    driver = await builder.build();
+  } catch (error) {
+    await service?.kill();
+    throw error;
+  }
+  return {
+    page: {
+      goto: (url) => driver.get(url),
+      evaluate: (script) =>
+        driver.executeScript("return (0,eval)(arguments[0])", script),
+      click: async (selector) =>
+        (await driver.findElement(By.css(selector))).click(),
+    },
+    close: async () => {
+      try {
+        await driver.quit();
+      } finally {
+        await service?.kill();
+      }
+    },
+  };
 }

@@ -68,7 +68,7 @@ export async function configureNuget(session) {
   session.options.domains = signInDomains("nuget", route);
   session.options.signInRoute = route;
   const script = (create = false) =>
-    `(${nugetPage.toString()})(${JSON.stringify(expected)},${create})`;
+    `(${nugetPage.toString()})(${JSON.stringify(expected)},${create},${JSON.stringify(session.options.microsoftAccount ?? process.env.PRM_MICROSOFT_ACCOUNT ?? "")})`;
   const inspect = async (refresh = false) => {
     const page = await session.visiblePage();
     await page.goto(URL, { refresh });
@@ -102,6 +102,12 @@ export async function configureNuget(session) {
           session,
           async () => {
             const state = await page.evaluate(script());
+            if (state.persistence && !session.persistenceAnnounced) {
+              session.persistenceAnnounced = true;
+              (session.options.log ?? console.error)(
+                "Choose No to avoid extending Microsoft sign-in.",
+              );
+            }
             if (state.mfa && !announced) {
               announced = true;
               (session.options.log ?? console.error)(

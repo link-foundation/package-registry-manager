@@ -794,6 +794,15 @@ export async function fillPublisherForm(
   }
   if (submit) {
     if (session.plan.registry === "pypi") {
+      const existing = await page
+        .evaluate(
+          publisherConfirmationScript(session.plan.trusted_publisher, pending),
+        )
+        .catch(() => null);
+      if (existing?.confirmed) {
+        session.conditions.delete("trust-missing");
+        return;
+      }
       await page.evaluate(
         "document.documentElement.setAttribute('data-prm-submitting','1')",
       );

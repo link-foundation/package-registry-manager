@@ -88,7 +88,7 @@ export async function verifyNamespace(session, step) {
         ) {
           break;
         }
-      } else if (!origin || typeof origin !== "string") {
+      } else if (typeof origin !== "string") {
         break;
       }
       await new Promise((resolve) =>

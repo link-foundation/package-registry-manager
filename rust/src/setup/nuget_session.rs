@@ -12,7 +12,8 @@ fn script(expected: &Value, create: bool) -> String {
         .split_once("export default ")
         .expect("page function")
         .1;
-    format!("({source})({expected},{create})")
+    let selected = json!(std::env::var("PRM_MICROSOFT_ACCOUNT").unwrap_or_default());
+    format!("({source})({expected},{create},{selected})")
 }
 
 #[allow(clippy::future_not_send)]

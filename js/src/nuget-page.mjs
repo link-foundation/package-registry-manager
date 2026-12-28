@@ -1,6 +1,10 @@
-/* global document */
+/* global document,Event */
 /** Runs in the official NuGet Gallery page; never reads API keys or cookies. */
-export default function nugetPage(expected, create = false) {
+export default function nugetPage(
+  expected,
+  create = false,
+  selectedAccount = "",
+) {
   if (
     globalThis.location &&
     globalThis.location.origin !== "https://www.nuget.org"
@@ -43,6 +47,49 @@ export default function nugetPage(expected, create = false) {
       )
     ) {
       return { ...pending, mfa: true };
+    }
+    if (/stay signed in/i.test(message)) {
+      return { ...pending, persistence: true };
+    }
+    if (selectedAccount && !create && status === 200) {
+      const tiles = [
+        ...document.querySelectorAll(
+          "[data-test-id=accountTile], [role=option]",
+        ),
+      ].filter(
+        (tile) =>
+          tile.getClientRects().length &&
+          tile.innerText
+            .split(/\s+/)
+            .some(
+              (word) => word.toLowerCase() === selectedAccount.toLowerCase(),
+            ),
+      );
+      if (tiles.length === 1 && !tiles[0].hasAttribute("data-prm-selected")) {
+        tiles[0].setAttribute("data-prm-selected", "1");
+        tiles[0].click();
+      } else if (!tiles.length) {
+        const input = document.querySelector("input[name=loginfmt]");
+        const next = document.querySelector(
+          "input[type=submit],button[type=submit]",
+        );
+        if (
+          input?.getClientRects().length &&
+          !input.value &&
+          next?.getClientRects().length &&
+          !next.disabled &&
+          /^next$/i.test(next.innerText || next.value) &&
+          !document.querySelector(
+            'input[type=password],input[autocomplete="one-time-code"]',
+          ) &&
+          !input.hasAttribute("data-prm-selected")
+        ) {
+          input.setAttribute("data-prm-selected", "1");
+          input.value = selectedAccount;
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+          next.click();
+        }
+      }
     }
     return pending;
   }

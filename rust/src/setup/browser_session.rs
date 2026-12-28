@@ -28,11 +28,16 @@ impl Session<'_> {
         let page = self.automated().await?;
         let mut focused = false;
         let mut mfa = false;
+        let mut persistence = false;
         loop {
             let paused = lock.wait(page.focus()).await;
             deadline += paused;
             login.pause(paused);
             let state = page.evaluate(script).await?;
+            if state["persistence"] == true && !persistence {
+                persistence = true;
+                eprintln!("Choose No to avoid extending Microsoft sign-in.");
+            }
             if state["mfa"] == true && !mfa {
                 mfa = true;
                 eprintln!("Complete verification in the browser. Do not send codes to the CLI.");

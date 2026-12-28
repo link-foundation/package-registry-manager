@@ -287,7 +287,26 @@ impl AttachedBrowser {
     }
 
     pub(super) async fn close_owned(&mut self) {
-        for (_, id) in std::mem::take(&mut self.owned) {
+        for (start, id) in std::mem::take(&mut self.owned) {
+            if let Ok(page) = self.browser.get_page(id.clone()).await {
+                if let Ok(Some(current)) = page.url().await {
+                    if current.starts_with("https://")
+                        && !same_origin(&current, &start)
+                        && ![
+                            "https://identity.sonatype.com/",
+                            "https://github.com/",
+                            "https://login.live.com/",
+                            "https://login.microsoft.com/",
+                            "https://login.microsoftonline.com/",
+                        ]
+                        .iter()
+                        .any(|origin| current.starts_with(origin))
+                    {
+                        let _ = std::fs::remove_file(self.record(&id));
+                        continue;
+                    }
+                }
+            }
             if self
                 .browser
                 .execute(CloseTargetParams::new(id.clone()))

@@ -39,6 +39,14 @@ fn install_fake_tools(node: &Path, state: &Path) -> PathBuf {
     let script = fs::read_to_string(fixtures.join("fake-tools/fake-tool.cjs")).expect("fake tool");
     let bin = state.join("bin");
     fs::create_dir_all(&bin).expect("create fake bin");
+    // Pin the prerequisite probe but run isolated bin checks with real Node.
+    let wrapper = bin.join("node");
+    fs::write(&wrapper, format!(
+        "#!{}\n{}", node.display(),
+        r#"if (process.argv[2] === '--version') console.log('v20.19.4');
+else process.exit(require('node:child_process').spawnSync(process.execPath, process.argv.slice(2), {stdio:'inherit'}).status ?? 1);"#
+    )).expect("write Node wrapper");
+    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).expect("chmod Node wrapper");
     for tool in [
         "npm",
         "npx",

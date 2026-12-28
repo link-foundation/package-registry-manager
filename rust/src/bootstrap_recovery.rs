@@ -99,7 +99,7 @@ mod first_publication {
         let log = "Publish git-hosting-sync manually once, then configure npm trusted publishing for test.yml";
         let names = |name, workflow| super::bootstrap_for(log, Some((name, workflow)));
         assert_eq!(names("git-hosting-sync", "test.yml"), ["git-hosting-sync"]);
-        assert!(names("git-hosting-sync", "other.yml").is_empty());
-        assert!(names("other", "test.yml").is_empty());
+        assert_eq!(names("git-hosting-sync", "other.yml"), Vec::<String>::new());
+        assert_eq!(names("other", "test.yml"), Vec::<String>::new());
     }
 }

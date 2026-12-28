@@ -175,6 +175,14 @@ test("Microsoft rejection is distinct from MFA, lookalikes and throttling", () =
 test("private chooser supports arbitrary numbers and fails closed on unavailable state", async (t) => {
   const root = await mkdtemp(path.join(tmpdir(), "prm-state-"));
   t.after(() => rm(root, { recursive: true, force: true }));
+  const original = process.env.PRM_STATE_DIR;
+  t.after(() => {
+    if (original === undefined) {
+      delete process.env.PRM_STATE_DIR;
+    } else {
+      process.env.PRM_STATE_DIR = original;
+    }
+  });
   process.env.PRM_STATE_DIR = root;
   const choose = (n) =>
     selectAccount(
@@ -239,4 +247,54 @@ test("both CLIs use the same evidence and browser scripts", async () => {
       ),
     );
   }
+});
+test("native references exclude cross-device actions and respect cancellation and stale selections", async () => {
+  const { resumeNativeAccount } =
+    await import("../src/native-capabilities.mjs");
+  const accounts = [
+    { reference: "qr", eligible: true, method: "cross-device" },
+  ];
+  let complete = false;
+  const provider = {
+    accounts: () => ({ complete, accounts }),
+    resume: (_, ref) => ref === "approved",
+  };
+  const resume = (signal) =>
+    resumeNativeAccount(provider, "https://login.live.com", "nuget", signal);
+  assert.equal(await resume(), "unknown");
+  complete = true;
+  assert.equal(await resume(), "absent");
+  accounts.push({ reference: "approved", eligible: true });
+  assert.equal(await resume(), "selected");
+  await assert.rejects(resume(AbortSignal.abort()), /abort/i);
+  accounts[1].reference = "expired";
+  await assert.rejects(resume(), /stale/);
+});
+test("Microsoft resumes only a unique approved identity on an interactive page", () => {
+  let clicks = 0;
+  const tile = {
+    innerText: "selected@example.test",
+    getClientRects: () => [{}],
+    hasAttribute: () => false,
+    setAttribute: () => {},
+    click: () => clicks++,
+  };
+  function read(tiles, status = 200, innerText = "Pick an account") {
+    runInNewContext(`(${nugetPage})({},false,"selected@example.test")`, {
+      location: { origin: "https://login.microsoftonline.com" },
+      document: {
+        body: { innerText },
+        querySelectorAll: () => tiles,
+        querySelector: () => null,
+      },
+      performance: { getEntriesByType: () => [{ responseStatus: status }] },
+    });
+  }
+  read([tile, tile]);
+  read([tile], 503);
+  read([tile], 200, "Approve sign-in request");
+  read([tile], 200, "Stay signed in?");
+  assert.equal(clicks, 0);
+  read([{ ...tile, innerText: "other@example.test" }, tile]);
+  assert.equal(clicks, 1);
 });

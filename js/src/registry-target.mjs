@@ -44,12 +44,14 @@ export async function reapTargets(context, profile) {
   }
 }
 
-export async function registryTarget(context, url, profile) {
+export async function registryTarget(context, url, profile, browser) {
   const source = context.pages().find((tab) => !tab.isClosed?.());
-  if (!source || !context.newCDPSession) {
+  if ((!source && !browser) || !context.newCDPSession) {
     throw new Error("Background browser targets are unavailable");
   }
-  const client = await context.newCDPSession(source);
+  const client = source
+    ? await context.newCDPSession(source)
+    : await browser.newBrowserCDPSession();
   let targetId, record;
   const forget = async () => {
     if (record) {
@@ -57,7 +59,9 @@ export async function registryTarget(context, url, profile) {
     }
   };
   try {
-    const { targetInfo } = await client.send("Target.getTargetInfo");
+    const targetInfo = source
+      ? (await client.send("Target.getTargetInfo")).targetInfo
+      : {};
     ({ targetId } = await client.send("Target.createTarget", {
       url,
       background: true,
@@ -104,7 +108,10 @@ export async function registryTarget(context, url, profile) {
       throw new Error("Browser target was not attached");
     }
     await page.waitForLoadState?.("domcontentloaded", { timeout: 10000 });
-    if (page.url().startsWith("chrome-error:")) {
+    if (
+      page.url().startsWith("chrome-error:") &&
+      new URL(url).origin !== "https://central.sonatype.com"
+    ) {
       throw new Error("Registry navigation failed");
     }
     page.once?.("close", forget);
@@ -119,5 +126,30 @@ export async function registryTarget(context, url, profile) {
     throw error;
   } finally {
     await client.detach();
+  }
+}
+
+// Browser Commander's generic connector creates a blank page for empty contexts.
+// Connect directly so even the first target has a destination and an owner.
+export async function attachRegistryBrowser({ wsEndpoint, destination }) {
+  const { chromium } = await import("playwright");
+  const browser = await chromium.connectOverCDP(wsEndpoint, { timeout: 10000 });
+  const detach = () => browser.close();
+  try {
+    const context = browser.contexts()[0];
+    const existing = context.pages()[0];
+    if (existing) {
+      return { page: existing, detach };
+    }
+    const created = await registryTarget(
+      context,
+      destination,
+      undefined,
+      browser,
+    );
+    return { ...created, created: true, detach };
+  } catch {
+    await detach().catch(() => {});
+    throw new Error("Could not attach registry browser");
   }
 }
