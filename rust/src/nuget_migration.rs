@@ -458,3 +458,29 @@ fn captured_push(step: &[String], index: usize) -> Result<Vec<String>> {
     result.extend(step.iter().map(|l| l.replace(key, &replacement)));
     Ok(result)
 }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn preserves_guarded_capture_and_refuses_unknown_shell() {
+        let mut step = [
+            "- name: Upload",
+            "  if: steps.check.outputs.should_publish == 'true'",
+            "  env:",
+            "    NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}",
+            "  run: |",
+            r#"    if ! OUT=$(dotnet nuget push packages/*.nupkg --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate 2>&1); then"#,
+            r#"      echo "$OUT""#,
+            "      exit 1",
+            "    fi",
+        ].map(str::to_owned).to_vec();
+        let result = super::captured_push(&step, 1).unwrap().join("\n");
+        assert!(result.contains("outputs.NUGET_API_KEY || secrets.NUGET_API_KEY"));
+        assert!(
+            result.contains("(steps.check.outputs.should_publish == 'true') && vars.NUGET_USER")
+        );
+        assert!(result.contains(&step[5]));
+        step.push("    eval arbitrary".into());
+        assert!(super::captured_push(&step, 1).is_err());
+    }
+}

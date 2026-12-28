@@ -51,11 +51,27 @@ export function githubServices(options = {}) {
     repos: createRepoManager(context),
     runs: {
       ...createRunManager(context),
-      jobs: (slug, id) =>
-        githubPages(
+      async jobs(target, id, { attempt, cache } = {}) {
+        const slug =
+          typeof target === "string"
+            ? target
+            : `${target.owner}/${target.name}`;
+        if (
+          !/^[\w.-]+\/[\w.-]+$/.test(slug) ||
+          !Number.isSafeInteger(id) ||
+          id <= 0 ||
+          (attempt !== undefined &&
+            (!Number.isSafeInteger(attempt) || attempt <= 0))
+        ) {
+          throw new Error("Invalid repository, run or attempt");
+        }
+        return githubPages(
           (path) => rest.request(path),
-          `/repos/${slug}/actions/runs/${id}/jobs`,
-        ),
+          `/repos/${slug}/actions/runs/${id}${attempt ? `/attempts/${attempt}` : ""}/jobs`,
+          "jobs",
+          cache,
+        );
+      },
     },
     health: createSecretHealth(context),
     variables: (scope) => createVariableManager({ ...context, scope }),

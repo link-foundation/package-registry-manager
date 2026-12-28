@@ -110,7 +110,10 @@ export async function activateSignInStrategy(
     state.strategy = undefined;
   }
   const strategy =
-    snapshot.passkey && !snapshot.unavailable && !state.clickFailed
+    snapshot.passkey &&
+    !state.skipPasskey &&
+    !snapshot.unavailable &&
+    !state.clickFailed
       ? "passkey"
       : microsoft && snapshot.microsoft
         ? "microsoft"

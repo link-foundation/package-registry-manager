@@ -298,3 +298,61 @@ test("Microsoft resumes only a unique approved identity on an interactive page",
   read([{ ...tile, innerText: "other@example.test" }, tile]);
   assert.equal(clicks, 1);
 });
+test("gh-manager adapter preserves job attempt and scoped page cache", async () => {
+  const { githubServices } = await import("../src/github.mjs");
+  const cache = new Map(),
+    requests = [];
+  const github = githubServices({
+    token: "mock",
+    rest: {
+      request: async (path) => {
+        requests.push(path);
+        return { jobs: [{ id: 1 }], total_count: 1 };
+      },
+    },
+  });
+  for (let i = 0; i < 2; i++) {
+    assert.equal(
+      (
+        await github.runs.jobs({ owner: "org", name: "repo" }, 42, {
+          attempt: 3,
+          cache,
+        })
+      ).length,
+      1,
+    );
+  }
+  assert.deepEqual(requests, [
+    "/repos/org/repo/actions/runs/42/attempts/3/jobs?per_page=100",
+  ]);
+});
+test("extension borrows exact settings target and never closes or focuses it", async (t) => {
+  const { connectAutomation } = await import("../src/automation.mjs");
+  const extensionDirectory = await mkdtemp(
+    path.join(tmpdir(), "prm-extension-"),
+  );
+  t.after(() => rm(extensionDirectory, { force: true, recursive: true }));
+  const url = "https://central.sonatype.com/publishing/namespaces";
+  const relay = {
+    tabs: () => [{ tabId: 7, url }],
+    newTab: assert.fail,
+    close: () => {},
+    session: (id) => {
+      assert.equal(id, 7);
+      return { send: assert.fail, detach: async () => {} };
+    },
+  };
+  for (const passive of [true, false]) {
+    const page = await connectAutomation(
+      { browser: { attach: { mode: "extension" } }, passive },
+      { extensionDirectory, attachViaExtension: () => relay },
+    );
+    await page.goto(url);
+    assert.equal(page.url(), url);
+    await page.close();
+  }
+  assert.match(
+    await readFile(path.join(extensionDirectory, "relay-handler.js"), "utf8"),
+    /active: false/,
+  );
+});

@@ -16,11 +16,24 @@ impl Session<'_> {
         message: &str,
         route: Option<&str>,
     ) -> Result<serde_json::Value> {
+        self.observe_page(script, ready, message, route, false)
+            .await
+    }
+
+    pub(super) async fn observe_page(
+        &mut self,
+        script: &str,
+        ready: impl Fn(&serde_json::Value) -> bool,
+        message: &str,
+        route: Option<&str>,
+        alternate: bool,
+    ) -> Result<serde_json::Value> {
         let mut lock = crate::session_lock::ConsoleLock::default();
         let mut login = crate::sign_in_strategy::SignIn::new(
             self.options.verbose,
             &self.options.browser_options.channel,
         );
+        login.skip_passkey = alternate;
         let registry = self.plan.registry;
         let interval = self.options.poll_interval;
         let mut deadline = tokio::time::Instant::now() + self.options.wait_timeout;
@@ -61,7 +74,9 @@ impl Session<'_> {
                 }
                 focused = true;
             }
-            if let Some(route) = route.filter(|_| state["mfa"] != true) {
+            if let Some(route) =
+                route.filter(|_| state["mfa"] != true && state["persistence"] != true)
+            {
                 login.advance(page, registry, route).await;
                 if login.cancelled {
                     bail!("Sign-in cancelled");

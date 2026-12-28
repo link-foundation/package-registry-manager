@@ -14,7 +14,7 @@ impl PublisherPage for Fixture<'_> {
         if !script.contains("DOMParser") {
             return self.0.evaluate(script).await;
         }
-        self.0.evaluate(&format!(r#"((location,fetch)=>({script}))({{origin:'https://pypi.org',pathname:'{}'}},async url=>({{ok:true,url,text:()=>document.documentElement.outerHTML}}))"#,self.1)).await
+        self.0.evaluate(&format!(r"((location,fetch)=>({script}))({{origin:'https://pypi.org',pathname:'{}'}},async url=>({{ok:true,url,text:()=>document.documentElement.outerHTML}}))",self.1)).await
     }
 }
 
@@ -60,6 +60,12 @@ async fn browser_publisher_forms_fill_submit_and_verify_github_identity() -> Res
                 .await?,
             ""
         );
+        page.evaluate("document.querySelector('#publishers small b:last-of-type').nextSibling.textContent='production'").await?;
+        let pending=Fixture(&page,"/manage/account/publishing/");
+        assert_eq!(pending.evaluate(&confirmation_script(&config,true)?).await?["confirmed"],false);
+        config.environment=Some("production".into());
+        assert_eq!(pending.evaluate(&confirmation_script(&config,true)?).await?["confirmed"],true);
+        config.environment=None;
         config.organization = "wrong-owner".into();
         assert_eq!(
             Fixture(&page,"/manage/account/publishing/").evaluate(&confirmation_script(&config, true)?).await?["confirmed"],
@@ -75,6 +81,8 @@ async fn browser_publisher_forms_fill_submit_and_verify_github_identity() -> Res
         wait_for_form(&page, &config, false, Duration::from_millis(10), Duration::from_secs(5)).await?;
         submit_form(&Fixture(&page,"/manage/project/prm-example/settings/publishing/"), &config, true, false, Duration::from_millis(10), Duration::from_secs(5)).await?;
         assert_eq!(page.evaluate("document.querySelector('#publishers td').textContent").await?, "GitHub");
+        config.environment=Some("production".into());
+        assert_eq!(Fixture(&page,"/manage/project/prm-example/settings/publishing/").evaluate(&confirmation_script(&config,false)?).await?["confirmed"],false);
         anyhow::Ok(())
     }
     .await;

@@ -133,7 +133,7 @@ export async function configureNuget(session) {
         (session.options.log ?? console.error)(
           "Sign-in rejected. Checking NuGet once. Choose a different method if prompted.",
         );
-        session.signInState = {};
+        session.signInState = { signInStrategy: { skipPasskey: true } };
         snapshot = await inspect(true);
         if (snapshot.username || snapshot.error) {
           break;

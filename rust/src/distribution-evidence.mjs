@@ -139,11 +139,20 @@ export async function distributionEvidence(
     for (const job of release.jobs ?? []) {
       if (
         !job.id ||
-        !names.some((n) =>
-          job.name
-            ?.split(" / ")
-            .some((part) => part === n || part.startsWith(`${n} (`)),
-        )
+        !names.some((n) => {
+          const actual = job.name?.toLowerCase().split(" / ");
+          const expected = n.toLowerCase().split(" / ");
+          if (
+            !actual ||
+            (expected.length > 1 && actual.length !== expected.length)
+          ) {
+            return false;
+          }
+          return expected.every((part, i) => {
+            const label = actual.at(i - expected.length);
+            return label === part || label?.startsWith(`${part} (`);
+          });
+        })
       ) {
         continue;
       }
@@ -183,6 +192,7 @@ export async function distributionEvidence(
       if (!method) {
         continue;
       }
+      item.release_evidence ??= {};
       (item.release_evidence.authentication ??= []).push({
         job: job.id,
         method,

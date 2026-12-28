@@ -654,9 +654,18 @@ export async function fillPublisherForm(
           );
         }
         rejected = code.rejected;
+        if (Date.now() >= deadline) {
+          throw new Error("Timed out waiting for PyPI verification");
+        }
+        await new Promise((resolve) =>
+          setTimeout(resolve, session.options.pollIntervalMs ?? 500),
+        );
+        continue;
       } else if (
         codeAnnounced &&
-        /^https:\/\/pypi\.org\/(?:account\/|$)/.test(page.url?.() ?? "") &&
+        /^https:\/\/pypi\.org\/(?:account\/)?(?:[?#]|$)/.test(
+          page.url?.() ?? "",
+        ) &&
         !page.url().includes("two-factor")
       ) {
         codeAnnounced = false;

@@ -66,6 +66,7 @@ pub struct SignIn {
     focused: bool,
     logged: Vec<Strategy>,
     pub(crate) cancelled: bool,
+    pub(crate) skip_passkey: bool,
 }
 
 impl SignIn {
@@ -138,7 +139,7 @@ impl SignIn {
             if strategy == Strategy::Github && state.form {
                 return None;
             }
-            if strategy == Strategy::Passkey && state.unavailable {
+            if strategy == Strategy::Passkey && (state.unavailable || self.skip_passkey) {
                 continue;
             }
             if candidate.as_deref() == Some(strategy.selector()) {

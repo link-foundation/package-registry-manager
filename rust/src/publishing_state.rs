@@ -313,6 +313,16 @@ mod tests {
 
     #[test]
     fn script_and_grouped_publishing_policies() {
+        let action = "- uses: pypa/gh-action-pypi-publish@release/v1";
+        assert_eq!(policy(action, Registry::PyPi, true), "oidc-only");
+        assert_eq!(
+            policy(
+                &format!("{action}\n  password: ${{{{ secrets.PYPI_API_TOKEN }}}}"),
+                Registry::PyPi,
+                true
+            ),
+            "token-if-nonempty-otherwise-oidc"
+        );
         assert_eq!(
             policy("- run: bun scripts/publish-to-npm.mjs", Registry::Npm, true),
             "oidc-only"

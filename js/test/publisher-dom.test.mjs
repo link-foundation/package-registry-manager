@@ -86,6 +86,34 @@ test(
         "GitHub",
       );
       assert.ok(!session.conditions.has("trust-missing"));
+      const isPending = (await page.locator("#project_name").count()) > 0;
+      const check = async (fields) =>
+        (
+          await page.evaluate(
+            publisherConfirmationScript({ ...config, ...fields }, isPending),
+          )
+        ).confirmed;
+      assert.equal(await check({ environment: "production" }), false);
+      await page
+        .locator("#publishers small b")
+        .last()
+        .evaluate((b) => {
+          b.nextSibling.textContent = "production";
+        });
+      assert.equal(await check({ environment: "" }), false);
+      assert.equal(
+        await check({ environment: "release.yml", workflow: "production" }),
+        false,
+      );
+      assert.equal(await check({ environment: "production" }), true);
+      await page
+        .locator("#publishers small b")
+        .last()
+        .evaluate((b) => {
+          b.nextSibling.textContent = "(Any)";
+        });
+      await session.prefill();
+      assert.equal(await page.locator("#publishers tr").count(), 1);
     } finally {
       await browser.close();
     }
@@ -145,6 +173,34 @@ test(
       assert.equal(await page.locator("#google_project").inputValue(), "");
       assert.equal(await page.locator("#publishers tr").count(), 1);
       assert.ok(!session.conditions.has("trust-missing"));
+      const isPending = (await page.locator("#project_name").count()) > 0;
+      const check = async (fields) =>
+        (
+          await page.evaluate(
+            publisherConfirmationScript({ ...config, ...fields }, isPending),
+          )
+        ).confirmed;
+      assert.equal(await check({ environment: "production" }), false);
+      await page
+        .locator("#publishers small b")
+        .last()
+        .evaluate((b) => {
+          b.nextSibling.textContent = "production";
+        });
+      assert.equal(await check({ environment: "" }), false);
+      assert.equal(
+        await check({ environment: "release.yml", workflow: "production" }),
+        false,
+      );
+      assert.equal(await check({ environment: "production" }), true);
+      await page
+        .locator("#publishers small b")
+        .last()
+        .evaluate((b) => {
+          b.nextSibling.textContent = "(Any)";
+        });
+      await session.prefill();
+      assert.equal(await page.locator("#publishers tr").count(), 1);
       assert.equal(
         (
           await page.evaluate(

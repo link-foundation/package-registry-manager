@@ -172,6 +172,7 @@ pub enum Automation {
     Extension {
         relay: ExtensionRelay,
         session: Option<RelaySession>,
+        borrowed: bool,
     },
 }
 
@@ -360,10 +361,25 @@ impl Automation {
             page.goto(url).await?;
             return Ok(());
         }
-        let Self::Extension { relay, session } = self else {
+        let Self::Extension {
+            relay,
+            session,
+            borrowed,
+        } = self
+        else {
             unreachable!("only the extension has no launched browser")
         };
         let tabs = relay.tabs().await?;
+        if *borrowed
+            && !tabs
+                .iter()
+                .any(|t| t.url == url && session.as_ref().is_some_and(|s| s.tab_id() == t.tab_id))
+        {
+            if let Some(old) = session.take() {
+                let _ = old.detach().await;
+            }
+            *borrowed = false;
+        }
         if let Some(active) = session
             .as_ref()
             .filter(|s| tabs.iter().any(|t| t.tab_id == s.tab_id()))
@@ -381,7 +397,15 @@ impl Automation {
                 "Extension navigation failed"
             );
         } else {
-            let tab = relay.new_tab(Some(url)).await?;
+            let existing = tabs.iter().find(|t| {
+                !refresh && !url.contains(['?', '#']) && !url.contains("npmjs.com/") && t.url == url
+            });
+            *borrowed = existing.is_some();
+            let tab = if let Some(tab) = existing {
+                tab.tab_id
+            } else {
+                relay.new_tab(Some(url)).await?
+            };
             *session = Some(relay.session(tab).await?);
         }
         Ok(())
@@ -508,9 +532,15 @@ impl Automation {
     /// Detaches from the user's browser or closes the launched one.
     pub async fn close(self) {
         match self {
-            Self::Extension { mut relay, session } => {
+            Self::Extension {
+                mut relay,
+                session,
+                borrowed,
+            } => {
                 if let Some(session) = session {
-                    let _ = session.send("Page.close", json!({})).await;
+                    if !borrowed {
+                        let _ = session.send("Page.close", json!({})).await;
+                    }
                     let _ = session.detach().await;
                 }
                 relay.close().await;
@@ -552,5 +582,6 @@ async fn connect_extension() -> Result<Automation> {
     Ok(Automation::Extension {
         relay,
         session: None,
+        borrowed: false,
     })
 }

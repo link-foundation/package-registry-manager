@@ -151,6 +151,23 @@ async function ensureCentralPair(session, step) {
       stop: true,
     };
   }
+  if (
+    present.length &&
+    process.env.PRM_REPLACE_CENTRAL_PAIR === slug &&
+    !session.stepResults?.some(
+      (result) =>
+        result.step === "verify-namespace" &&
+        result.status === "verified" &&
+        result.account,
+    )
+  ) {
+    return {
+      status: "unverified",
+      reason:
+        "Verify the signed-in Central account and namespace before replacing the pair",
+      stop: true,
+    };
+  }
   const replaces = present.length
     ? ` A Central token is a matched pair, so ${present.join(" + ")} is replaced too.`
     : "";

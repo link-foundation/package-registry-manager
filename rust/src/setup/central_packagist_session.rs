@@ -105,6 +105,18 @@ impl Session<'_> {
                 url,
             } => (slug, names, present, missing, url),
         };
+        if !present.is_empty()
+            && std::env::var("PRM_REPLACE_CENTRAL_PAIR").as_deref() == Ok(slug.as_str())
+            && !self.step_results.iter().any(|s| {
+                s["step"] == "verify-namespace"
+                    && s["status"] == "verified"
+                    && s["account"].is_string()
+            })
+        {
+            return Ok(
+                json!({"status":"unverified","reason":"Verify the signed-in Central account and namespace before replacing the pair","stop":true}),
+            );
+        }
         let replaces = if present.is_empty() {
             String::new()
         } else {

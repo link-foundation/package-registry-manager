@@ -438,10 +438,14 @@ export async function connectAutomation(
         !refresh &&
         selected === origin &&
         (owned.has(page) || !endpoint) &&
-        origin === "https://www.nuget.org" &&
-        /^https:\/\/(?:login\.live\.com|login\.microsoft\.com|login\.microsoftonline\.com|github\.com)\//.test(
-          page.url(),
-        )
+        ((origin === "https://central.sonatype.com" &&
+          /^(?:chrome-error:|https:\/\/(?:identity\.sonatype\.com|github\.com)\/)/.test(
+            page.url(),
+          )) ||
+          (origin === "https://www.nuget.org" &&
+            /^https:\/\/(?:login\.live\.com|login\.microsoft\.com|login\.microsoftonline\.com|github\.com)\//.test(
+              page.url(),
+            )))
       ) {
         return;
       }
@@ -520,7 +524,8 @@ export async function connectAutomation(
 }
 
 async function connectExtension(dependencies) {
-  const directory = relayExtensionDirectory();
+  const directory =
+    dependencies.extensionDirectory ?? relayExtensionDirectory();
   await cp(EXTENSION_DIRECTORY, directory, { recursive: true });
   const handler = path.join(directory, "relay-handler.js");
   const source = await readFile(handler, "utf8");
@@ -541,17 +546,21 @@ async function connectExtension(dependencies) {
   });
   let session = null;
   let currentUrl = "",
-    ownedId;
+    ownedId,
+    borrowed = false;
   const api = {
-    async goto(url) {
+    async goto(url, { refresh = false } = {}) {
       if (/^about:blank/i.test(url)) {
         throw new Error("A real destination is required");
       }
       const tabs = await relay.tabs();
       const current = tabs.find((t) => t.tabId === ownedId);
       currentUrl = current?.url ?? "";
-      if (currentUrl === url && session) {
+      if (!refresh && currentUrl === url && session) {
         return;
+      }
+      if (borrowed && currentUrl !== url) {
+        await api.closePage();
       }
       if (!current) {
         session = null;
@@ -564,7 +573,14 @@ async function connectExtension(dependencies) {
             throw new Error();
           }
         } else {
-          ownedId = (await relay.newTab(url)).tabId;
+          const existing =
+            !refresh &&
+            !url.includes("?") &&
+            !url.includes("#") &&
+            !url.includes("npmjs.com/") &&
+            tabs.find((t) => t.url === url);
+          borrowed = Boolean(existing);
+          ownedId = existing ? existing.tabId : (await relay.newTab(url)).tabId;
           session = await relay.session(ownedId);
         }
         currentUrl =
@@ -623,7 +639,10 @@ async function connectExtension(dependencies) {
       ownedId = undefined;
       session = null;
       currentUrl = "";
-      await tab?.send("Page.close").catch(() => {});
+      if (!borrowed) {
+        await tab?.send("Page.close").catch(() => {});
+      }
+      borrowed = false;
       await tab?.detach().catch(() => {});
     },
     async close() {

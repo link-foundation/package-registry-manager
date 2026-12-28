@@ -43,8 +43,8 @@ fn install_fake_tools(node: &Path, state: &Path) -> PathBuf {
     let wrapper = bin.join("node");
     fs::write(&wrapper, format!(
         "#!{}\n{}", node.display(),
-        r#"if (process.argv[2] === '--version') console.log('v20.19.4');
-else process.exit(require('node:child_process').spawnSync(process.execPath, process.argv.slice(2), {stdio:'inherit'}).status ?? 1);"#
+        r"if (process.argv[2] === '--version') console.log('v20.19.4');
+else process.exit(require('node:child_process').spawnSync(process.execPath, process.argv.slice(2), {stdio:'inherit'}).status ?? 1);"
     )).expect("write Node wrapper");
     fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).expect("chmod Node wrapper");
     for tool in [

@@ -123,7 +123,7 @@ impl Session<'_> {
                 .unwrap_or(if suggest { "auto" } else { "work" });
             for attempt in 0..2 {
                 snapshot = self
-                    .wait_for_page(
+                    .observe_page(
                         &script(&expected, false),
                         |s| {
                             !s["error"].is_null()
@@ -134,6 +134,7 @@ impl Session<'_> {
                         },
                         "Complete NuGet sign-in in the browser.",
                         Some(route),
+                        attempt > 0,
                     )
                     .await?;
                 if snapshot["rejected"] != true || attempt == 1 {
