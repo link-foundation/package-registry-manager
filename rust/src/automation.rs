@@ -256,6 +256,9 @@ impl Automation {
         let start = domains.first().map_or_else(
             || browser_cdp::DEFAULT_START.to_owned(),
             |domain| match *domain {
+                "nuget.org" | "www.nuget.org" => {
+                    "https://www.nuget.org/account/TrustedPublishing".to_owned()
+                }
                 "npmjs.com" => "https://www.npmjs.com/".to_owned(),
                 _ => format!("https://{domain}/"),
             },
@@ -327,11 +330,17 @@ impl Automation {
 
     /// Opens `url`; the extension opens a new tab first, then navigates it.
     pub async fn goto(&mut self, url: &str) -> Result<()> {
+        anyhow::ensure!(
+            !url.to_ascii_lowercase().starts_with("about:blank"),
+            "A real destination is required"
+        );
         if let Self::WebDriver(driver) = self {
             return driver.goto(url).await;
         }
         if let Self::Attached(browser) = self {
-            browser.page.goto(url).await?.wait_for_navigation().await?;
+            if !browser.select_origin(url).await? {
+                browser.page.goto(url).await?.wait_for_navigation().await?;
+            }
             return Ok(());
         }
         if let Some(page) = self.page() {
@@ -469,6 +478,7 @@ impl Automation {
         match self {
             Self::Extension { mut relay, session } => {
                 if let Some(session) = session {
+                    let _ = session.send("Page.close", json!({})).await;
                     let _ = session.detach().await;
                 }
                 relay.close().await;
@@ -480,7 +490,8 @@ impl Automation {
             Self::WebDriver(driver) => {
                 let _ = driver.close().await;
             }
-            Self::Attached(_) | Self::Snapshot(_) => {}
+            Self::Attached(mut browser) => browser.close_owned().await,
+            Self::Snapshot(_) => {}
         }
     }
 }

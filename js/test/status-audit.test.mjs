@@ -727,3 +727,43 @@ for (const attached of [false, true]) {
     }
   });
 }
+
+test("an attachment timeout closes only the returned target ID and startup reaps interrupted targets", async (t) => {
+  const { registryTarget, reapTargets } =
+    await import("../src/registry-target.mjs");
+  const profile = await temporary(t);
+  const id = "A".repeat(32),
+    destination = "https://www.nuget.org/account/TrustedPublishing";
+  const closed = [];
+  const source = { id: "user", close: () => assert.fail("user page") };
+  const context = {
+    pages: () => [source],
+    waitForEvent: async () => {
+      throw new Error("timeout");
+    },
+    newCDPSession: async (tab) => ({
+      send: async (method, params) => {
+        if (method === "Target.getTargetInfo") {
+          return { targetInfo: { targetId: tab.id } };
+        }
+        if (method === "Target.closeTarget") {
+          closed.push(params.targetId);
+          return {};
+        }
+        assert.equal(method, "Target.createTarget");
+        assert.equal(params.url, destination);
+        return { targetId: id };
+      },
+      detach: async () => {},
+    }),
+  };
+  await assert.rejects(
+    registryTarget(context, destination, profile),
+    /timeout/,
+  );
+  assert.deepEqual(closed, [id]);
+  await writeFile(path.join(profile, `.prm-target-2147483647-${id}`), id);
+  context.pages = () => [source, { id, close: async () => closed.push(id) }];
+  await reapTargets(context, profile);
+  assert.deepEqual(closed, [id, id]);
+});

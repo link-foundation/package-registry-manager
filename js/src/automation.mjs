@@ -234,10 +234,14 @@ export async function connectAutomation(
     );
   }
   const options = launchOptions(browser, profile, verbose, domains, headless);
-  const startDomain = domains[0] === "npmjs.com" ? "www.npmjs.com" : domains[0];
+  const startDomain = ["npmjs.com", "nuget.org"].includes(domains[0])
+    ? `www.${domains[0]}`
+    : domains[0];
   options.args = [
     !headless && domains.length
-      ? `https://${startDomain}/`
+      ? startDomain === "www.nuget.org"
+        ? "https://www.nuget.org/account/TrustedPublishing"
+        : `https://${startDomain}/`
       : "chrome://version/",
   ];
   let endpoint;
@@ -308,7 +312,7 @@ export async function connectAutomation(
       .find((tab) => !tab.isClosed?.() && tab.url()?.startsWith(`${origin}/`));
     if (existing) {
       page = existing;
-    } else if (passive && endpoint && !owned.has(page)) {
+    } else if (passive && endpoint) {
       page = null;
     }
     selected = origin;
@@ -387,7 +391,7 @@ export async function connectAutomation(
       }
       if (
         selected === origin &&
-        owned.has(page) &&
+        (owned.has(page) || !endpoint) &&
         origin === "https://www.nuget.org" &&
         /^https:\/\/(?:login\.live\.com|login\.microsoftonline\.com|github\.com)\//.test(
           page.url(),
@@ -472,6 +476,9 @@ async function connectExtension() {
   let currentUrl = "";
   const api = {
     async goto(url) {
+      if (/^about:blank/i.test(url)) {
+        throw new Error("A real destination is required");
+      }
       currentUrl = url;
       if (session) {
         await session.send("Page.navigate", { url });

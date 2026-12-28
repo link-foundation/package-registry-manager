@@ -145,12 +145,6 @@ fn report_store_error(browser: &str, error: &anyhow::Error, verbose: bool, repor
     {
         *reported = true;
         eprintln!("Safari sign-ins are unreadable: enable Full Disk Access for your terminal app in Privacy & Security, then restart the terminal app and retry.");
-        if let Ok(mut child) = std::process::Command::new("open")
-            .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")
-            .spawn()
-        {
-            let _ = child.wait();
-        }
     } else if verbose {
         eprintln!("could not read {browser} sign-in data: {error:#}");
     }

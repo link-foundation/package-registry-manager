@@ -73,20 +73,33 @@ export async function registryTarget(context, url, profile) {
     const matches = async (tab) =>
       tab !== source &&
       (await target(context, tab).catch(() => null))?.targetId === targetId;
-    // Subscribe before scanning so a concurrently delivered target isn't lost.
-    const pending = context.waitForEvent?.("page", {
-      predicate: matches,
-      timeout: 10000,
+    let listener, timer, page;
+    const pending = new Promise((resolve) => {
+      listener = async (tab) => {
+        if (await matches(tab)) {
+          resolve(tab);
+        }
+      };
+      context.on?.("page", listener);
+      timer = setTimeout(() => resolve(null), 10000);
     });
-    pending?.catch(() => {});
-    let page;
-    for (const tab of context.pages()) {
-      if (await matches(tab)) {
-        page = tab;
-        break;
+    try {
+      for (const tab of context.pages()) {
+        if (await matches(tab)) {
+          page = tab;
+          break;
+        }
       }
+      page ??= context.on
+        ? await pending
+        : await context.waitForEvent?.("page", {
+            predicate: matches,
+            timeout: 10000,
+          });
+    } finally {
+      clearTimeout(timer);
+      context.off?.("page", listener);
     }
-    page ??= await pending;
     if (!page) {
       throw new Error("Browser target was not attached");
     }
