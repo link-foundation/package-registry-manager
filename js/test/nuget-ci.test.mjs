@@ -209,3 +209,36 @@ test("blocked authentication checks the effective variable without reporting the
     );
   }
 });
+
+test("resolve caller and publishing display names without reading unrelated matrix logs", async (t) => {
+  const { mkdtemp, mkdir, writeFile, rm } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const f = fixture();
+  const root = await mkdtemp(join(tmpdir(), "prm-ci-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const dir = join(root, ".github/workflows");
+  await mkdir(dir, { recursive: true });
+  f.session.options.repository = root;
+  const pkg = f.session.plan.package;
+  pkg.workflow_jobs = ["release"];
+  pkg.workflow_callees = ["ci.yml -> release"];
+  await writeFile(
+    join(dir, "ci.yml"),
+    "jobs:\n  release:\n    name: Publish\n",
+  );
+  await verifyNugetRelease(f.session);
+  pkg.workflow_callees = ["ci.yml -> reusable.yml -> upload"];
+  await writeFile(
+    join(dir, "reusable.yml"),
+    "jobs:\n  upload:\n    name: Push ${{ matrix.os }}\n",
+  );
+  f.jobs[0].name = "Publish / Push linux";
+  f.jobs.push({ id: 44, name: "Docs / Push linux", conclusion: "success" });
+  const log = f.session.options.github.runs.jobLog;
+  f.session.options.github.runs.jobLog = async (_, id) => {
+    assert.equal(id, 30);
+    return log();
+  };
+  await verifyNugetRelease(f.session);
+});

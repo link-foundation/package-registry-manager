@@ -39,10 +39,14 @@ export function unmetJobs(jobs, required) {
 }
 
 function relevantJob(job, auth = false) {
-  const pattern = auth
-    ? /publish|push|authenticate|api key authentication|nuget\/login/i
-    : /(?:^| \/ )publish(?:$| \()|publish.*nuget|nuget.*publish|publish package|push(?:to)?nuget|push package|nuget push/i;
-  return [job, ...(job.steps ?? [])].some((step) => pattern.test(step.name));
+  const pattern =
+    /(?:^| \/ )publish(?:$| \()|publish.*nuget|nuget.*publish|publish package|push(?:to)?nuget|push package|nuget push/i;
+  return [job, ...(job.steps ?? [])].some(
+    (step) =>
+      pattern.test(step.name) ||
+      (auth &&
+        /authenticate|api key authentication|nuget\/login/i.test(step.name)),
+  );
 }
 
 /** Fresh main-revision CI, actual method and exact public consumers are separate gates. */
@@ -161,22 +165,32 @@ export async function verifyNugetRelease(session) {
   }
   const jobs = await github.runs.jobs(slug, id);
   const pkg = session.plan.package;
-  let required = requiredJobs(pkg);
+  const required = requiredJobs(pkg);
   if (
     session.options.repository &&
     pkg.workflow_jobs?.length &&
     /^[\w.-]+\.ya?ml$/.test(publisher.workflow)
   ) {
-    const file = path.join(
-      session.options.repository,
-      ".github/workflows",
-      publisher.workflow,
-    );
-    const doc = parse(await readFile(file, "utf8"));
-    required = requiredJobs({
-      ...pkg,
-      workflow_job_names: pkg.workflow_jobs.map((key) => doc.jobs?.[key]?.name),
-    });
+    const docs = new Map();
+    for (const [index, key] of required.entries()) {
+      const chain = pkg.workflow_callees?.[index - pkg.workflow_jobs.length];
+      const workflow = chain?.split(" -> ").at(-2) ?? publisher.workflow;
+      if (!/^[\w.-]+\.ya?ml$/.test(workflow)) {
+        throw new Error("Invalid publishing workflow");
+      }
+      if (!docs.has(workflow)) {
+        const file = path.join(
+          session.options.repository,
+          ".github/workflows",
+          workflow,
+        );
+        docs.set(workflow, parse(await readFile(file, "utf8")));
+      }
+      const label = docs.get(workflow).jobs?.[key]?.name;
+      if (typeof label === "string" && label.trim()) {
+        required[index] = label;
+      }
+    }
   }
   if (
     run.head_sha !== revision.sha ||
@@ -198,7 +212,15 @@ export async function verifyNugetRelease(session) {
     (job) =>
       job.conclusion === "success" &&
       (required.length
-        ? publishing.some((name) => matchesJob(job, name))
+        ? publishing.some(
+            (name) =>
+              matchesJob({ name: job.name.split(" / ").at(-1) }, name) ||
+              job.name === name,
+          ) &&
+          (!pkg.workflow_jobs?.length ||
+            required
+              .slice(0, pkg.workflow_jobs.length)
+              .some((name) => matchesJob(job, name)))
         : relevantJob(job)),
   )) {
     const source = await github.runs.jobLog(slug, job.id);
@@ -326,16 +348,40 @@ export async function verifyNugetRelease(session) {
   console.log(JSON.stringify(session.outcome));
 }
 
-const matchesJob = (job, name) =>
-  job.name
-    .split(" / ")
-    .map((segment) =>
-      segment
-        .trim()
-        .toLowerCase()
-        .replace(/ \(.*\)$/, ""),
-    )
-    .join(" / ")
-    .split(" / ")
-    .some((segment) => segment === name.toLowerCase()) ||
-  job.name.toLowerCase() === name.toLowerCase();
+function matchesJob(job, name) {
+  const expected = name.toLowerCase();
+  const parts = expected.split(/\$\{\{\s*matrix\.[\w.-]+\s*\}\}/);
+  return (
+    job.name.toLowerCase() === expected ||
+    job.name
+      .toLowerCase()
+      .split(" / ")
+      .some((segment) => {
+        if (
+          segment.trim() === expected ||
+          segment.trim().replace(/ \(.*\)$/, "") === expected
+        ) {
+          return true;
+        }
+        if (
+          parts.length < 2 ||
+          !parts.some((part) => part.trim()) ||
+          !segment.startsWith(parts[0])
+        ) {
+          return false;
+        }
+        let offset = parts[0].length;
+        for (const part of parts.slice(1, -1)) {
+          const pos = segment.indexOf(part, offset + 1);
+          if (pos < 0) {
+            return false;
+          }
+          offset = pos + part.length;
+        }
+        return (
+          segment.endsWith(parts.at(-1)) &&
+          segment.length > offset + parts.at(-1).length
+        );
+      })
+  );
+}

@@ -269,6 +269,11 @@ fn temporary_binding_and_each_matrix_gate_are_required() {
         true
     );
     let jobs = [json!({"name":"build / package (linux)","conclusion":"success"})];
+    assert!(package_registry_manager::setup::unmet_jobs(
+        &jobs,
+        &["package (${{ matrix.os }})".into()],
+    )
+    .is_empty());
     let missing = package_registry_manager::setup::unmet_jobs(
         &jobs,
         &["build".into(), "package".into(), "publish".into()],

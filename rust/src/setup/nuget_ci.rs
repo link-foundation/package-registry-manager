@@ -239,20 +239,12 @@ impl Session<'_> {
         let jobs = run["jobs"].as_array().context("CI jobs are unavailable")?;
         let mut required = required_jobs(&self.plan.package);
         if !self.plan.package.workflow_jobs.is_empty() && !workflow.contains(['/', '\\']) {
-            let file = self
-                .options
-                .repository
-                .join(".github/workflows")
-                .join(workflow);
-            let doc: Value = serde_saphyr::from_str(&std::fs::read_to_string(file)?)?;
-            for key in required
-                .iter_mut()
-                .take(self.plan.package.workflow_jobs.len())
-            {
-                if let Some(label) = doc["jobs"][key.as_str()]["name"].as_str() {
-                    label.clone_into(key);
-                }
-            }
+            resolve_labels(
+                &self.options.repository,
+                workflow,
+                &self.plan.package,
+                &mut required,
+            )?;
         }
         if run["headSha"] != sha
             || run["status"] != "completed"
@@ -271,14 +263,23 @@ impl Session<'_> {
         let publishing = if pkg.workflow_callees.is_empty() {
             &required[..]
         } else {
-            &required[pkg.workflow_jobs.len()..]
+            required.get(pkg.workflow_jobs.len()..).unwrap_or_default()
         };
         for job in jobs.iter().filter(|job| {
             job["conclusion"] == "success"
                 && if required.is_empty() {
                     relevant_job(job, false)
                 } else {
-                    publishing.iter().any(|key| matches_job(job, key))
+                    let actual = job["name"].as_str().unwrap_or_default();
+                    let leaf = actual.rsplit(" / ").next().unwrap_or_default();
+                    publishing
+                        .iter()
+                        .any(|key| actual.eq_ignore_ascii_case(key) || matches_segment(leaf, key))
+                        && (pkg.workflow_jobs.is_empty()
+                            || required
+                                .iter()
+                                .take(pkg.workflow_jobs.len())
+                                .any(|key| matches_job(job, key)))
                 }
         }) {
             let source = self
@@ -427,15 +428,71 @@ impl Session<'_> {
     }
 }
 
+fn resolve_labels(
+    root: &std::path::Path,
+    workflow: &str,
+    pkg: &crate::model::Package,
+    required: &mut [String],
+) -> Result<()> {
+    let mut docs = std::collections::BTreeMap::<&str, Value>::new();
+    for (index, key) in required.iter_mut().enumerate() {
+        let file = index
+            .checked_sub(pkg.workflow_jobs.len())
+            .and_then(|i| pkg.workflow_callees.get(i))
+            .and_then(|chain| chain.rsplit(" -> ").nth(1))
+            .unwrap_or(workflow);
+        if file.contains(['/', '\\'])
+            || !matches!(
+                std::path::Path::new(file)
+                    .extension()
+                    .and_then(std::ffi::OsStr::to_str),
+                Some("yml" | "yaml")
+            )
+        {
+            bail!("Invalid publishing workflow");
+        }
+        let doc = match docs.entry(file) {
+            std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
+            std::collections::btree_map::Entry::Vacant(entry) => {
+                let path = root.join(".github/workflows").join(file);
+                entry.insert(serde_saphyr::from_str(&std::fs::read_to_string(path)?)?)
+            }
+        };
+        if let Some(label) = doc["jobs"][key.as_str()]["name"]
+            .as_str()
+            .filter(|s| !s.trim().is_empty())
+        {
+            label.clone_into(key);
+        }
+    }
+    Ok(())
+}
+
+fn matches_segment(segment: &str, name: &str) -> bool {
+    static MATRIX: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
+        Regex::new(r"\$\{\{\s*matrix\.[\w.-]+\s*\}\}").expect("matrix expression")
+    });
+    let segment = segment.trim();
+    if segment.eq_ignore_ascii_case(name)
+        || segment
+            .split(" (")
+            .next()
+            .unwrap_or_default()
+            .eq_ignore_ascii_case(name)
+    {
+        return true;
+    }
+    let parts: Vec<_> = MATRIX.split(name).map(regex::escape).collect();
+    if parts.len() < 2 || parts.iter().all(|part| part.trim().is_empty()) {
+        return false;
+    }
+    Regex::new(&format!("(?i)^{}$", parts.join(".+"))).is_ok_and(|re| re.is_match(segment))
+}
+
 fn matches_job(job: &Value, name: &str) -> bool {
     let actual = job["name"].as_str().unwrap_or_default();
     actual.eq_ignore_ascii_case(name)
-        || actual.split(" / ").any(|segment| {
-            segment
-                .split(" (")
-                .next()
-                .unwrap_or_default()
-                .trim()
-                .eq_ignore_ascii_case(name)
-        })
+        || actual
+            .split(" / ")
+            .any(|segment| matches_segment(segment, name))
 }
