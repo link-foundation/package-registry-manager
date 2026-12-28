@@ -138,3 +138,36 @@ test("describes where browser pages open", () => {
     "    - Browser: your own browser through the Browser Commander extension; needs signed in to the registry, or ready to sign in",
   );
 });
+
+test("native NuGet plans validate the nuspec and report workflow tools and the repository SDK pin", async (t) => {
+  const { mkdtemp, rm, writeFile, mkdir } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { nugetFlow } = await import("../src/extra-flows.mjs");
+  const root = await mkdtemp(join(tmpdir(), "native-plan-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await mkdir(join(root, ".github/workflows"), { recursive: true });
+  await writeFile(join(root, "global.json"), '{"sdk":{"version":"11.0.101"}}');
+  await writeFile(
+    join(root, ".github/workflows/deploy-cpp.yml"),
+    "run: cmake --build build\n",
+  );
+  const pkg = {
+    name: "Platform.Memory.TemplateLibrary",
+    manifest: "cpp/Library.nuspec",
+    workflow: "deploy-cpp.yml",
+  };
+  const steps = nugetFlow(pkg, { workflow: pkg.workflow });
+  assert.equal(steps[0].command.program, "python3");
+  assert.ok(steps[0].command.args.includes("Library.nuspec"));
+  const tools = planPrerequisites(
+    { registry: "nuget", steps, repository: { root }, package: pkg },
+    { offline: true },
+    { mode: "none" },
+  );
+  assert.match(
+    tools.find((tool) => tool.id === "dotnet").required,
+    /11\.0\.101/,
+  );
+  assert.ok(tools.some((tool) => tool.id === "cmake"));
+});

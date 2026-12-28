@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { exec } from "./exec.mjs";
 
 import { spawnSync } from "node:child_process";
@@ -226,23 +228,7 @@ export function planPrerequisites(plan, environment, browser = {}) {
     ),
   ];
   if (plan.registry === "nuget") {
-    for (const tool of ["dotnet", "python3"]) {
-      const check = spawnSync(tool, ["--version"], {
-        cwd: plan.repository?.root,
-        encoding: "utf8",
-      });
-      items.push(
-        prerequisite(
-          tool,
-          tool === "dotnet" ? ".NET SDK" : "Python",
-          check.stdout?.trim() || "missing or incompatible",
-          tool === "dotnet"
-            ? "SDK compatible with repository global.json and workflow pack/build (optional for native publisher settings)"
-            : "manifest and public package validation",
-          check.status === 0,
-        ),
-      );
-    }
+    items.push(...nugetTools(plan));
   }
   const unchecked = environment.offline
     ? "not checked (--offline)"
@@ -344,4 +330,60 @@ export function renderPrerequisites(items) {
         `    - ${item.title}: ${item.detected}; needs ${item.required}${item.ok === false ? " [action needed]" : ""}`,
     ),
   ];
+}
+
+function nugetTools(plan) {
+  const root = plan.repository.root;
+  const inspect = (file) => {
+    try {
+      return readFileSync(path.join(root, file), "utf8");
+    } catch {
+      return "";
+    }
+  };
+  const pin = inspect("global.json").match(
+    /"version"\s*:\s*"([0-9][\w.-]*)"/,
+  )?.[1];
+  const workflow = plan.trusted_publisher?.workflow ?? plan.package.workflow;
+  const source = /^[\w.-]+\.ya?ml$/.test(workflow)
+    ? inspect(`.github/workflows/${workflow}`)
+    : "";
+  const native = /\.nuspec$/i.test(plan.package.manifest);
+  const tools = [
+    [
+      "dotnet",
+      ".NET SDK",
+      `SDK compatible with global.json${pin ? ` (${pin})` : ""} and workflow build/pack`,
+    ],
+    ["python3", "Python", "manifest and public package validation"],
+  ];
+  if (native) {
+    for (const tool of ["cmake", "conan", "nuget"]) {
+      if (
+        new RegExp(
+          `\\b${tool}\\s+(?:build|install|create|pack|--build|-S)\\b`,
+          "i",
+        ).test(source)
+      ) {
+        tools.push([tool, tool, `native build in ${workflow}`]);
+      }
+    }
+  }
+  return tools.map(([tool, title, required]) => {
+    const check = spawnSync(tool, ["--version"], {
+      cwd: root,
+      encoding: "utf8",
+    });
+    return prerequisite(
+      tool,
+      title,
+      check.status === 0
+        ? check.stdout.trim().split("\n")[0]
+        : "missing or incompatible",
+      native && tool !== "python3"
+        ? `${required} (optional for publisher settings)`
+        : required,
+      check.status === 0,
+    );
+  });
 }
