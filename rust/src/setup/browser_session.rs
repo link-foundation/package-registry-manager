@@ -21,6 +21,8 @@ impl Session<'_> {
         let registry = self.plan.registry;
         let interval = self.options.poll_interval;
         let mut deadline = tokio::time::Instant::now() + self.options.wait_timeout;
+        let verbose = self.options.verbose;
+        let channel = self.options.browser_options.channel.clone();
         let page = self.automated().await?;
         let mut focused = false;
         loop {
@@ -35,12 +37,37 @@ impl Session<'_> {
                 bail!("browser action remains unverified");
             }
             if !focused {
+                if verbose && route.is_some() {
+                    let domains = if registry == crate::Registry::NuGet {
+                        crate::sign_in_import::nuget_sign_in_domains(route.unwrap_or_default())
+                    } else {
+                        crate::sign_in_import::sign_in_domains(registry)
+                    };
+                    let probe = include_str!("../native-capabilities-dom.js")
+                        .replace("__PRM_DOMAINS__", &serde_json::json!(domains).to_string());
+                    let result = page.evaluate(&probe).await.unwrap_or_default();
+                    let state = match result["state"].as_str() {
+                        Some(value @ ("available" | "permission-required" | "unsupported")) => {
+                            value
+                        }
+                        _ => "user-action-required",
+                    };
+                    eprintln!(
+                        "{}",
+                        serde_json::json!({"native_sign_in":{"installed":crate::browser_catalogue::installed_description(),"configured":channel,"credentials":"unknown","state":state,"conditional":result["conditional"]==true,"autofill":result["autofill"]==true}})
+                    );
+                }
                 eprintln!("{message}");
-                page.focus().await;
+                if route.is_none() {
+                    page.focus().await;
+                }
                 focused = true;
             }
             if let Some(route) = route {
                 login.advance(page, registry, route).await;
+                if login.cancelled {
+                    bail!("Sign-in cancelled");
+                }
             }
             tokio::time::sleep(interval).await;
         }

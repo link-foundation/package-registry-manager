@@ -272,3 +272,53 @@ test("Microsoft advances once on NuGet and stops at direct account entry", async
   snapshot.cancelled = true;
   await assert.rejects(activateSignInStrategy(page, options), /cancelled/);
 });
+
+test("native capability probes are origin bound, redacted and cached", async () => {
+  const { nativeCapabilities } = await import("../src/native-capabilities.mjs");
+  const vm = await import("node:vm");
+  for (const state of ["unsupported", "available", "permission-required"]) {
+    let calls = 0;
+    const session = {
+      options: {
+        importDiscovery: {
+          sources: ["safari", "safari", "firefox", "chrome", "yandex"],
+        },
+      },
+      automation: {
+        evaluate: async (script) => {
+          calls++;
+          return vm.runInNewContext(script, {
+            location: {
+              protocol: "https:",
+              hostname:
+                state === "unsupported"
+                  ? "nuget.org.example"
+                  : "login.microsoftonline.com",
+            },
+            document: { querySelector: () => ({ value: "sensitive" }) },
+            PublicKeyCredential: {
+              isConditionalMediationAvailable: async () => {
+                if (state === "permission-required") {
+                  throw new Error("sensitive");
+                }
+                return true;
+              },
+            },
+          });
+        },
+      },
+    };
+    const result = await nativeCapabilities(session, [
+      "nuget.org",
+      "login.microsoftonline.com",
+    ]);
+    assert.equal(result.state, state);
+    assert.equal(result.providers.length, 4);
+    assert.doesNotMatch(JSON.stringify(result), /sensitive/);
+    await nativeCapabilities(session, [
+      "nuget.org",
+      "login.microsoftonline.com",
+    ]);
+    assert.equal(calls, 1);
+  }
+});

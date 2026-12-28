@@ -76,7 +76,12 @@ impl Session<'_> {
         if expected["package_ids"].is_null() {
             expected["package_ids"] = json!([self.plan.package.name]);
         }
-        crate::nuget_policy::validate(&expected)?;
+        let suggest = config["nuget"].is_null();
+        if suggest {
+            expected["suggest"] = json!(true);
+        } else {
+            crate::nuget_policy::validate(&expected)?;
+        }
         if !expected["package_ids"]
             .as_array()
             .context("package IDs")?
@@ -93,14 +98,15 @@ impl Session<'_> {
         )
         .to_vec();
         let mut snapshot = self.inspect_nuget(&expected).await?;
-        let account = expected["username"].as_str().context("NuGet profile")?;
+        let account = expected["username"].as_str().unwrap_or_default();
         if snapshot["username"].is_null() && self.options.browser_options.import.is_some() {
             let domains = self.domains.clone();
             if self.offer_sign_in_import(&domains).await? {
                 snapshot = self.inspect_nuget(&expected).await?;
-                if !snapshot["username"]
-                    .as_str()
-                    .is_some_and(|v| v.eq_ignore_ascii_case(account))
+                if !suggest
+                    && !snapshot["username"]
+                        .as_str()
+                        .is_some_and(|v| v.eq_ignore_ascii_case(account))
                 {
                     bail!("Selected NuGet session could not be verified. Choose another source explicitly.");
                 }
@@ -114,7 +120,7 @@ impl Session<'_> {
                     |s| {
                         !s["error"].is_null()
                             || s["username"].as_str().is_some_and(|u| {
-                                !u.eq_ignore_ascii_case(account) || s["ready"] == true
+                                (!suggest && !u.eq_ignore_ascii_case(account)) || s["ready"] == true
                             })
                     },
                     "Complete NuGet sign-in in the browser.",
@@ -122,12 +128,23 @@ impl Session<'_> {
                 )
                 .await?;
         }
+        if suggest {
+            let mut suggestion = snapshot["suggestion"].clone();
+            if suggestion.is_object() {
+                suggestion["username"] = json!("<signed-in NuGet profile>");
+                bail!("Review .package-registry-manager.json nuget settings for the signed-in profile (username in the Gallery account menu): {suggestion}. No changes made.");
+            }
+            bail!("No unique package owner verified. Configure nuget.username and package_owner explicitly. No changes made.");
+        }
         if snapshot["ready"] != true
             || !snapshot["username"]
                 .as_str()
                 .is_some_and(|u| u.eq_ignore_ascii_case(account))
         {
             bail!("signed-in NuGet profile differs from the configured identity; policy was not changed");
+        }
+        if self.options.verbose {
+            eprintln!("{}", json!({"native_sign_in":{"state":"signed-in"}}));
         }
         let policies = snapshot["policies"]
             .as_array()

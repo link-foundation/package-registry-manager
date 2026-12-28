@@ -367,7 +367,7 @@ export async function connectAutomation(
       await page.bringToFront?.();
     },
     reused: Boolean(endpoint),
-    async goto(url) {
+    async goto(url, { refresh = false } = {}) {
       if (/^about:blank/i.test(url)) {
         throw new Error("A real target URL is required");
       }
@@ -386,7 +386,7 @@ export async function connectAutomation(
         selected = origin;
         return;
       }
-      if (passive && page.url() === url) {
+      if (!refresh && passive && page.url() === url) {
         return;
       }
       if (

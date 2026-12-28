@@ -1,6 +1,12 @@
 /* global document */
 /** Runs in the official NuGet Gallery page; never reads API keys or cookies. */
 export default function nugetPage(expected, create = false) {
+  if (
+    globalThis.location &&
+    globalThis.location.origin !== "https://www.nuget.org"
+  ) {
+    return { username: null, ready: false, policies: [] };
+  }
   const username =
     document.querySelector("#account-dropdown b span")?.textContent.trim() ??
     null;
@@ -71,6 +77,52 @@ export default function nugetPage(expected, create = false) {
     ),
     error: read(model, "Error") ?? null,
   };
+  if (!create && username && expected?.suggest) {
+    const id = expected.package_ids[0];
+    const permitted = (read(model.NewPolicy(), "PackageOwners") ?? [])
+      .filter((owner) => owner.CanPushExisting)
+      .map((owner) => owner.Owner);
+    // The signed-in account can manage several organizations. Intersect
+    // its grants with the public owner list for this exact package.
+    return (async () => {
+      let owners = [];
+      try {
+        const response = await globalThis.fetch(
+          `/packages/${encodeURIComponent(id)}`,
+          { credentials: "omit", redirect: "error" },
+        );
+        if (response.ok) {
+          const page = new globalThis.DOMParser().parseFromString(
+            await response.text(),
+            "text/html",
+          );
+          const links = page.querySelectorAll(
+            ".owner-list a.username[href^='/profiles/']",
+          );
+          const names = Array.from(links, (a) =>
+            decodeURIComponent(
+              a.getAttribute("href").split("/")[2],
+            ).toLowerCase(),
+          );
+          owners = permitted.filter((owner) =>
+            names.includes(owner.toLowerCase()),
+          );
+        }
+      } catch {
+        /* Without ownership evidence, require explicit configuration. */
+      }
+      const suggestion =
+        owners.length === 1
+          ? {
+              username,
+              package_owner: owners[0],
+              package_ids: [id],
+              operations: ["package:pushversion"],
+            }
+          : null;
+      return { ...result, suggestion };
+    })();
+  }
   if (!create) {
     return result;
   }

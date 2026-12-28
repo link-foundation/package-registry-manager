@@ -70,6 +70,7 @@ export class SetupBrowserSession {
         this.plan.registry,
         {
           source,
+          route: this.options.signInRoute,
           ...this.options.importSignInOptions,
           warn: (message) => console.error(`warning: ${message}`),
         },

@@ -63,6 +63,7 @@ pub struct SignIn {
     waiting: Option<Instant>,
     focused: bool,
     logged: Vec<Strategy>,
+    pub(crate) cancelled: bool,
 }
 
 impl SignIn {
@@ -139,7 +140,8 @@ impl SignIn {
         else {
             return;
         };
-        if state.cancelled {
+        if state.cancelled || self.cancelled {
+            self.cancelled = true;
             return;
         }
         if let Some(strategy) = self.choose(&state, Instant::now()) {
@@ -150,6 +152,7 @@ impl SignIn {
             let _ = page.click(strategy.selector()).await;
         } else if self.waiting.is_none() && state.form && !self.focused {
             self.focused = true;
+            page.focus().await;
             let _ = page
                 .evaluate(&format!("({allowed}) ? {FOCUS} : null"))
                 .await;

@@ -1,3 +1,8 @@
+import { readFileSync } from "node:fs";
+const probe = readFileSync(
+  new URL("./native-capabilities-dom.js", import.meta.url),
+  "utf8",
+);
 import { installedBrowsers } from "./browser-catalogue.mjs";
 
 // Neither an installed browser nor a WebAuthn API implies a stored credential.
@@ -26,17 +31,7 @@ export async function nativeCapabilities(session, domains) {
   const page = session.automation;
   if (page?.evaluate) {
     const evidence = await page
-      .evaluate(
-        `(async()=>{
-    if(location.protocol!=="https:"||!${JSON.stringify(domains)}.some(d=>location.hostname===d||location.hostname.endsWith("."+d)))return {state:"unsupported"};
-    const api=globalThis.PublicKeyCredential;
-    const autofill=Boolean(document.querySelector('input[autocomplete="username"],input[type=email],input[type=password],input[name=loginfmt]'));
-    try{
-     const conditional=await api?.isConditionalMediationAvailable?.()??false;
-     return {state:conditional||autofill?"available":api?"user-action-required":"unsupported",conditional,autofill};
-    }catch{return {state:"permission-required"};}
-   })()`,
-      )
+      .evaluate(probe.replaceAll("__PRM_DOMAINS__", JSON.stringify(domains)))
       .catch(() => null);
     if (
       evidence &&
