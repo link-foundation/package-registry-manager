@@ -110,7 +110,12 @@ export function migrationFor(source, scope, domains) {
   if (source.profile) {
     migration.profile = source.profile;
   }
-  if (scope === "domains" && domains.length > 0) {
+  if (scope === "domains") {
+    if (!domains.length) {
+      throw new Error(
+        "Cannot import a scoped profile without registry domains",
+      );
+    }
     migration.include = ["cookies"];
     migration.domains = domains;
   }

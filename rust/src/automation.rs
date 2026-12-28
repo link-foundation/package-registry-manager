@@ -78,20 +78,16 @@ pub fn launch_options(
         .import
         .as_ref()
         .filter(|source| !IMPORT_CHOICES.contains(&source.browser.as_str()))
+        .filter(|_| browser.import_scope == ImportScope::Full || !domains.is_empty())
     {
         let mut migration = MigrationSource::new(&source.browser);
         if let Some(name) = &source.profile {
             migration = migration.profile(name);
         }
         options = options.migrate_from(migration);
-        if browser.import_scope != ImportScope::Full && !domains.is_empty() {
-            let include = if browser.import_scope == ImportScope::SavedLogins {
-                vec!["cookies", "passwords", "passkeys"]
-            } else {
-                vec!["cookies"]
-            };
+        if browser.import_scope != ImportScope::Full {
             options = options
-                .migrate_include(include)
+                .migrate_include(vec!["cookies"])
                 .migrate_domains(domains.iter().copied());
         }
     }
