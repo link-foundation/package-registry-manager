@@ -425,3 +425,60 @@ test(
     }
   },
 );
+
+test(
+  "PyPI recognizes only visible authenticator controls and errors without reading the code (#259)",
+  {
+    skip:
+      process.env.PRM_BROWSER_SMOKE !== "1" &&
+      "set PRM_BROWSER_SMOKE=1 with Chrome installed",
+    timeout: 30_000,
+  },
+  async () => {
+    const browser = await chromium.launch({
+      ...(process.env.PRM_TEST_CHROME
+        ? { executablePath: process.env.PRM_TEST_CHROME }
+        : { channel: "chrome" }),
+      headless: true,
+    });
+    try {
+      const page = await browser.newPage();
+      const probe = await readFile(
+        new URL("../src/authenticator-dom.js", import.meta.url),
+        "utf8",
+      );
+      const url = "https://pypi.org/account/two-factor/";
+      await page.route(url, (route) =>
+        route.fulfill({
+          contentType: "text/html",
+          body: '<form><a href="/help/">Lost security key?</a><input name="totp_value" style="visibility:hidden"><button>Verify</button><div class="form-errors"></div></form>',
+        }),
+      );
+      await page.goto(url);
+      await page.locator("input").evaluate((field) => {
+        Object.defineProperty(field, "value", {
+          get() {
+            throw Error("unexpected code access");
+          },
+        });
+      });
+      assert.equal(await page.evaluate(probe), null);
+      await page.locator("input").evaluate((field) => {
+        field.style.visibility = "visible";
+      });
+      const status = await page.evaluate(probe);
+      assert.equal(status.rejected, false);
+      assert.equal(status.viewport, true);
+      await page.locator(".form-errors").evaluate((div) => {
+        div.textContent = "Try again";
+      });
+      assert.equal((await page.evaluate(probe)).rejected, true);
+      await page.locator("button").evaluate((button) => {
+        button.disabled = true;
+      });
+      assert.equal(await page.evaluate(probe), null);
+    } finally {
+      await browser.close();
+    }
+  },
+);

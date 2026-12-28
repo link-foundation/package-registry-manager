@@ -1,4 +1,4 @@
-/* global document,location,performance,innerWidth,innerHeight */
+/* global document,location,performance,innerWidth,innerHeight,getComputedStyle */
 (() => {
   if (
     location.origin !== "https://pypi.org" ||
@@ -6,7 +6,11 @@
   ) {
     return null;
   }
-  const visible = (e) => e.getClientRects().length && !e.disabled;
+  const visible = (e) =>
+    !e.disabled &&
+    [...e.getClientRects()].some((rect) => rect.width && rect.height) &&
+    getComputedStyle(e).visibility === "visible" &&
+    (e.checkVisibility?.({ opacityProperty: true }) ?? true);
   const form = [...document.forms].find(
     (f) =>
       [
@@ -24,8 +28,15 @@
         focused: document.hasFocus(),
         painted: performance.getEntriesByType("paint").length > 0,
         viewport: innerWidth > 0 && innerHeight > 0,
-        rejected: !!form.querySelector(
-          ".form-errors,.form-group__error,[aria-invalid=true]",
+        rejected: [
+          ...form.querySelectorAll(
+            ".form-errors,.form-group__error,[aria-invalid=true]",
+          ),
+        ].some(
+          (e) =>
+            visible(e) &&
+            (e.getAttribute("aria-invalid") === "true" ||
+              !!e.textContent.trim()),
         ),
       }
     : null;
