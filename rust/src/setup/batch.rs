@@ -271,7 +271,7 @@ pub async fn execute_plans_with_output(
     let mut browser_headless = false;
     let mut crates_verified = false;
     let mut secrets = std::collections::BTreeMap::new();
-    let mut central_pairs = std::collections::BTreeSet::new();
+    let mut central_pairs = std::collections::BTreeMap::new();
     let mut sessions = Vec::new();
     let mut outcomes = Vec::new();
     let mut failure = None;

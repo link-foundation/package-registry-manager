@@ -481,3 +481,63 @@ test("native chooser resumes the exact handle despite identical labels and reord
     delete process.env.PRM_SIGN_IN_CHOICE;
   }
 });
+
+test("Central recovery requires both the exact JAR and the declared release at the retry commit", async (t) => {
+  const { runCentralPackagistStep } =
+    await import("../src/central-packagist-steps.mjs");
+  const root = await mkdtemp(path.join(tmpdir(), "prm-central-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const directory = path.join(root, ".github/workflows");
+  await mkdir(directory, { recursive: true });
+  for (const language of ["java", "kotlin"]) {
+    const file = `publish-${language}.yml`;
+    await writeFile(
+      path.join(directory, file),
+      `TAG="${language}_\${PACKAGE_VERSION}"\ngh release create "$TAG"`,
+    );
+    let jar = 404,
+      sha = "old";
+    const check = () =>
+      runCentralPackagistStep(
+        {
+          log: () => {},
+          stepResults: [
+            {
+              step: "ensure-central-credential-pair",
+              retry: { jobs: [1], head_sha: "head" },
+            },
+          ],
+          plan: {
+            repository: { github_owner: "org", github_repository: "repo" },
+            package: {
+              manifest: `${language}/pom.xml`,
+              workflow_callees: [`release.yml -> ${file} -> publish`],
+            },
+          },
+          options: {
+            repository: root,
+            fetch: async (url) => ({
+              status: url.endsWith("a-1.jar") ? jar : 200,
+            }),
+            github: {
+              rest: {
+                request: async (url) =>
+                  url.includes("/commits/")
+                    ? { sha }
+                    : { tag_name: `${language}_1`, draft: false },
+              },
+            },
+          },
+        },
+        {
+          id: "verify-central-publication",
+          coordinates: { group: "g", artifact: "a", version: "1" },
+        },
+      );
+    assert.equal((await check()).status, "partial");
+    jar = 200;
+    assert.equal((await check()).status, "unverified");
+    sha = "head";
+    assert.equal((await check()).status, "verified");
+  }
+});

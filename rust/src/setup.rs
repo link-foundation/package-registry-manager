@@ -133,7 +133,7 @@ struct Session<'a> {
     browser_detected: bool,
     /// Structured results of the generated Central/Packagist/SwiftPM steps.
     step_results: Vec<Value>,
-    central_pairs: std::collections::BTreeSet<(String, Vec<String>)>,
+    central_pairs: std::collections::BTreeMap<(String, Vec<String>), Value>,
     packagist_results: Vec<Value>,
     /// Generated-step results without evidence; setup stays incomplete.
     incomplete: Vec<Value>,
@@ -172,7 +172,7 @@ impl<'a> Session<'a> {
             browser_name: None,
             browser_detected: false,
             step_results: Vec::new(),
-            central_pairs: std::collections::BTreeSet::new(),
+            central_pairs: std::collections::BTreeMap::new(),
             packagist_results: Vec::new(),
             incomplete: Vec::new(),
             stopped: false,

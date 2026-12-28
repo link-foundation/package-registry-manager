@@ -242,3 +242,90 @@ pub async fn verify(context: &StepContext<'_, impl GithubGateway>, step: &SetupS
     }
     result
 }
+
+/// After a causal retry, check both the publication and its declared release.
+#[allow(clippy::future_not_send)]
+pub async fn verify_recovery(
+    context: &StepContext<'_, impl GithubGateway>,
+    step: &SetupStep,
+    prior: &[Value],
+) -> Value {
+    let mut result = verify(context, step).await;
+    let Some(pair) = prior
+        .iter()
+        .find(|s| s["step"] == "ensure-central-credential-pair")
+    else {
+        return result;
+    };
+    let retry = &pair["retry"];
+    if result["status"] != "verified" || retry["jobs"].as_array().is_none_or(Vec::is_empty) {
+        return result;
+    }
+    let Some(coords) = step.details.get("coordinates") else {
+        return result;
+    };
+    let version = coords["version"].as_str().unwrap_or_default();
+    if result["evidence"]["artifacts"] == "unverified" {
+        let jar = maven_path(
+            context.client,
+            coords["group"].as_str().unwrap_or_default(),
+            coords["artifact"].as_str().unwrap_or_default(),
+            version,
+            "jar",
+        );
+        if http(context.client, &jar, true).await.status != Some(200) {
+            result["status"] = json!("partial");
+            result["reason"] = json!("Exact Central JAR unavailable");
+            return result;
+        }
+        result["evidence"]["artifacts"] = json!("jar-available");
+    }
+    result["status"] = json!("unverified");
+    result["reason"] = json!("Cannot verify the declared release at the recovered commit");
+    let item = &context.plan.package;
+    let Some(language @ ("java" | "kotlin")) = item.manifest.split('/').next() else {
+        return result;
+    };
+    let file = format!("publish-{language}.yml");
+    if !item
+        .workflow_callees
+        .iter()
+        .any(|c| c.split(" -> ").any(|part| part == file))
+    {
+        return result;
+    }
+    let source = std::fs::read_to_string(context.cwd.join(".github/workflows").join(file))
+        .unwrap_or_default();
+    if !source.contains(&format!("TAG=\"{language}_${{PACKAGE_VERSION}}\""))
+        || !source.contains("gh release create \"$TAG\"")
+    {
+        return result;
+    }
+    let Some(slug) = crate::central_packagist::plan_slug(context.plan) else {
+        return result;
+    };
+    let tag = format!("{language}_{version}");
+    let read = |path: String| async move {
+        context
+            .github
+            .rest(&path, context.cwd)
+            .await
+            .ok()
+            .flatten()
+            .unwrap_or_default()
+    };
+    let doc = read(format!("repos/{slug}/releases/tags/{tag}")).await;
+    let commit = read(format!("repos/{slug}/commits/{tag}")).await;
+    if doc["tag_name"] == tag
+        && doc["draft"] == false
+        && retry["head_sha"].is_string()
+        && commit["sha"] == retry["head_sha"]
+    {
+        result["status"] = json!("verified");
+        if let Some(object) = result.as_object_mut() {
+            object.remove("reason");
+        }
+        result["evidence"]["release"] = json!({"tag":tag,"commit":commit["sha"]});
+    }
+    result
+}

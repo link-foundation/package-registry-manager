@@ -105,9 +105,13 @@ impl Session<'_> {
                 url,
             } => (slug, names, present, missing, url),
         };
-        if missing.is_empty() && self.central_pairs.contains(&(slug.clone(), names.clone())) {
+        if let Some(retry) = self
+            .central_pairs
+            .get(&(slug.clone(), names.clone()))
+            .filter(|_| missing.is_empty())
+        {
             return Ok(
-                json!({"status":"present","secrets":names,"reason":"Central pair already stored in this batch"}),
+                json!({"status":"present","secrets":names,"retry":retry,"reason":"Central pair already stored in this batch"}),
             );
         }
         if !present.is_empty()
@@ -192,7 +196,8 @@ impl Session<'_> {
         )
         .await?;
         if result["status"] == "configured" {
-            self.central_pairs.insert((slug, names));
+            self.central_pairs
+                .insert((slug, names), result["retry"].clone());
             self.conditions.insert("central-pair-stored");
         }
         Ok(result)

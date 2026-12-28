@@ -209,7 +209,7 @@ pub(crate) fn maven_path(
 pub async fn run_generated_step(
     context: &StepContext<'_, impl GithubGateway>,
     step: &SetupStep,
-    _prior: &[Value],
+    prior: &[Value],
     release_verified: bool,
 ) -> Result<Value> {
     match step.id.as_str() {
@@ -217,7 +217,9 @@ pub async fn run_generated_step(
             json!({"status":"manual-prerequisite","reason":"authenticated Central ownership read-back requires the dedicated browser"}),
         ),
         "ensure-signing-key" => crate::central_signing::ensure(context, step, false).await,
-        "verify-central-publication" => Ok(crate::central_publication::verify(context, step).await),
+        "verify-central-publication" => {
+            Ok(crate::central_publication::verify_recovery(context, step, prior).await)
+        }
         "ensure-packagist-package"
         | "verify-packagist-package"
         | "packagist-github-hook"
@@ -385,8 +387,8 @@ pub async fn retry_causal_jobs(
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|run| run["conclusion"] == "failure")
         .max_by_key(|run| run["id"].as_u64().unwrap_or_default())
+        .filter(|run| run["conclusion"] == "failure")
     else {
         return Ok(json!({"status":"not-needed","reason":"no failed main run"}));
     };
@@ -454,6 +456,7 @@ pub async fn retry_causal_jobs(
         "status": result["status"],
         "run": if result["runUrl"].is_null() { failed["html_url"].clone() } else { result["runUrl"].clone() },
         "jobs": causal,
+        "head_sha": failed["head_sha"],
     }))
 }
 
