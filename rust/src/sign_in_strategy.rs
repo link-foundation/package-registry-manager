@@ -117,6 +117,8 @@ impl SignIn {
         }
         let github = supports_github(registry, route);
         let script = DOM
+            .trim()
+            .trim_end_matches(';')
             .replace(
                 "__PRM_MICROSOFT__",
                 if supports(registry, "microsoft") && route != "github" {

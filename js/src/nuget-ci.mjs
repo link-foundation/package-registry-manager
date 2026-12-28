@@ -195,12 +195,14 @@ export async function verifyNugetRelease(session) {
       if (
         source
           .split("\n")
-          .some(
-            (line) =>
+          .some((line) =>
+            ["api.nuget.org/", "www.nuget.org/"].some((host) =>
               line
                 .toLowerCase()
-                .includes(`pushing ${filename.toLowerCase()} to 'https://`) &&
-              /api.nuget.org/i.test(line),
+                .includes(
+                  `pushing ${filename.toLowerCase()} to 'https://${host}`,
+                ),
+            ),
           ) &&
         /Your package was pushed\./i.test(source) &&
         (source.match(/Pushing .*?\.nupkg/gi) ?? []).length === 1

@@ -52,7 +52,8 @@ pub fn unmet_jobs(jobs: &[Value], required: &[String]) -> Vec<Value> {
         })
         .cloned()
         .collect();
-    for name in required.iter().collect::<std::collections::BTreeSet<_>>() {
+    let mut seen = std::collections::BTreeSet::new();
+    for name in required.iter().filter(|name| seen.insert(*name)) {
         if !jobs.iter().any(|job| matches(job, name)) {
             unmet.push(serde_json::json!({"name":name,"conclusion":"missing"}));
         }
@@ -82,6 +83,7 @@ fn relevant_job(job: &Value, auth: bool) -> bool {
 }
 
 impl Session<'_> {
+    #[allow(clippy::future_not_send)] // Refresh activation through the session-local CDP transport.
     pub(super) async fn verify_nuget_release(&mut self) -> Result<()> {
         let slug =
             repository_slug(&self.plan.repository).context("GitHub repository is missing")?;
@@ -281,9 +283,11 @@ impl Session<'_> {
                         .filter(|s| s.contains("pushing ") && s.contains(".nupkg"))
                         .count()
                         == 1
-                    && log
-                        .lines()
-                        .any(|s| s.contains(&marker) && s.contains("api.nuget.org"))
+                    && log.lines().any(|s| {
+                        ["api.nuget.org/", "www.nuget.org/"]
+                            .iter()
+                            .any(|host| s.contains(&format!("{marker}{host}")))
+                    })
                     && log.contains("your package was pushed.")
                     && ![
                         "already exists",
