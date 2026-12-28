@@ -791,6 +791,19 @@ test("an attachment timeout closes only the returned target ID and startup reaps
   context.pages = () => [source, { id, close: async () => closed.push(id) }];
   await reapTargets(context, profile);
   assert.deepEqual(closed, [id, id]);
+  await writeFile(
+    path.join(profile, `.prm-target-2147483647-${id}`),
+    `${id}\nhttps://www.npmjs.com`,
+  );
+  context.pages = () => [
+    source,
+    {
+      id,
+      url: () => "https://github.com/",
+      close: () => assert.fail("repurposed tab"),
+    },
+  ];
+  await reapTargets(context, profile);
 });
 
 test("direct registry setup leaves unrelated tabs untouched", async (t) => {

@@ -1,6 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, rm, writeFile, readFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdtemp,
+  mkdir,
+  rm,
+  writeFile,
+  readFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { runInNewContext } from "node:vm";
@@ -206,6 +213,38 @@ test("private chooser supports arbitrary numbers and fails closed on unavailable
         new Set(e.selection.choices.map((x) => x.reference)).size === count,
     );
   }
+  let reference;
+  assert.throws(
+    () => choose(2),
+    (e) => {
+      reference = e.selection.choices[1].reference;
+      return true;
+    },
+  );
+  const directory = path.join(root, "choices"),
+    file = path.join(directory, reference);
+  const record = JSON.parse(await readFile(file, "utf8"));
+  await writeFile(file, JSON.stringify({ ...record, expires: 0 }));
+  process.env.PRM_SIGN_IN_CHOICE = reference;
+  try {
+    assert.throws(
+      () => choose(2),
+      (e) => e.selection.reason === "stale or unavailable",
+    );
+  } finally {
+    delete process.env.PRM_SIGN_IN_CHOICE;
+  }
+  if (process.platform !== "win32") {
+    await chmod(directory, 0o500);
+    try {
+      assert.throws(
+        () => choose(2),
+        (e) => e.selection.error === "storage_unavailable",
+      );
+    } finally {
+      await chmod(directory, 0o700);
+    }
+  }
   process.env.PRM_STATE_DIR = path.join(root, "file");
   await writeFile(process.env.PRM_STATE_DIR, "");
   assert.throws(
@@ -392,4 +431,53 @@ test("provider-backed credential reads are origin scoped and distinguish denied,
   }
   assert.equal(check("https://dev.azure.com", 200).returned, true);
   assert.equal(check("https://dev.azure.com.example", 200).returned, undefined);
+});
+
+test("native chooser resumes the exact handle despite identical labels and reordered providers", async (t) => {
+  const { resumeNativeAccount } =
+    await import("../src/native-capabilities.mjs");
+  const root = await mkdtemp(path.join(tmpdir(), "prm-native-"));
+  const original = process.env.PRM_STATE_DIR;
+  process.env.PRM_STATE_DIR = root;
+  t.after(async () => {
+    if (original === undefined) {
+      delete process.env.PRM_STATE_DIR;
+    } else {
+      process.env.PRM_STATE_DIR = original;
+    }
+    delete process.env.PRM_SIGN_IN_CHOICE;
+    await rm(root, { recursive: true, force: true });
+  });
+  for (const [size, browser, registry, domain] of [
+    [2, "firefox", "pypi", "pypi.org"],
+    [3, "chrome", "nuget", "login.microsoft.com"],
+    [64, "edge", "npm", "www.npmjs.com"],
+  ]) {
+    const accounts = Array.from({ length: size }, (_, i) => ({
+      eligible: true,
+      reference: `opaque-${i}`,
+      browser,
+      maskedLabel: "a***b",
+    }));
+    const provider = {
+      accounts: () => ({ accounts }),
+      resume: (_, ref) => ref === "opaque-1",
+    };
+    const run = () =>
+      resumeNativeAccount(provider, `https://${domain}`, registry);
+    await assert.rejects(run(), (e) => {
+      assert.equal(e.selection.choices.length, size);
+      assert.ok(!JSON.stringify(e.selection).includes("opaque-"));
+      process.env.PRM_SIGN_IN_CHOICE = e.selection.choices[1].reference;
+      return true;
+    });
+    accounts.reverse();
+    assert.equal(await run(), "selected");
+    accounts.pop();
+    await assert.rejects(
+      run(),
+      (e) => e.selection.reason === "stale or unavailable",
+    );
+    delete process.env.PRM_SIGN_IN_CHOICE;
+  }
 });

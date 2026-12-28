@@ -330,13 +330,9 @@ impl Automation {
 
     /// Always visit the fresh approval URL, including on a reused npm tab.
     pub(crate) async fn open_approval(&mut self, url: &str) -> Result<()> {
-        if let Self::Attached(browser) = self {
-            if !browser.select_origin(url, false).await? {
-                browser.page.goto(url).await?.wait_for_navigation().await?;
-            }
-            return Ok(());
-        }
-        self.goto(url).await
+        self.navigate(url, true)
+            .await
+            .map_err(|_| anyhow::anyhow!("Could not open npm approval page"))
     }
 
     /// Opens `url`; the extension opens a new tab first, then navigates it.

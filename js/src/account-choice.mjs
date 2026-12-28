@@ -86,7 +86,7 @@ export function selectAccount(
     if (
       !stat.isDirectory() ||
       (process.platform !== "win32" &&
-        ((stat.mode & 0o077) !== 0 || stat.uid !== process.getuid()))
+        ((stat.mode & 0o777) !== 0o700 || stat.uid !== process.getuid()))
     ) {
       throw new Error("unsafe state");
     }

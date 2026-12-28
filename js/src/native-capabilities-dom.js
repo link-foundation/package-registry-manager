@@ -2,6 +2,7 @@
 (async () => {
   if (
     location.protocol !== "https:" ||
+    location.port ||
     !__PRM_DOMAINS__.some(
       (d) =>
         location.hostname === d ||

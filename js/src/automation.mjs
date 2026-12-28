@@ -1,4 +1,5 @@
 import {
+  registryLocation,
   attachRegistryBrowser,
   registryTarget,
   reapTargets,
@@ -314,13 +315,7 @@ export async function connectAutomation(
   const close = () =>
     (closing ??= (async () => {
       for (const [tab, { forget, origin }] of owned) {
-        if (
-          tab.url()?.startsWith("https://") &&
-          !tab.url().startsWith(`${origin}/`) &&
-          !/^https:\/\/(identity\.sonatype\.com|github\.com|login\.live\.com|login\.microsoft\.com|login\.microsoftonline\.com)\//.test(
-            tab.url(),
-          )
-        ) {
+        if (!registryLocation(tab.url(), origin)) {
           await forget();
           continue;
         }
@@ -353,12 +348,20 @@ export async function connectAutomation(
   }
   async function selectOrigin(url) {
     const origin = new URL(url).origin;
-    if (selected === origin && page && !page.isClosed?.()) {
+    if (
+      selected === origin &&
+      page &&
+      !page.isClosed?.() &&
+      registryLocation(page.url(), origin)
+    ) {
       return;
     }
     const existing =
       Array.from(owned).find(
-        ([tab, entry]) => entry.origin === origin && !tab.isClosed?.(),
+        ([tab, entry]) =>
+          entry.origin === origin &&
+          !tab.isClosed?.() &&
+          registryLocation(tab.url(), origin),
       )?.[0] ??
       context
         .pages()
@@ -416,7 +419,10 @@ export async function connectAutomation(
         throw new Error("A real target URL is required");
       }
       const origin = new URL(url).origin;
-      if ((endpoint || passive) && selected !== origin) {
+      if (
+        (endpoint || passive) &&
+        (selected !== origin || !registryLocation(page?.url(), origin))
+      ) {
         await selectOrigin(url);
       }
       if (endpoint && approval(url) && page && !owned.has(page)) {
@@ -501,7 +507,9 @@ export async function connectAutomation(
         return;
       }
       if (owned.has(previous)) {
-        await previous.close();
+        if (registryLocation(previous.url(), owned.get(previous).origin)) {
+          await previous.close();
+        }
         await owned.get(previous).forget();
         owned.delete(previous);
       }

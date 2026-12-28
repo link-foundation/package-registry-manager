@@ -178,7 +178,7 @@ impl SignIn {
             domains.push("github.com");
         }
         let domains = serde_json::json!(domains);
-        let allowed = format!("location.protocol === 'https:' && {domains}.some(domain => location.hostname === domain || (!domain.startsWith('login.') && location.hostname.endsWith('.' + domain))) && (document.querySelector('input[type=password],input[type=email],input[name=loginfmt],input[autocomplete=username]') || location.hostname === 'login.microsoftonline.com' || location.hostname === 'login.live.com' || location.hostname === 'login.microsoft.com' || /(?:^|\\/)(?:login|sign[_-]?in|session|sso|oauth|auth|logon)(?:[\\/._-]|$)/i.test(location.pathname))");
+        let allowed = format!("location.protocol === 'https:' && !location.port && {domains}.some(domain => location.hostname === domain || (!domain.startsWith('login.') && location.hostname.endsWith('.' + domain))) && (document.querySelector('input[type=password],input[type=email],input[name=loginfmt],input[autocomplete=username]') || location.hostname === 'login.microsoftonline.com' || location.hostname === 'login.live.com' || location.hostname === 'login.microsoft.com' || /(?:^|\\/)(?:login|sign[_-]?in|session|sso|oauth|auth|logon)(?:[\\/._-]|$)/i.test(location.pathname))");
         let script = format!("({allowed}) ? {script} : null");
         let Some(state) = page
             .evaluate(&script)
