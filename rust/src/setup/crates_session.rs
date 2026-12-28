@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 
 use super::{is_yes, prompt, Session};
 use crate::automation::Automation;
-use crate::browser_options::{BrowserOptions, ImportScope, ImportSource};
+use crate::browser_options::{BrowserOptions, ImportSource};
 use crate::crates_api::{
     attach_with_session, crate_version, first_publish, first_publish_question, read_session,
     sign_in, CratesHost, CRATES_IO_URL, SIGN_IN_TIMEOUT,
@@ -17,8 +17,8 @@ use crate::default_browser::detect_default_browser;
 use crate::model::{Registry, SetupStep};
 use crate::session_lock::ConsoleLock;
 use crate::sign_in_import::{
-    choose_sign_in_source, default_sources, default_unreadable, find_saved_login_sources,
-    find_sign_in_sources, sign_in_domains, source_id, InstalledBrowsers, IMPORT_CHOICES,
+    choose_sign_in_source, default_sources, default_unreadable, find_sign_in_sources,
+    sign_in_domains, source_id, InstalledBrowsers, IMPORT_CHOICES,
 };
 use crate::sign_in_strategy::SignIn;
 use crate::tokens::TokenState;
@@ -312,17 +312,14 @@ impl Session<'_> {
                 profile: None,
             })
         } else {
-            let mut sources = find_sign_in_sources(
+            let sources = find_sign_in_sources(
                 &InstalledBrowsers,
                 &domains,
                 preferred,
                 self.options.verbose,
             );
-            if sources.is_empty() {
-                sources = self.saved_login_sources(browser, &domains, preferred);
-                if !sources.is_empty() {
-                    resolved.import_scope = ImportScope::SavedLogins;
-                }
+            if sources.len() > 1 {
+                anyhow::bail!("selection_required: choose one browser profile");
             }
             sources.into_iter().next().map(|source| ImportSource {
                 browser: source.browser,
@@ -353,7 +350,7 @@ impl Session<'_> {
     /// import. Only a dedicated profile is offered the import, and only
     /// without a named `--browser-import`, which already migrated at launch.
     /// Returns whether the sign-in was imported.
-    async fn offer_sign_in_import(&mut self, domains: &[&str]) -> Result<bool> {
+    pub(super) async fn offer_sign_in_import(&mut self, domains: &[&str]) -> Result<bool> {
         let browser = self.options.browser_options;
         let choice = browser
             .import
@@ -370,20 +367,22 @@ impl Session<'_> {
             return Ok(false);
         }
         let preferred = self.default_source().await;
-        let mut sources = if choice == Some("default") {
+        if choice.is_none() {
+            return Ok(false);
+        }
+        let sources = if choice == Some("default") {
             default_sources(preferred, domains)
         } else {
             find_sign_in_sources(&InstalledBrowsers, domains, preferred, self.options.verbose)
         };
-        let saved = sources.is_empty();
-        if saved && matches!(self.browser, Some(Automation::Attached(_))) {
-            return Ok(false);
-        }
-        if saved {
-            sources = self.saved_login_sources(browser, domains, preferred);
-        }
+        let count = sources.len();
         let Some(source) = choose_sign_in_source(sources, domains, prompt, choice.is_some())?
         else {
+            if count > 0 {
+                anyhow::bail!(
+                    "Sign-in cancelled or selection_required: choose one browser profile"
+                );
+            }
             return Ok(false);
         };
         if let Some(Automation::Attached(slot)) = &self.browser {
@@ -398,9 +397,7 @@ impl Session<'_> {
                 .await;
         }
         let mut imported = browser.clone();
-        if saved {
-            imported.import_scope = ImportScope::SavedLogins;
-        }
+
         imported.import = Some(ImportSource {
             browser: source.browser,
             profile: source.profile,
@@ -412,20 +409,5 @@ impl Session<'_> {
             source.label
         );
         Ok(true)
-    }
-
-    fn saved_login_sources(
-        &self,
-        browser: &BrowserOptions,
-        domains: &[&str],
-        preferred: Option<&str>,
-    ) -> Vec<crate::sign_in_import::SignInSource> {
-        if browser_commander::find_browser_source(&browser.channel)
-            .is_some_and(|source| source.control_protocol.as_deref() == Some("bidi"))
-        {
-            eprintln!("Saved-password migration into Firefox is unavailable in Browser Commander; use --browser-channel chrome for saved-login autofill, or sign in in Firefox.");
-            return Vec::new();
-        }
-        find_saved_login_sources(&InstalledBrowsers, domains, preferred, self.options.verbose)
     }
 }

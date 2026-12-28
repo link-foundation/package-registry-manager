@@ -310,6 +310,9 @@ pub fn choose_sign_in_source(
         domains.join(" / "),
         first.label
     );
+    if auto && sources.len() > 1 {
+        return Ok(None);
+    }
     if auto {
         eprintln!("  {question} yes (--browser-import auto)");
         return Ok(sources.into_iter().next());
@@ -325,7 +328,7 @@ pub fn choose_sign_in_source(
         }
     }
     let choices = if sources.len() > 1 {
-        format!("[Y/n/1-{}]", sources.len())
+        format!("[cancel/1-{}]", sources.len())
     } else {
         "[Y/n]".to_owned()
     };
@@ -334,11 +337,16 @@ pub fn choose_sign_in_source(
     if matches!(answer.to_ascii_lowercase().as_str(), "n" | "no") {
         return Ok(None);
     }
-    let index = answer
+    if sources.len() == 1 && matches!(answer.to_ascii_lowercase().as_str(), "y" | "yes") {
+        return Ok(sources.into_iter().next());
+    }
+    let Some(index) = answer
         .parse::<usize>()
         .ok()
         .filter(|index| (1..=sources.len()).contains(index))
-        .unwrap_or(1);
+    else {
+        return Ok(None);
+    };
     Ok(sources.into_iter().nth(index - 1))
 }
 

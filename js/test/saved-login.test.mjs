@@ -89,66 +89,45 @@ test("bestSavedLogin prefers the registry's own origin over an identity provider
     { origin: "https://github.com/login", username: "me", password: "a" },
     { origin: "https://www.npmjs.com/signup", username: "me", password: "b" },
   ];
-  assert.deepEqual(bestSavedLogin(logins, ["npmjs.com"]), {
-    username: "me",
-    password: "b",
-  });
-  assert.deepEqual(bestSavedLogin(logins, ["npmjs.com", "github.com"]), {
-    username: "me",
-    password: "b",
-  });
-  assert.deepEqual(bestSavedLogin(logins.slice(0, 1), ["npmjs.com"]), {
-    username: "me",
-    password: "a",
-  });
+  assert.equal(bestSavedLogin(logins, ["npmjs.com", "github.com"]), logins[1]);
+  assert.equal(bestSavedLogin(logins.slice(0, 1), ["npmjs.com"]), undefined);
   assert.equal(
-    bestSavedLogin([{ origin: "https://x", username: "me" }]),
+    bestSavedLogin(
+      [...logins, { ...logins[1], username: "other" }],
+      ["npmjs.com"],
+    ),
     undefined,
   );
   assert.equal(bestSavedLogin([]), undefined);
 });
 
-test("fillSavedLoginScript quotes the credential into the page", () => {
-  const script = fillSavedLoginScript({ username: 'me"x', password: "p\\w" });
-  assert.match(script, /const user = "me\\"x";/);
-  assert.match(script, /const secret = "p\\\\w";/);
-  assert.match(script, /HTMLInputElement\.prototype, 'value'/);
-});
-
-test("fillSavedLogin reports whether the field was filled, never the value", async () => {
-  const messages = [];
-  let script = "";
-  const page = {
-    evaluate: async (source) => {
-      script = source;
-      return "filled";
-    },
+test("only a matching account and origin may request native AutoFill", async () => {
+  const { runInNewContext } = await import("node:vm");
+  const login = {
+    username: "selected",
+    origin: "https://example.org/login",
+    password: "never-export",
   };
-  assert.equal(
-    await fillSavedLogin(
-      page,
-      { username: "me", password: "secret" },
-      { log: (message) => messages.push(message) },
-    ),
-    true,
-  );
-  assert.match(script, /secret/);
-  assert.deepEqual(messages, ["  Filled the saved sign-in from your browser."]);
-  assert.equal(
-    await fillSavedLogin(
-      { evaluate: async () => "missing" },
-      { username: "me", password: "s" },
-    ),
-    false,
-  );
-  assert.equal(
-    await fillSavedLogin({}, { username: "me", password: "s" }),
-    false,
-  );
-  assert.equal(
-    await fillSavedLogin({ evaluate: async () => "filled" }, {}),
-    false,
-  );
+  const script = fillSavedLoginScript(login);
+  assert.ok(!script.includes(login.password));
+  let focused = 0;
+  const user = { value: "other", focus: () => focused++ };
+  const location = { origin: "https://example.org" };
+  const page = {
+    evaluate: async (source) =>
+      runInNewContext(source, {
+        location,
+        document: { querySelectorAll: () => [user] },
+      }),
+  };
+  await assert.rejects(fillSavedLogin(page, login), /does not match/);
+  user.value = "selected";
+  location.origin = "https://provider.example";
+  await assert.rejects(fillSavedLogin(page, login), /does not match/);
+  assert.equal(focused, 0);
+  location.origin = "https://example.org";
+  assert.equal(await fillSavedLogin(page, login), false);
+  assert.equal(focused, 1);
 });
 
 test("readSavedLogins decrypts the rows of the requested domains", async () => {
@@ -202,6 +181,7 @@ test("readSavedLogins decrypts the rows of the requested domains", async () => {
     assert.match(opened[0], /Login Data$/);
     assert.equal(opened[0].startsWith(home), false);
     assert.deepEqual(await savedLoginFor(["npmjs.com"], options), {
+      origin: "https://www.npmjs.com/signup",
       username: "konard",
       password: "npm-secret",
     });

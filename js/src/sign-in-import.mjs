@@ -7,7 +7,7 @@ import * as commander from "browser-commander";
 import { mkdtemp, rm, realpath } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { detachedRunner } from "./browser.mjs";
+import { nativeCapabilities } from "./native-capabilities.mjs";
 
 import { catalogueName, resolveExecutable } from "./browser-catalogue.mjs";
 import { detectDefaultBrowser } from "./default-browser.mjs";
@@ -155,7 +155,7 @@ export async function importSignInCookies(session, registry, options = {}) {
   const domains = [
     ...new Set([
       ...identityProviderDomains(registry),
-      ...signInDomains(registry),
+      ...signInDomains(registry, options.route),
     ]),
   ];
   if (domains.length === 0) {
@@ -259,13 +259,6 @@ export async function findSignInSources(domains, options = {}) {
       (options.warn ?? console.error)(
         "Safari sign-ins are unreadable: enable Full Disk Access for your terminal app in Privacy & Security, then restart the terminal app and retry.",
       );
-      await (
-        options.openSettings ??
-        (() =>
-          detachedRunner()("open", [
-            "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles",
-          ]))
-      )().catch(() => {});
     } else if (options.verbose) {
       console.error(`could not read ${browser} sign-in data: ${error.message}`);
     }
@@ -461,6 +454,9 @@ export async function chooseSignInSource(
   }
   const [first] = sources;
   const question = `Import your ${domains.join(" / ")} sign-in from ${first.label} into the automated profile?`;
+  if (auto && sources.length > 1) {
+    return undefined;
+  }
   if (auto) {
     log(`  ${question} yes (--browser-import auto)`);
     return first;
@@ -470,15 +466,21 @@ export async function chooseSignInSource(
       log(`  ${index + 1}. ${source.label} (${source.domains.join(", ")})`),
     );
   }
-  const choices = sources.length > 1 ? `[Y/n/1-${sources.length}]` : "[Y/n]";
+  const choices = sources.length > 1 ? `[cancel/1-${sources.length}]` : "[Y/n]";
   const answer = String(await ask(`${question} ${choices} `)).trim();
   if (/^(?:n|no)$/i.test(answer)) {
+    return undefined;
+  }
+  if (sources.length === 1 && /^(?:y|yes)$/i.test(answer)) {
+    return first;
+  }
+  if (!/^[1-9]\d*$/.test(answer)) {
     return undefined;
   }
   const index = Number(answer);
   return Number.isInteger(index) && index >= 1 && index <= sources.length
     ? sources[index - 1]
-    : first;
+    : undefined;
 }
 
 /**
@@ -503,9 +505,10 @@ export async function resolveImportChoice(choice, domains, options = {}) {
     defaultSource: preferred,
   };
   const sources = await findSignInSources(domains, discovery);
-  const [found] = sources.length
-    ? sources
-    : await findSavedLoginSources(domains, discovery);
+  if (sources.length > 1) {
+    throw new Error("selection_required: choose one browser profile");
+  }
+  const [found] = sources;
   return found
     ? {
         browser: found.browser,
@@ -547,6 +550,10 @@ export async function launchBrowser(browser, domains, options = {}) {
 export async function offerSignInImport(session, domains, verifySession) {
   const browser = session.options.browserOptions;
   const choice = browser?.import?.browser;
+  await nativeCapabilities(session, domains);
+  if (!choice && !session.options.importDiscovery) {
+    return false;
+  }
   if (
     !browser ||
     browser.attach ||
@@ -568,7 +575,7 @@ export async function offerSignInImport(session, domains, verifySession) {
     ...session.options.importDiscovery,
   };
   const preferred = await defaultSource(options);
-  let sources = await findSignInSources(domains, {
+  const sources = await findSignInSources(domains, {
     ...options,
     defaultSource: preferred,
   });
@@ -581,64 +588,54 @@ export async function offerSignInImport(session, domains, verifySession) {
       session.options.log ?? console.log,
     );
     if (!selected) {
+      if (candidates.length) {
+        throw new Error(
+          choice
+            ? "selection_required: choose one browser profile"
+            : "Sign-in cancelled or invalid selection",
+        );
+      }
       return false;
     }
-    for (const source of [
-      selected,
-      ...candidates.filter((candidate) => candidate !== selected),
-    ]) {
-      if (browser.keepOpen || session.automation?.reused) {
-        if (source.savedLogins) {
-          continue;
-        }
-        const { imported } = await importSignInCookies(
-          session.automation,
-          session.plan.registry,
-          { ...options, source },
-        );
-        if (imported && (!verifySession || (await verifySession()))) {
-          return true;
-        }
-        continue;
-      }
-      // Browser Commander #189: password import replaces Login Data. Never import
-      // into a successful or caller-selected target; each attempt gets a fresh one.
-      const profile = await mkdtemp(path.join(os.tmpdir(), "prm-signin-"));
-      (session.importProfiles ??= []).push(profile);
-      session.options.browserProfile = profile;
-      try {
-        await session.reconnect({
-          ...browser,
-          import: {
-            browser: source.browser,
-            profile: source.profile,
-            ...(source.savedLogins ? { savedLogins: true } : {}),
-          },
-        });
-      } catch {
-        (session.options.log ?? console.log)(
-          `Import from ${source.label} was unavailable; trying another candidate.`,
-        );
-        continue;
-      }
-      if (!verifySession || (await verifySession())) {
-        (session.options.log ?? console.log)(
-          `  Imported ${domains.join(" / ")} from ${source.label}${verifySession ? "; signed-in identity verified" : "; authentication remains unverified"}.`,
-        );
+    const source = selected;
+    if (browser.keepOpen || session.automation?.reused) {
+      const { imported } = await importSignInCookies(
+        session.automation,
+        session.plan.registry,
+        { ...options, source, route: session.options.signInRoute },
+      );
+      if (imported && (!verifySession || (await verifySession()))) {
         return true;
       }
+      throw new Error(
+        "Selected session could not be verified. Choose another source explicitly.",
+      );
     }
-    return false;
-  };
-  if (await attempt(sources)) {
+    // Browser Commander #189: password import replaces Login Data. Never import
+    // into a successful or caller-selected target; each attempt gets a fresh one.
+    const profile = await mkdtemp(path.join(os.tmpdir(), "prm-signin-"));
+    (session.importProfiles ??= []).push(profile);
+    session.options.browserProfile = profile;
+    try {
+      await session.reconnect({
+        ...browser,
+        import: {
+          browser: source.browser,
+          profile: source.profile,
+          ...(source.savedLogins ? { savedLogins: true } : {}),
+        },
+      });
+    } catch {
+      throw new Error(
+        "Selected browser profile unavailable. Choose another source explicitly.",
+      );
+    }
+    if (verifySession && !(await verifySession())) {
+      throw new Error(
+        "Selected session could not be verified. Choose another source explicitly.",
+      );
+    }
     return true;
-  }
-  if (browser.keepOpen || session.automation?.reused) {
-    return false;
-  }
-  sources = await findSavedLoginSources(domains, {
-    ...options,
-    defaultSource: preferred,
-  });
+  };
   return attempt(sources);
 }

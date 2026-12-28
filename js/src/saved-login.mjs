@@ -235,37 +235,37 @@ async function openLoginDatabase(file) {
 export function bestSavedLogin(logins, domains = []) {
   // The registry's own site comes first in `domains`; a shared identity
   // provider such as github.com only serves as a fallback.
-  const own = logins.find((login) =>
+  const candidates = logins.filter(
+    (login) =>
+      originMatches(login.origin, domains) && login.username && login.password,
+  );
+  const own = candidates.filter((login) =>
     originMatches(login.origin, domains.slice(0, 1)),
   );
-  const chosen = own ?? logins[0];
-  return chosen?.username && chosen?.password
-    ? { username: chosen.username, password: chosen.password }
-    : undefined;
+  const eligible = own.length ? own : candidates;
+  return eligible.length === 1 ? eligible[0] : undefined;
 }
 
-/**
- * JavaScript that types a saved login into an empty sign-in form the way a
- * person would, so the page's own framework accepts the values.
- */
-export function fillSavedLoginScript({ username, password }) {
-  return `(() => {
-  const user = ${JSON.stringify(String(username))};
-  const secret = ${JSON.stringify(String(password))};
-  const setValue = (element, value) => {
-    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
-    setter.call(element, value);
-    element.dispatchEvent(new Event('input', { bubbles: true }));
-    element.dispatchEvent(new Event('change', { bubbles: true }));
-  };
-  const username = document.querySelector('input[name="username"], input[type="email"], input[autocomplete="username"]');
-  const password = document.querySelector('input[type="password"]');
-  if (!username || !password || password.value) return 'missing';
-  if (!username.value) setValue(username, user);
-  setValue(password, secret);
-  password.dispatchEvent(new Event('blur', { bubbles: true }));
-  return password.value ? 'filled' : 'missing';
-})()`;
+/** Ask the origin-bound browser picker. Never inject a password into page code. */
+export function fillSavedLoginScript({ username, origin }) {
+  let expected;
+  try {
+    expected = new URL(origin);
+  } catch {
+    return "'missing'";
+  }
+  if (expected.protocol !== "https:" || !username) {
+    return "'missing'";
+  }
+  return `(()=>{
+ if(location.origin!==${JSON.stringify(expected.origin)})return 'mismatch';
+ const users=document.querySelectorAll('input[name="username"],input[type="email"],input[autocomplete="username"]');
+ if(users.length!==1)return 'ambiguous';
+ const user=users[0];
+ if(user.value&&user.value!==${JSON.stringify(username)})return 'mismatch';
+ user.focus();
+ return 'picker';
+ })()`;
 }
 
 /**
@@ -283,6 +283,9 @@ export async function fillSavedLogin(
   const result = await page
     .evaluate(fillSavedLoginScript(savedLogin))
     .catch(() => "missing");
+  if (result === "mismatch" || result === "ambiguous") {
+    throw new Error("Selected account or provider does not match this form");
+  }
   if (result === "filled") {
     log("  Filled the saved sign-in from your browser.");
     return true;

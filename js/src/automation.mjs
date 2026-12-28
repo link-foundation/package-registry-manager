@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { registryTarget, reapTargets } from "./registry-target.mjs";
 import os from "node:os";
 import { cp, mkdtemp, symlink, writeFile, rm } from "node:fs/promises";
 import path from "node:path";
@@ -268,7 +268,7 @@ export async function connectAutomation(
       const existing = context
         .pages()
         .find((tab) => tab.url() !== "about:blank");
-      page = existing ?? (await context.newPage());
+      page = existing ?? page;
       if (!existing) {
         await page.goto(options.args[0]);
       }
@@ -277,6 +277,14 @@ export async function connectAutomation(
   let closing;
   const close = () =>
     (closing ??= (async () => {
+      for (const [tab, forget] of owned) {
+        if (!tab.isClosed?.()) {
+          await tab.close().catch(() => {});
+        }
+        if (tab.isClosed?.()) {
+          await forget();
+        }
+      }
       if (endpoint || browser.keepOpen) {
         if (!passive && page && !page.isClosed?.()) {
           await closeExtraPages(page);
@@ -288,53 +296,31 @@ export async function connectAutomation(
         await forgetEndpoint(profile, connection.remoteDebuggingPort);
       }
     })());
-  async function newRegistryPage() {
-    if (!passive || (!endpoint && headless) || !context.newCDPSession) {
-      return context.newPage();
-    }
-    const source = context.pages().find((tab) => !tab.isClosed?.());
-    if (!source) {
-      return context.newPage();
-    }
-    // Playwright opens a foreground tab by default. Match our own target
-    // even when another page opens concurrently in this shared profile.
-    const client = await context.newCDPSession(source);
-    try {
-      const { targetInfo } = await client.send("Target.getTargetInfo");
-      const url = `about:blank#prm-${randomUUID()}`;
-      await client.send("Target.createTarget", {
-        url,
-        background: true,
-        browserContextId: targetInfo.browserContextId,
-      });
-      const matches = (tab) => tab.url() === url;
-      return (
-        context.pages().find(matches) ??
-        context.waitForEvent("page", { predicate: matches, timeout: 10000 })
-      );
-    } finally {
-      await client.detach();
-    }
-  }
+  const owned = new Map();
+  let selected;
   async function selectOrigin(url) {
     const origin = new URL(url).origin;
+    if (selected === origin && page && !page.isClosed?.()) {
+      return;
+    }
     const existing = context
       .pages()
       .find((tab) => !tab.isClosed?.() && tab.url()?.startsWith(`${origin}/`));
     if (existing) {
       page = existing;
-    } else if (
-      (endpoint && page === connection.page) ||
-      page?.isClosed?.() ||
-      page?.url()?.startsWith("https://")
-    ) {
-      page = await newRegistryPage();
+    } else if (passive && endpoint && !owned.has(page)) {
+      page = null;
     }
+    selected = origin;
   }
-
   try {
-    if (passive && domains.length) {
-      await selectOrigin(`https://${startDomain}/`);
+    if (endpoint && !browser.attach) {
+      await reapTargets(context, profile);
+    }
+    if (passive) {
+      if (domains.length) {
+        await selectOrigin(`https://${startDomain}/`);
+      }
     } else {
       await selectRealPage();
     }
@@ -378,18 +364,44 @@ export async function connectAutomation(
     },
     reused: Boolean(endpoint),
     async goto(url) {
-      if (url === "about:blank") {
+      if (/^about:blank/i.test(url)) {
         throw new Error("A real target URL is required");
       }
+      const origin = new URL(url).origin;
+      if (passive && selected !== origin) {
+        await selectOrigin(url);
+      }
       if (!page || page.isClosed?.()) {
-        page = await newRegistryPage();
+        const created = await registryTarget(
+          context,
+          url,
+          browser.attach ? undefined : profile,
+        );
+        page = created.page;
+        owned.set(page, created.forget);
+        selected = origin;
+        return;
+      }
+      if (passive && page.url() === url) {
+        return;
+      }
+      if (
+        selected === origin &&
+        owned.has(page) &&
+        origin === "https://www.nuget.org" &&
+        /^https:\/\/(?:login\.live\.com|login\.microsoftonline\.com|github\.com)\//.test(
+          page.url(),
+        )
+      ) {
+        return;
       }
       try {
         return await page.goto(url);
-      } finally {
-        if (page.url?.() === "about:blank") {
+      } catch (error) {
+        if (owned.has(page)) {
           await page.close().catch(() => {});
         }
+        throw error;
       }
     },
     click: (selector, options) => page.click(selector, options),
@@ -422,7 +434,9 @@ export async function connectAutomation(
         return;
       }
       if (passive) {
-        await previous.close();
+        if (owned.has(previous)) {
+          await previous.close();
+        }
         page = null;
         return;
       }

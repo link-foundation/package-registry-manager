@@ -1,0 +1,13 @@
+{
+  "github": [
+    "npm",
+    "pypi",
+    "crates-io",
+    "docker-hub",
+    "packagist",
+    "rubygems",
+    "jsr",
+    "open-vsx"
+  ],
+  "microsoft": ["nuget", "vscode-marketplace"]
+}

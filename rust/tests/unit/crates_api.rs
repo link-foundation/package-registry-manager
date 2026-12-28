@@ -507,14 +507,14 @@ fn offers_only_the_registry_sign_in_cookies_the_default_browser_first() {
         )
         .expect("choice")
     };
-    assert_eq!(choose("", false), Some(firefox.clone()));
+    assert_eq!(choose("", false), None);
     assert_eq!(choose("2", false), Some(chrome));
     assert_eq!(choose("n", false), None);
-    assert_eq!(choose("y", true), Some(firefox));
+    assert_eq!(choose("y", true), None);
     assert_eq!(asked.len(), 3, "auto does not ask");
     assert_eq!(
         asked[0],
-        "Import your crates.io sign-in from Firefox into the automated profile? [Y/n/1-2] "
+        "Import your crates.io sign-in from Firefox into the automated profile? [cancel/1-2] "
     );
     assert_eq!(
         choose_sign_in_source(Vec::new(), &["crates.io"], |_| bail!("asked"), false)

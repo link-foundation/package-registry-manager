@@ -28,7 +28,7 @@ test("physical browser aliases are inspected once and NuGet domains follow the c
   ]);
 });
 
-test("expired cookie candidates continue to saved login in fresh targets without overwriting an existing profile", async () => {
+test("expired selected session stops before any other login", async () => {
   const targets = [];
   const session = {
     options: {
@@ -50,15 +50,17 @@ test("expired cookie candidates continue to saved login in fresh targets without
       this.saved = browser.import.savedLogins;
     },
   };
-  const imported = await offerSignInImport(
-    session,
-    ["nuget.org"],
-    async () => session.saved === true,
+  await assert.rejects(
+    offerSignInImport(
+      session,
+      ["nuget.org"],
+      async () => session.saved === true,
+    ),
+    /could not be verified/,
   );
-  assert.equal(imported, true);
-  assert.equal(targets.length, 2);
+  assert.equal(targets.length, 1);
   assert.ok(targets.every((target) => target !== "/preserve/target"));
-  assert.notEqual(targets[0], targets[1]);
+
   const { rm } = await import("node:fs/promises");
   for (const target of session.importProfiles) {
     await rm(target, { recursive: true, force: true });

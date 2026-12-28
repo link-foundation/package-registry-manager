@@ -602,45 +602,66 @@ test("expired crate settings are retried and closed connections replaced", async
   assert.deepEqual([connections, reads, closed], [2, 2, 2]);
 });
 
-test("attached passive reads create missing registry tabs in the background", async (t) => {
+test("passive connections create only the requested background target and retain its ID through redirects", async (t) => {
   const profile = await temporary(t);
-  const calls = [];
-  const tabs = [];
+  const created = [],
+    closed = [],
+    tabs = [];
+  const destination = "https://www.nuget.org/account/TrustedPublishing";
+  function tab(id, url) {
+    tabs.push({
+      id,
+      url: () => url,
+      context: () => context,
+      close: async () => closed.push(id),
+      goto: () => assert.fail("duplicate navigation"),
+    });
+  }
   const context = {
     pages: () => tabs,
-    newPage: () => assert.fail("would open a foreground tab"),
-    newCDPSession: async () => ({
-      send(method, args) {
-        calls.push(method);
+    newPage: () => assert.fail("foreground"),
+    newCDPSession: async (page) => ({
+      async send(method, args) {
         if (method === "Target.getTargetInfo") {
-          return { targetInfo: { browserContextId: "profile" } };
+          return {
+            targetInfo: { targetId: page.id, browserContextId: "profile" },
+          };
         }
+        assert.equal(method, "Target.createTarget");
         assert.equal(args.background, true);
-        assert.equal(args.browserContextId, "profile");
-        tabs.push({ url: () => args.url, context: () => context });
+        created.push(args.url);
+        tab("unrelated", args.url);
+        tab("owned", "https://login.microsoftonline.com/common");
+        return { targetId: "owned" };
       },
-      detach: async () => calls.push("detach"),
+      detach: async () => {},
     }),
   };
-  tabs.push({ url: () => "https://example.org/", context: () => context });
-  const page = await connectAutomation(
-    { browser, profile, domains: ["crates.io"], passive: true },
-    {
-      runningEndpoint: async () => "ws://localhost/",
-      connectBrowser: async () => ({
-        page: tabs[0],
-        detach: async () => calls.push("disconnect"),
-      }),
-    },
-  );
+  tab("user", "https://example.org/");
+  const connect = () =>
+    connectAutomation(
+      {
+        browser: { ...browser, keepOpen: true },
+        profile,
+        domains: ["www.nuget.org"],
+        passive: true,
+      },
+      {
+        runningEndpoint: async () => "ws://localhost/",
+        connectBrowser: async () => ({ page: tabs[0], detach: async () => {} }),
+      },
+    );
+  await (await connect()).close();
+  const page = await connect();
+  await page.selectOrigin(destination);
+  assert.deepEqual(created, []);
+  await page.goto(destination);
+  await page.selectOrigin(destination);
+  await page.goto(destination);
+  assert.equal(page.url(), "https://login.microsoftonline.com/common");
   await page.close();
-  assert.equal(tabs[0].url(), "https://example.org/");
-  assert.deepEqual(calls, [
-    "Target.getTargetInfo",
-    "Target.createTarget",
-    "detach",
-    "disconnect",
-  ]);
+  assert.deepEqual(created, [destination]);
+  assert.deepEqual(closed, ["owned"]);
 });
 
 test("a cached public crate 404 proves absence but an inaccessible image does not", async () => {

@@ -21,7 +21,7 @@ const run = promisify(execFile);
  * sessionStorage marker prevents repeated automatic submissions after a failed
  * sign-in or a 2FA page reload.
  */
-export function signInScript() {
+export function signInScript(selected) {
   return `(() => {
     ${CHALLENGE_SNIPPET}
     const form = Array.from(document.forms).find(candidate =>
@@ -31,6 +31,7 @@ export function signInScript() {
     if (!form) return { present: false, prefilled: false, submitted: false, challenge };
     const username = form.querySelector('input[name="username"], input[autocomplete="username"], input[type="email"]');
     const password = form.querySelector('input[type="password"]');
+    ${selected ? `if(location.origin!==${JSON.stringify(new URL(selected.origin).origin)}||(username.value&&username.value!==${JSON.stringify(selected.username)}))throw new Error("Account mismatch");` : ""}
     const prefilled = Boolean(username?.value && password?.value && !username.disabled && !password.disabled);
     if (!prefilled) return { present: true, prefilled: false, submitted: false };
     for (const field of [username, password]) {
@@ -452,7 +453,12 @@ export async function submitPrefilledSignIn(
       continue;
     }
     const signIn =
-      (await page.evaluate(signInScript()).catch(() => ({}))) ?? {};
+      (await page.evaluate(signInScript(savedLogin)).catch(() => {
+        if (savedLogin) {
+          throw new Error("Selected sign-in could not be verified");
+        }
+        return {};
+      })) ?? {};
     if (signal?.aborted) {
       return undefined;
     }
@@ -643,7 +649,12 @@ export async function fillPublisherForm(
           "  PyPI needs email confirmation for this device; open the link from noreply@pypi.org in the automated Chrome window.",
         );
       }
-      const signIn = await page.evaluate(signInScript()).catch(() => ({}));
+      const signIn = await page.evaluate(signInScript(savedLogin)).catch(() => {
+        if (savedLogin) {
+          throw new Error("Selected sign-in could not be verified");
+        }
+        return {};
+      });
       if (
         signIn.present &&
         !signIn.prefilled &&

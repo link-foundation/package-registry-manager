@@ -128,7 +128,7 @@ test("Python build installs its frontend only into an isolated environment (#50)
   assert.deepEqual(calls[2][1], ["-m", "build"]);
 });
 
-test("auto import falls back to saved logins and restricts migration domains (#52)", async () => {
+test("auto import leaves saved logins in the native picker (#52)", async () => {
   const source = await imports.resolveImportChoice("auto", ["pypi.org"], {
     sources: ["chrome"],
     defaultBrowserName: "Google Chrome",
@@ -136,11 +136,7 @@ test("auto import falls back to saved logins and restricts migration domains (#5
     readCookies: async () => [],
     migrateProfile: async () => ({ migrated: { passwords: 1 }, skipped: [] }),
   });
-  assert.equal(source?.browser, "chrome");
-  assert.deepEqual(
-    imports.migrationFor(source, "domains", ["pypi.org"]).include,
-    ["cookies", "passwords", "passkeys"],
-  );
+  assert.equal(source, null);
 });
 
 test("Safari access denial is visible without verbose output (#50)", async () => {
@@ -160,7 +156,7 @@ test("Safari access denial is visible without verbose output (#50)", async () =>
   assert.ok(
     warnings.some((message) => /Full Disk Access.*restart/i.test(message)),
   );
-  assert.equal(opened, true);
+  assert.equal(opened, false);
 });
 
 test("naming refusal lists verified free alternatives and keeps the session during deferred cleanup (#51)", async () => {

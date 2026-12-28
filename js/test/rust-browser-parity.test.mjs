@@ -18,8 +18,21 @@ test("Rust and JavaScript use identical passkey and GitHub sign-in predicates", 
   const script = await source("sign-in-strategy-dom.js");
   for (const allowGithub of [true, false]) {
     assert.equal(
-      script.replace("__PRM_GITHUB__", String(allowGithub)),
+      script
+        .replaceAll("__PRM_GITHUB__", String(allowGithub))
+        .replaceAll("__PRM_MICROSOFT__", "false"),
       signInStrategyScript({ github: allowGithub }).trim(),
     );
   }
+});
+
+test("registry provider matrix is shared", async () => {
+  assert.deepEqual(
+    JSON.parse(await source("sign-in-capabilities.json")),
+    (
+      await import("../src/sign-in-capabilities.json", {
+        with: { type: "json" },
+      })
+    ).default,
+  );
 });
