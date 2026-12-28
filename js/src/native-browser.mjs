@@ -68,6 +68,7 @@ export function tabPrefix(url) {
  */
 export const PAGE_STATE = `(() => {
   const text = document.body ? document.body.innerText : '';
+  if (/(?:passkey|security key|webauthn|authentication).{0,60}(?:cancelled|canceled)/i.test(text)) return { failure: 'authentication cancelled' };
 ${CHALLENGE_SNIPPET}
   const failure = /something went wrong/i.test(text)
     ? 'the approval page reported Something went wrong'
@@ -87,7 +88,7 @@ ${CHALLENGE_SNIPPET}
     url: location.href,
     failure,
     challenge,
-    dismissed: /(?:passkey|security key|webauthn|authentication).{0,60}(?:cancelled|canceled|dismissed|failed to start|could not start|notallowederror)/i.test(text), key: Boolean(key),
+    dismissed: /(?:passkey|security key|webauthn|authentication).{0,60}(?:dismissed|failed to start|could not start|notallowederror)/i.test(text), key: Boolean(key),
     keyLabel: key ? label(key) : '',
     submit: Boolean(submit),
     filled: Boolean(password && password.value.length > 0),

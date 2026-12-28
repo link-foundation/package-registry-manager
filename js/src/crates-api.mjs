@@ -127,11 +127,11 @@ export async function signIn(page, options = {}) {
   let session = await readSession(page);
   const signedInBefore = session.signedIn;
   if (!session.signedIn) {
-    await page.focus?.();
     log(
       "  Not signed in to crates.io; finish the GitHub sign-in in the automated browser.",
     );
     if (!(await page.evaluate(LOGIN_CLICK_SCRIPT))) {
+      await page.focus?.();
       log('  Click "Log in with GitHub" on crates.io.');
     }
     await submitPrefilledSignIn(page, {
@@ -157,7 +157,7 @@ export async function signIn(page, options = {}) {
       session = await readSession(page);
     }
   }
-  log(`  Signed in to crates.io as ${session.login ?? "your account"}.`);
+  log("  Signed in to crates.io.");
   if (!session.emailVerified) {
     const sent = session.emailSent
       ? " A verification email was sent; follow its link,"
@@ -523,9 +523,12 @@ export async function runCratesApiStep(session, step) {
       if (!saved.signedIn) {
         // Whether imported or signed in by hand, the sign-in is this run's.
         conditions.add("crates-signed-in");
-        if (await offerSignInImport(session, domains)) {
+        await offerSignInImport(session, domains, async () => {
           page = await session.automatedPage();
-        }
+          await ensureCratesPage(page);
+          const imported = await readSession(page);
+          return imported.signedIn && imported.emailVerified;
+        });
       }
       if (!saved.signedIn || !saved.emailVerified) {
         const verified = await signIn(page, options);

@@ -344,7 +344,8 @@ test("signs in with GitHub, then requires a verified email", async () => {
     page.calls.some((call) => call.click),
     "clicked Log in with GitHub",
   );
-  assert.match(text, /Signed in to crates.io as maintainer/);
+  assert.match(text, /Signed in to crates.io/);
+  assert.doesNotMatch(text, /maintainer/);
   const unverified = await captured(() =>
     signIn(stubPage({ "GET /api/v1/me": signedIn(false) })),
   );

@@ -522,3 +522,11 @@ test("native Accessibility raises only the window containing an npm prompt", asy
   assert.equal(observe(), "visible");
   assert.deepEqual(events, ["AXRaise", true]);
 });
+
+test("explicit passkey cancellation ends the approval without retry", () => {
+  const state = runInNewContext(npmApprovalState, {
+    location: { protocol: "https:", hostname: "www.npmjs.com" },
+    document: { body: { innerText: "Passkey authentication cancelled" } },
+  });
+  assert.match(state.failure, /cancelled/);
+});

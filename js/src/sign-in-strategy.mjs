@@ -5,7 +5,9 @@ export const GITHUB_SIGN_IN_REGISTRIES = Object.freeze(capabilities.github);
 const dom = readFileSync(
   new URL("./sign-in-strategy-dom.js", import.meta.url),
   "utf8",
-).trim();
+)
+  .replaceAll("\r\n", "\n")
+  .trim();
 export function supportsGithubSignIn(registry, route = "work") {
   if (registry === "nuget") {
     return route === "github";

@@ -50,6 +50,9 @@ impl CratesHost for PublishHost<'_, '_> {
     }
 
     async fn evaluate(&mut self, script: &str) -> Result<Value> {
+        if self.sign_in.cancelled {
+            bail!("Sign-in cancelled");
+        }
         let response = self.session.automated().await?.evaluate(script).await?;
         if response["status"] == 401 || response["status"] == 403 {
             self.session.toggle("crates-verified", false);
@@ -161,9 +164,15 @@ impl Session<'_> {
                 if !saved.signed_in {
                     // Whether imported or signed in by hand, the sign-in is this run's.
                     self.conditions.insert("crates-signed-in");
-                    self.offer_sign_in_import(domains).await?;
+                    if self.offer_sign_in_import(domains).await? {
+                        let mut imported = PublishHost::new(self, step);
+                        imported.goto(CRATES_IO_URL).await?;
+                        let account = read_session(&mut imported).await?;
+                        if !account.signed_in || !account.email_verified {
+                            bail!("Selected crates.io session could not be verified. Choose another source explicitly.");
+                        }
+                    }
                 }
-                self.automated().await?.focus().await;
                 let interval = self.options.poll_interval;
                 let mut host = PublishHost::new(self, step);
                 sign_in(&mut host, interval, SIGN_IN_TIMEOUT).await?;

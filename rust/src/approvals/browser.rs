@@ -15,6 +15,7 @@ const STATE: &str = r"(() => {
   if (location.protocol === 'chrome-error:') return { failure: 'the approval page could not load' };
   if (location.protocol !== 'https:' || !/(^|\.)npmjs\.com$/i.test(location.hostname)) return {};
   const text = document.body?.innerText ?? '';
+  if (/(?:passkey|security key|webauthn|authentication).{0,60}(?:cancelled|canceled)/i.test(text)) return { failure: 'authentication cancelled' };
   if (document.querySelector('#challenge-form,#challenge-stage,iframe[src*=cloudflare]') || /performing security verification|checking your browser|just a moment|verify you are human/i.test(text)) return { challenge:true };
   if (/something went wrong/i.test(text)) return { failure: 'the approval page reported Something went wrong' };
   if (/\bexpired\b|\binvalid (?:approval|link|session)\b/i.test(text)) {
@@ -29,7 +30,7 @@ const STATE: &str = r"(() => {
     if (marked !== button) marked.removeAttribute('data-prm-npm-security-key');
   }
   button?.setAttribute('data-prm-npm-security-key', '');
-  return { cooldown: box ? box.checked : null, dismissed: /(?:passkey|security key|webauthn|authentication).{0,60}(?:cancelled|canceled|dismissed|failed to start|could not start|notallowederror)/i.test(text), key: Boolean(button) };
+  return { cooldown: box ? box.checked : null, dismissed: /(?:passkey|security key|webauthn|authentication).{0,60}(?:dismissed|failed to start|could not start|notallowederror)/i.test(text), key: Boolean(button) };
 })()";
 
 #[derive(Default, Deserialize)]
@@ -160,6 +161,9 @@ async fn watch_page(
             }
         } else if !requested_key && state.cooldown.is_none() {
             page.sign_in(&mut strategy).await;
+            if strategy.cancelled {
+                return "authentication cancelled".to_owned();
+            }
         }
         if Instant::now() >= deadline {
             return "the browser approval deadline elapsed".to_owned();
