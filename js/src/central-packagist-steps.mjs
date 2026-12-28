@@ -128,7 +128,12 @@ async function ensureCentralPair(session, step) {
     };
   }
   const { slug, present, missing } = await secretPresence(session, names);
-  if (!missing.length && process.env.PRM_REPLACE_CENTRAL_PAIR !== slug) {
+  const key = JSON.stringify([slug, ...names]);
+  if (
+    !missing.length &&
+    (process.env.PRM_REPLACE_CENTRAL_PAIR !== slug ||
+      session.options.centralPairs?.has(key))
+  ) {
     const expiry = await centralExpiry(services(session), slug, names);
     return {
       status: expiry.expired ? "expired" : "present",
@@ -253,6 +258,7 @@ async function ensureCentralPair(session, step) {
       }),
     );
   }
+  session.options.centralPairs?.add(key);
   session.conditions.add("central-pair-stored");
   return {
     status: "configured",

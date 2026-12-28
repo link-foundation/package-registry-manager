@@ -37,7 +37,7 @@ function session(root, github) {
       return {
         goto: async () => {},
         evaluate: async (script) =>
-          script === READ_TOKEN
+          script.includes(READ_TOKEN)
             ? {
                 id: "new",
                 value: "sensitive-value",
@@ -206,7 +206,7 @@ test("a shared credential can be rotated from a different repository without los
       run.automatedPage = async () => ({
         goto: async () => {},
         evaluate: async (script) =>
-          script === READ_TOKEN
+          script.includes(READ_TOKEN)
             ? { id: `token-${index}`, value: "private-value" }
             : true,
       });
@@ -398,7 +398,7 @@ test("repository fallback and its reason appear in the printed setup summary (#4
         automation: {
           goto: async () => {},
           evaluate: async (script) =>
-            script === READ_TOKEN
+            script.includes(READ_TOKEN)
               ? { id: "new", value: "private-value" }
               : true,
           close: async () => {},
@@ -444,7 +444,7 @@ test("--yes automates Docker Hub creation and revokes old managed tokens (#43)",
     run.automatedPage = async () => ({
       goto: async () => {},
       evaluate: async (script) => {
-        if (script === READ_TOKEN) {
+        if (script.includes(READ_TOKEN)) {
           return {
             id: "token-id",
             value: "sensitive-value",

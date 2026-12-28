@@ -398,7 +398,11 @@ impl Automation {
             );
         } else {
             let existing = tabs.iter().find(|t| {
-                !refresh && !url.contains(['?', '#']) && !url.contains("npmjs.com/") && t.url == url
+                !refresh
+                    && !url.contains(['?', '#'])
+                    && reqwest::Url::parse(url)
+                        .is_ok_and(|u| !matches!(u.host_str(), Some("npmjs.com" | "www.npmjs.com")))
+                    && t.url == url
             });
             *borrowed = existing.is_some();
             let tab = if let Some(tab) = existing {

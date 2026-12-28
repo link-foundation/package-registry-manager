@@ -1,6 +1,12 @@
 /* global document, CSS */
 /** Read the one-time dialog and match its username to server lifetime metadata. */
 export default async function readCentralPair() {
+  if (
+    globalThis.location &&
+    globalThis.location.origin !== "https://central.sonatype.com"
+  ) {
+    return {};
+  }
   const root =
     document.querySelector('[data-test="view-token-modal"], [role="dialog"]') ??
     document.body;

@@ -228,6 +228,15 @@ fn background_target(url: &str) -> CreateTargetParams {
 
 pub(super) const DEFAULT_START: &str = "chrome://version/";
 
+fn npm_approval(url: &str) -> bool {
+    Url::parse(url).is_ok_and(|u| {
+        matches!(u.host_str(), Some("npmjs.com" | "www.npmjs.com"))
+            && (u.path().starts_with("/auth/")
+                || u.path() == "/login"
+                || u.path().starts_with("/login/"))
+    })
+}
+
 fn matches_start(url: &str, start: &str) -> bool {
     if start == DEFAULT_START {
         // A connection without a registry should resume the running page.
@@ -376,10 +385,7 @@ impl AttachedBrowser {
         }
         for page in self.browser.pages().await? {
             let current = page.url().await.ok().flatten().unwrap_or_default();
-            if same_origin(&current, start)
-                && !current.contains("npmjs.com/auth/")
-                && !start.contains("npmjs.com/auth/")
-            {
+            if same_origin(&current, start) && !npm_approval(&current) && !npm_approval(start) {
                 self.page = page;
                 return Ok(!refresh && current == start);
             }

@@ -79,13 +79,16 @@ export async function distributionEvidence(
               `repos/${slug}/releases/tags/${encodeURIComponent(tag)}`,
             ),
           );
-          evidence.commit = doc.target_commitish;
+          const ref = JSON.parse(
+            await read(`repos/${slug}/commits/${encodeURIComponent(tag)}`),
+          );
+          evidence.commit = ref.sha;
           const sha = release.run.head_sha;
           if (
             !sha ||
             doc.tag_name !== tag ||
             doc.draft ||
-            doc.target_commitish !== sha
+            evidence.commit !== sha
           ) {
             continue;
           }
@@ -150,7 +153,11 @@ export async function distributionEvidence(
           }
           return expected.every((part, i) => {
             const label = actual.at(i - expected.length);
-            return label === part || label?.startsWith(`${part} (`);
+            return (
+              label === part ||
+              label?.startsWith(`${part} (`) ||
+              (actual.length === 1 && label?.replaceAll(" ", "-") === part)
+            );
           });
         })
       ) {

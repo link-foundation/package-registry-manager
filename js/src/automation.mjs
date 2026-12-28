@@ -307,7 +307,9 @@ export async function connectAutomation(
   const context = page.context();
   const placeholder = (tab) => !tab.url?.() || /^about:blank/i.test(tab.url());
   const approval = (url) =>
-    /^https:\/\/(?:www\.)?npmjs\.com\/(?:auth|login|settings)\//.test(url);
+    /^https:\/\/(?:www\.)?npmjs\.com\/(?:auth\/|login(?:[/?]|$)|settings\/)/.test(
+      url,
+    );
   let closing;
   const close = () =>
     (closing ??= (async () => {
@@ -577,7 +579,7 @@ async function connectExtension(dependencies) {
             !refresh &&
             !url.includes("?") &&
             !url.includes("#") &&
-            !url.includes("npmjs.com/") &&
+            !["npmjs.com", "www.npmjs.com"].includes(new URL(url).hostname) &&
             tabs.find((t) => t.url === url);
           borrowed = Boolean(existing);
           ownedId = existing ? existing.tabId : (await relay.newTab(url)).tabId;

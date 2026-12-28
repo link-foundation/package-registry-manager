@@ -135,6 +135,9 @@ test("verified distribution and green fallback stay separate from publication", 
       if (args[1].endsWith("/logs")) {
         return "OIDC request rejected: HTTP 422; codes=invalid-publisher fallback";
       }
+      if (args[1].includes("/commits/")) {
+        return JSON.stringify({ sha: "abc" });
+      }
       if (args[1].endsWith("/5")) {
         return `${hash}  ${archive}`;
       }
@@ -148,7 +151,7 @@ test("verified distribution and green fallback stay separate from publication", 
       });
     },
   );
-  assert.equal(reads, 3);
+  assert.equal(reads, 4);
   assert.equal(result[0].github_distribution.state, "verified");
   assert.match(result[2].action, /422 invalid-publisher, fallback attempted/);
 });
@@ -238,6 +241,7 @@ test("both CLIs use the same evidence and browser scripts", async () => {
     "nuget-page.mjs",
     "account-choice.mjs",
     "native-capabilities-dom.js",
+    "provider-outcome.js",
   ]) {
     assert.equal(
       await readFile(new URL(`../src/${file}`, import.meta.url), "utf8"),
@@ -355,4 +359,37 @@ test("extension borrows exact settings target and never closes or focuses it", a
     await readFile(path.join(extensionDirectory, "relay-handler.js"), "utf8"),
     /active: false/,
   );
+});
+test("provider-backed credential reads are origin scoped and distinguish denied, throttled and rejected sessions", async () => {
+  const guard = await readFile(
+    new URL("../src/provider-outcome.js", import.meta.url),
+    "utf8",
+  );
+  const check = (
+    origin,
+    status,
+    innerText = "Try a different device or authentication method",
+  ) =>
+    runInNewContext(guard, {
+      URL,
+      location: { origin },
+      performance: { getEntriesByType: () => [{ responseStatus: status }] },
+      document: {
+        body: { innerText },
+        readyState: "complete",
+        querySelector: () => null,
+      },
+    })("https://dev.azure.com/settings", () => ({ returned: true }));
+  for (const origin of [
+    "https://github.com",
+    "https://login.microsoftonline.com",
+    "https://accounts.google.com",
+  ]) {
+    assert.equal(check(origin, 400).rejected, true);
+    assert.equal(check(origin, 429).throttled, true);
+    assert.equal(check(origin, 200, "Request denied").cancelled, true);
+    assert.equal(check(origin, 200).returned, undefined);
+  }
+  assert.equal(check("https://dev.azure.com", 200).returned, true);
+  assert.equal(check("https://dev.azure.com.example", 200).returned, undefined);
 });
