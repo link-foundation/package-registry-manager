@@ -21,15 +21,15 @@ const STATE: &str = r"(() => {
     return { failure: 'the approval page reported an expired or invalid link' };
   }
   const box = document.querySelector('#cooldownOptin_didOptForCooldown');
-  const button = Array.from(document.querySelectorAll('button')).find((candidate) =>
-    /^(?:use|authenticate with|continue with)\s+security key$/i.test(candidate.innerText.trim()) &&
+  const button = Array.from(document.querySelectorAll('button, input[type=submit], [role=button]')).find((candidate) =>
+    /^(?:use|authenticate with|continue with|sign in with|log in with)\s+(?:a\s+|your\s+|this\s+)?(?:security key|passkey|touch id|device)$/i.test((candidate.innerText || candidate.value || candidate.getAttribute('aria-label') || '').trim()) &&
     !candidate.matches(':disabled') && candidate.getClientRects().length
   );
   for (const marked of document.querySelectorAll('[data-prm-npm-security-key]')) {
     if (marked !== button) marked.removeAttribute('data-prm-npm-security-key');
   }
   button?.setAttribute('data-prm-npm-security-key', '');
-  return { cooldown: box ? box.checked : null, key: Boolean(button) };
+  return { cooldown: box ? box.checked : null, dismissed: /(?:passkey|security key|webauthn|authentication).{0,60}(?:cancelled|canceled|dismissed|failed to start|could not start|notallowederror)/i.test(text), key: Boolean(button) };
 })()";
 
 #[derive(Default, Deserialize)]
@@ -38,18 +38,64 @@ struct State {
     #[serde(default)]
     key: bool,
     #[serde(default)]
+    dismissed: bool,
+    #[serde(default)]
     challenge: bool,
     failure: Option<String>,
 }
 
+#[derive(Default)]
+pub struct Prompt {
+    seen: bool,
+    retried: bool,
+    dismissed: bool,
+}
+
+#[cfg(target_os = "macos")]
+pub async fn focus_native_prompt() -> bool {
+    crate::session_lock::mac_command(
+        "/usr/bin/osascript",
+        &["-l", "JavaScript", "-e", include_str!("../npm-prompt.js")],
+    )
+    .await
+    .is_some_and(|result| matches!(result.stdout.trim_ascii(), b"raised" | b"visible"))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn focus_native_prompt() -> std::future::Ready<bool> {
+    std::future::ready(false)
+}
+
+impl Prompt {
+    pub async fn observe<F: std::future::Future<Output = bool>>(
+        &mut self,
+        pending: &mut bool,
+        dismissed: bool,
+        focus: impl FnOnce() -> F,
+    ) {
+        if *pending && dismissed && !self.dismissed && !self.retried {
+            *pending = false;
+            self.retried = true;
+            self.seen = false;
+        } else if *pending && !self.seen {
+            self.seen = focus().await;
+        }
+        self.dismissed = dismissed;
+    }
+}
+
 trait ApprovalPage {
+    async fn focus_prompt(&self) -> bool;
     async fn state(&self) -> State;
     async fn click(&self, selector: &str) -> Result<()>;
-    async fn focus(&self) {}
     async fn sign_in(&self, _strategy: &mut SignIn) {}
 }
 
 impl ApprovalPage for Automation {
+    async fn focus_prompt(&self) -> bool {
+        focus_native_prompt().await
+    }
+
     async fn state(&self) -> State {
         self.evaluate(STATE)
             .await
@@ -60,10 +106,6 @@ impl ApprovalPage for Automation {
 
     async fn click(&self, selector: &str) -> Result<()> {
         self.click(selector).await
-    }
-
-    async fn focus(&self) {
-        self.focus().await;
     }
 
     async fn sign_in(&self, strategy: &mut SignIn) {
@@ -84,15 +126,13 @@ async fn watch_page(
 ) -> String {
     let mut deadline = Instant::now() + timeout;
     let mut requested_key = false;
+    let mut prompt = Prompt::default();
 
     let mut strategy = SignIn::default();
     loop {
-        let paused = lock.wait(page.focus()).await;
+        let paused = lock.wait(async {}).await;
         deadline += paused;
         strategy.pause(paused);
-        if !paused.is_zero() {
-            requested_key = false;
-        }
         let started = Instant::now();
         let state = page.state().await;
         if state.challenge {
@@ -105,6 +145,9 @@ async fn watch_page(
         if let Some(failure) = state.failure {
             return failure;
         }
+        prompt
+            .observe(&mut requested_key, state.dismissed, || page.focus_prompt())
+            .await;
         if !requested_key && state.cooldown == Some(false) {
             let _ = page.click(COOLDOWN).await;
         } else if !requested_key && state.key {
@@ -137,10 +180,16 @@ mod tests {
         challenges: Cell<u8>,
         box_clicks: Cell<usize>,
         after_key: Cell<usize>,
+        probes: RefCell<Vec<usize>>,
         clicks: RefCell<Vec<String>>,
     }
 
     impl ApprovalPage for Page {
+        fn focus_prompt(&self) -> impl Future<Output = bool> {
+            self.probes.borrow_mut().push(self.after_key.get());
+            ready(self.after_key.get() == 2)
+        }
+
         fn state(&self) -> impl Future<Output = State> {
             if self.challenges.get() > 0 {
                 self.challenges.set(self.challenges.get() - 1);
@@ -152,12 +201,13 @@ mod tests {
             let mut state = State {
                 cooldown: Some(self.box_clicks.get() >= 2),
                 key: true,
+                dismissed: false,
                 challenge: false,
                 failure: None,
             };
             if self.clicks.borrow().iter().any(|selector| selector == KEY) {
                 self.after_key.set(self.after_key.get() + 1);
-                if self.after_key.get() == 3 {
+                if self.after_key.get() == 4 {
                     state.failure = Some("Something went wrong".to_owned());
                 }
             }
@@ -176,6 +226,23 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn only_a_new_dismissal_allows_one_retry_and_a_new_prompt() {
+        let mut prompt = Prompt::default();
+        let mut pending = true;
+        prompt.observe(&mut pending, false, || ready(true)).await;
+        assert!(prompt.seen && pending);
+        prompt.observe(&mut pending, true, || ready(false)).await;
+        assert!(!prompt.seen && !pending);
+
+        pending = true;
+        prompt.observe(&mut pending, true, || ready(true)).await;
+        assert!(prompt.seen && pending);
+        prompt.observe(&mut pending, false, || ready(false)).await;
+        prompt.observe(&mut pending, true, || ready(false)).await;
+        assert!(pending);
+    }
+
+    #[tokio::test]
     async fn npm_approval_clicks_once_after_readback_and_keeps_watching() {
         let page = Page::default();
         // The challenge alone outlasts the active budget.
@@ -189,5 +256,7 @@ mod tests {
         .await;
         assert_eq!(failure, "Something went wrong");
         assert_eq!(*page.clicks.borrow(), [COOLDOWN, COOLDOWN, KEY]);
+        // No probes before the click or after the second probe finds the dialog.
+        assert_eq!(*page.probes.borrow(), [1, 2]);
     }
 }

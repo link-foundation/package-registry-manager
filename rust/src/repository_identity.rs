@@ -382,15 +382,38 @@ pub(crate) fn required_grants(package: &Package) -> &'static [&'static str] {
     }
 }
 
+fn unexpected_grants(grants: &[String], package: &Package) -> bool {
+    grants
+        .iter()
+        .any(|s| !matches!(s.as_str(), "createPackage" | "createStagedPackage"))
+        || (required_grants(package) == ["createStagedPackage"]
+            && grants.iter().any(|s| s == "createPackage"))
+}
+
+pub(crate) fn grant_warning(entry: &PublisherIdentity, package: &Package) -> Option<&'static str> {
+    if package.registry != Registry::Npm {
+        return None;
+    }
+    let grants = entry.permissions.as_ref()?;
+    if unexpected_grants(grants, package) {
+        return Some("Unexpected npm permissions. Review the stored publisher before continuing.");
+    }
+    (required_grants(package) == ["createPackage"]
+        && grants.iter().any(|s| s == "createStagedPackage")
+        && grants.iter().any(|s| s == "createPackage"))
+        .then_some("npm also granted stage publish alongside direct publish. Only direct publish was requested. Review this registry-added capability.")
+}
+
 pub(crate) fn grants_match(entry: &PublisherIdentity, package: &Package) -> Option<bool> {
     if package.registry != Registry::Npm {
         return Some(true);
     }
     let grants = entry.permissions.as_ref()?;
     Some(
-        required_grants(package)
-            .iter()
-            .all(|required| grants.iter().any(|s| s == *required)),
+        !unexpected_grants(grants, package)
+            && required_grants(package)
+                .iter()
+                .all(|required| grants.iter().any(|s| s == *required)),
     )
 }
 
@@ -425,6 +448,13 @@ pub fn verify_publisher_settings(package: &mut Package, repository: &RepositoryI
         unknown |= result.is_none();
         result == Some(true)
     });
+    if let Some(warning) = entries
+        .iter()
+        .filter(|e| publisher_matches(e, &expected))
+        .find_map(|e| grant_warning(e, package))
+    {
+        package.warnings.push(warning.to_string());
+    }
     if !verified && unknown {
         package.publisher_settings_reason =
             Some("npm grant unknown; check npm trust list --json permissions".into());
@@ -497,7 +527,7 @@ mod grant_tests {
             (
                 "permissions: publish, stage publish",
                 Some(true),
-                Some(true),
+                Some(false),
             ),
         ] {
             let entries = npm_publishers(&format!(

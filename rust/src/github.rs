@@ -129,6 +129,23 @@ impl GithubGateway for GhManager {
             .current_dir(cwd)
             .output()
             .await?;
+        // New gh versions refuse ANSI logs even on a captured pipe. These
+        // bytes are parsed internally and never relayed to the terminal.
+        let output = if !output.status.success()
+            && String::from_utf8_lossy(&output.stderr).contains("--allow-escape-sequences")
+        {
+            Command::new("gh")
+                .args([
+                    "api",
+                    "--allow-escape-sequences",
+                    &format!("repos/{slug}/actions/jobs/{job}/logs"),
+                ])
+                .current_dir(cwd)
+                .output()
+                .await?
+        } else {
+            output
+        };
         if !output.status.success() {
             anyhow::bail!("job log {slug}#{job} is unavailable");
         }

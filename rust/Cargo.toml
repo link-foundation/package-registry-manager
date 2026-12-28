@@ -23,8 +23,10 @@ include = [
     "/src/central-*.mjs",
     "/src/account-tree.mjs",
     "/src/branch-audit.mjs",
+    "/src/release-trigger.mjs",
     "/src/*-dom.js",
     "/src/npm-native-state.js",
+    "/src/npm-prompt.js",
     "/src/packagist-*.mjs",
     "/examples/**/*.rs",
     "/README.md",
@@ -60,6 +62,7 @@ serde_json = "1.0.157"
 tempfile = "3.27.0"
 tokio = { version = "1.55.0", features = ["io-util", "macros", "process", "rt-multi-thread", "sync", "time"] }
 toml = "1.2.3"
+serde-saphyr = { version = "3.2.0", default-features = false, features = ["deserialize"] }
 
 [dev-dependencies]
 serde_json = "1.0.157"

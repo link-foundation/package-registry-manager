@@ -1,9 +1,14 @@
+import { existsSync } from "node:fs";
 import {
   prepareBuild,
   validateExports,
   artifactDigest,
 } from "./npm-artifact.mjs";
-import { rememberPublisher } from "./npm-settings.mjs";
+import {
+  rememberPublisher,
+  requireNpmWrite,
+  isolatedLogin,
+} from "./npm-settings.mjs";
 import { SetupBrowserSession } from "./setup-browser.mjs";
 import {
   readManifest,
@@ -27,7 +32,6 @@ import { stdin, stdout, stderr } from "node:process";
 import { registerCleanup } from "./cleanup.mjs";
 import { verifyBins } from "./verify-bins.mjs";
 import { exec } from "./exec.mjs";
-import { dispatchInputArgs } from "./workflow-inputs.mjs";
 
 import {
   listsTrustedPublisher,
@@ -52,11 +56,16 @@ import { pagesSettingsUrl, pagesState } from "./pages.mjs";
 import { packageDirectory } from "./plan.mjs";
 import { twoFactorMode } from "./prerequisites.mjs";
 import { getJson, probePackage } from "./registry-state.mjs";
-import { PUBLISH_REJECTED, selectReleaseRun } from "./release-runs.mjs";
+import {
+  failureLog,
+  rejectedFor,
+  selectReleaseRun,
+  guardRetry,
+} from "./release-runs.mjs";
 import { runRepositoryRepair } from "./repository-repair.mjs";
 import { buildPythonDistribution } from "./python.mjs";
 import {
-  npmGrant,
+  npmGrantWarning,
   publisherIdentities,
   publisherMatches,
 } from "./repository-identity.mjs";
@@ -220,6 +229,26 @@ export class SetupSession extends SetupBrowserSession {
   }
 
   async runStep(step) {
+    if (["trigger-release", "recover-release"].includes(step.id)) {
+      const { recoverRelease } = await import("./release-recovery.mjs");
+      this.values.run_id = String(
+        await recoverRelease(
+          this.plan,
+          this.options,
+          step.version,
+          step.authorize,
+        ),
+      );
+      this.conditions.delete("release-dispatch");
+      return;
+    }
+    if (
+      ["attach-trusted-publisher", "configure-trusted-publisher"].includes(
+        step.id,
+      )
+    ) {
+      await requireNpmWrite(this);
+    }
     if (step.id === "delete-token-secret") {
       this.options.reads?.clear();
     }
@@ -343,6 +372,7 @@ export class SetupSession extends SetupBrowserSession {
         `could not determine whether ${this.plan.package.name} exists on ${this.plan.registry}`,
       );
     }
+    this.owners = state.registry_owners;
     toggle(this.conditions, "package-missing", !state.exists);
     if (state.trusted === true && this.plan.mode !== "repair") {
       this.conditions.delete("trust-missing");
@@ -363,30 +393,60 @@ export class SetupSession extends SetupBrowserSession {
     );
   }
 
+  hasPublisher(entries) {
+    const expected = this.plan.trusted_publisher;
+    const matches = entries.filter((entry) =>
+      publisherMatches(entry, expected),
+    );
+    if (
+      matches.some((entry) =>
+        publisherMatches(entry, expected, this.plan.package),
+      )
+    ) {
+      return true;
+    }
+    if (matches.length) {
+      throw new Error(
+        "Stored npm permissions differ or could not be verified. Review npm trust list before replacing this publisher.",
+      );
+    }
+    return false;
+  }
+
   async check(step) {
     if (step.id === "inspect-release-run") {
       return this.inspectReleaseRun();
     }
     if (step.id === "check-trust" && this.plan.package.configured_publishers) {
-      const match = this.plan.package.configured_publishers.some((publisher) =>
-        publisherMatches(
-          publisher,
-          this.plan.trusted_publisher,
-          this.plan.package,
-        ),
-      );
+      const match = this.hasPublisher(this.plan.package.configured_publishers);
       toggle(this.conditions, "trust-missing", !match);
       return;
     }
     const result =
-      step.id === "validate-package" && this.plan.registry === "crates-io"
-        ? await validateCrate(this, step)
-        : INTERACTIVE_CHECKS.has(step.id)
-          ? await this.runProcess(step, false)
-          : await this.capture(step);
+      step.id === "read-release-failure"
+        ? await failureLog(this, step)
+        : step.id === "validate-package" && this.plan.registry === "crates-io"
+          ? await validateCrate(this, step)
+          : INTERACTIVE_CHECKS.has(step.id)
+            ? await this.runProcess(step, false)
+            : await this.capture(step);
     const output = String(result.stdout ?? "");
     switch (step.id) {
       case "check-sign-in":
+        if (
+          result.code !== 0 &&
+          this.plan.registry === "npm" &&
+          !this.options.npmAuth?.env
+        ) {
+          await isolatedLogin((this.options.npmAuth ??= {}));
+          toggle(
+            this.conditions,
+            "signed-out",
+            !existsSync(this.options.npmAuth.env.NPM_CONFIG_USERCONFIG) ||
+              (await this.capture(step)).code !== 0,
+          );
+          return;
+        }
         toggle(this.conditions, "signed-out", result.code !== 0);
         return;
       case "check-trust":
@@ -394,14 +454,15 @@ export class SetupSession extends SetupBrowserSession {
         const trusted =
           result.code === 0 &&
           (this.plan.trusted_publisher
-            ? publisherIdentities(output).some((publisher) =>
-                publisherMatches(
-                  publisher,
-                  this.plan.trusted_publisher,
-                  this.plan.package,
-                ),
-              )
+            ? this.hasPublisher(publisherIdentities(output))
             : listsTrustedPublisher(output));
+        if (
+          step.id === "verify-trusted-publisher" &&
+          trusted &&
+          this.plan.trusted_publisher
+        ) {
+          await this.storePublisher(publisherIdentities(output));
+        }
         toggle(this.conditions, "trust-missing", !trusted);
         if (step.id === "verify-trusted-publisher" && !trusted) {
           throw new Error(
@@ -422,7 +483,7 @@ export class SetupSession extends SetupBrowserSession {
           console.log(
             `  Bootstrap preflight requires ${this.bootstrapNames.join(", ")}; fresh existence and publisher checks are required before retry.`,
           );
-        } else if (PUBLISH_REJECTED.test(output)) {
+        } else if (rejectedFor(output, this.plan)) {
           console.log(
             "  It failed at publish: the registry rejected the workflow's trusted publishing identity (OIDC/E404/invalid-publisher). After attaching trust, its failed jobs can be re-run.",
           );
@@ -592,6 +653,7 @@ export class SetupSession extends SetupBrowserSession {
         }
         return recoverBootstrap(this);
       }
+      await guardRetry(this);
       console.log(
         `  Re-running failed release jobs: ${this.releaseSelection.run.url}`,
       );
@@ -637,15 +699,6 @@ export class SetupSession extends SetupBrowserSession {
       if (PAGES_CHANGES.has(step.id)) {
         console.error(
           `warning: could not change GitHub Pages (this needs repository administrator rights); set its source to GitHub Actions at ${this.pagesSettings()}`,
-        );
-        return;
-      }
-      if (step.id === "trigger-release") {
-        if (await this.dispatchWithInputs(step, result)) {
-          return;
-        }
-        console.error(
-          "warning: could not dispatch the workflow; watching its latest run",
         );
         return;
       }
@@ -698,35 +751,50 @@ export class SetupSession extends SetupBrowserSession {
   }
 
   async confirmTrustCreated(output) {
-    if (TRUST_STORED.test(stripAnsi(output))) {
-      this.recordRecoveryChange();
-      const expected = this.plan.trusted_publisher;
-      if (expected) {
-        const item = this.plan.package;
-        item.configured_publishers = [
-          {
-            repository: `${expected.organization}/${expected.repository}`,
-            workflow: expected.workflow,
-            permissions: publisherIdentities(output)[0]?.permissions ?? [
-              ...(item.publish_operation === "stage" ? [] : ["createPackage"]),
-              ...(["stage", "direct-and-stage"].includes(item.publish_operation)
-                ? ["createStagedPackage"]
-                : []),
-            ],
-            environment: expected.environment ?? null,
-          },
-        ];
-        if (!npmGrant(item.configured_publishers[0], item)) {
-          throw new Error(
-            "npm stored a publisher without the required publish permissions",
-          );
-        }
-        item.publisher_settings_verified = true;
-        await rememberPublisher(item, this.options);
-      }
-      console.log("  npm stored the trusted publisher.");
-      this.conditions.delete("trust-missing");
+    const clean = stripAnsi(output);
+    const marker = TRUST_STORED.exec(clean);
+    if (!marker || !this.plan.trusted_publisher) {
+      return;
     }
+    const entries = publisherIdentities(
+      clean.slice(marker.index + marker[0].length),
+    );
+    // Incomplete response leaves verify-trusted-publisher enabled.
+    if (
+      entries.length !== 1 ||
+      !entries[0].workflow ||
+      !entries[0].permissions
+    ) {
+      return;
+    }
+    await this.storePublisher(entries);
+  }
+
+  async storePublisher(entries) {
+    const item = this.plan.package;
+    const entry = entries.find((p) =>
+      publisherMatches(p, this.plan.trusted_publisher),
+    );
+    if (!entry) {
+      throw new Error(
+        "Stored npm repository, workflow or environment differs from the requested publisher. Review npm trust list.",
+      );
+    }
+    const warning = npmGrantWarning(entry, item);
+    if (warning) {
+      console.error(warning);
+    }
+    if (!publisherMatches(entry, this.plan.trusted_publisher, item)) {
+      throw new Error(
+        "Stored npm permissions differ from the requested publisher. Review npm trust list.",
+      );
+    }
+    item.configured_publishers = [entry];
+    item.publisher_settings_verified = true;
+    await rememberPublisher(item, this.options);
+    this.recordRecoveryChange();
+    console.log("  npm stored the trusted publisher.");
+    this.conditions.delete("trust-missing");
   }
 
   recordPack(output) {
@@ -808,7 +876,9 @@ export class SetupSession extends SetupBrowserSession {
     }
     const result = await exec(command.program, command.args, {
       cwd,
-      env: process.env,
+      env: ["npm", "npx"].includes(command.program)
+        ? { ...process.env, ...this.options.npmAuth?.env }
+        : process.env,
       capture: true,
       mirror: this.options.verbose,
       stdin: "ignore",
@@ -825,60 +895,6 @@ export class SetupSession extends SetupBrowserSession {
       process.stderr.write(String(result.stderr ?? ""));
     }
     return result;
-  }
-
-  /**
-   * `gh workflow run` fails with HTTP 422 when a workflow_dispatch input is
-   * required. Read the workflow YAML and retry with declared defaults or the
-   * first choice option, so a release does not need a manual command.
-   */
-  async dispatchWithInputs(step, result) {
-    const output = String(result.stderr ?? "") + String(result.stdout ?? "");
-    if (!/Required input .* not provided|HTTP 422/i.test(output)) {
-      return false;
-    }
-    const workflow = step.command.args[2];
-    if (!workflow) {
-      return false;
-    }
-    const repoFlags = step.command.args.slice(3);
-    const view = await exec(
-      "gh",
-      ["workflow", "view", workflow, "--yaml", ...repoFlags],
-      {
-        cwd: this.cwd(step),
-        env: process.env,
-        capture: true,
-        mirror: this.options.verbose,
-        stdin: "ignore",
-      },
-    );
-    if (view.code !== 0) {
-      return false;
-    }
-    let inputFlags;
-    try {
-      inputFlags = dispatchInputArgs(String(view.stdout ?? ""));
-    } catch (error) {
-      console.error(`warning: ${error.message}`);
-      return false;
-    }
-    if (inputFlags.length === 0) {
-      return false;
-    }
-    const retry = await exec("gh", [...step.command.args, ...inputFlags], {
-      cwd: this.cwd(step),
-      env: process.env,
-      capture: true,
-      mirror: this.options.verbose,
-      stdin: "ignore",
-    });
-    if (retry.code !== 0) {
-      return false;
-    }
-    const values = inputFlags.filter((_, index) => index % 2 === 1).join(", ");
-    console.log(`  Dispatched the workflow with ${values}.`);
-    return true;
   }
 
   runProcess(step, mirror, extra) {

@@ -70,6 +70,7 @@ function buildPlan(inspection, packageInfo, options) {
   ) {
     reason = "template placeholder";
   } else if (
+    packageInfo.registry !== "npm" &&
     owners?.length &&
     owner &&
     !owners.some((name) => name?.toLowerCase() === owner.toLowerCase())
@@ -106,6 +107,15 @@ function buildPlan(inspection, packageInfo, options) {
       plan.mode = "bootstrap";
     }
     return plan;
+  }
+  if (options.recoverRelease) {
+    // The exact target will be checked separately. An old release's trust
+    // cannot establish that the current publisher is still configured.
+    const item = structuredClone(packageInfo);
+    if (item.registry === "npm" && !item.publisher_settings_verified) {
+      delete item.trusted_publishing;
+    }
+    return buildSetupPlan(inspection, item, options);
   }
   const versionMode = versionPlanMode(packageInfo);
   if (

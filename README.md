@@ -171,7 +171,11 @@ is printed with its deadline, such as `Sign in within about 5 minutes (until
 14:05).`; approval links add a reminder that npm asks for the 2FA code on the
 page. When npm offers the five-minute cooldown, the automated browser
 checks the box, verifies it stayed checked, and clicks **Use security key**
-once per link. Complete the Touch ID or security-key prompt in the browser.
+once while approval is pending. It retries once after an explicit dismissal
+or failed launch. The dedicated Chrome profile stays in the background on macOS.
+With Accessibility access, PRM raises the window once when it detects an npm
+Touch ID or security-key dialog that needs attention. Without that access,
+bring the window forward yourself if needed.
 The CLI watches for page errors, expiry, and unsuccessful npm exits and asks
 npm for a fresh link when needed, up to 3 links in total. It stops on success.
 
@@ -188,13 +192,13 @@ without it the CLI prints that hint once and leaves the page to you.
 
 For the Rust CLI, opt into this macOS flow with `--open-with "Google Chrome"`
 and `--browser default`. The CLI waits while the console is locked and
-brings the browser forward after unlock. npm may expire the link during that
+resumes polling after unlock without activating the browser. npm may expire the link during that
 pause, in which case the CLI requests a fresh link. Approve WebAuthn with
 Touch ID or your security key and confirm browser autofill if prompted.
 
-The npm session the CLI opened stays signed in after the run: the token stays
-in npm's user configuration, and the next run reuses it while `npm whoami`
-succeeds, so setting up several packages one after another needs one sign-in.
+The CLI uses an existing npm login when available. If it needs to sign in,
+it keeps an isolated `npm-session/npmrc` alongside the dedicated browser profile.
+Verification and setup reuse the session while `npm whoami` succeeds.
 npm ends the session token after two hours. `--sign-out` runs `npm logout` at
 the end instead, except after a naming refusal, which keeps the session for a
 renamed retry.
@@ -412,12 +416,11 @@ field still reports how the last version was published. If settings cannot
 be read noninteractively, a verified npm release remains complete. A known
 publisher mismatch requires repair.
 
-A template placeholder, a mismatched manifest repository or conflicting
-maintainer evidence blocks setup before any registry steps. PRM checks
-npm maintainers against the signed-in npm account, falling back to the
-GitHub owner when the npm account is unavailable. If those names differ,
-sign in with an authorized npm account before planning. Correct the package
-name and repository in the manifest and rerun setup.
+A template name or mismatched manifest repository can block setup. A GitHub
+organization name says nothing about npm account access. Before a publisher
+change PRM checks the authenticated account's collaborator grants, including
+team access. A denied user needs write access. If the account is unknown,
+sign in and retry.
 
 If a package defines `prepack` or `prepare`, review the scripts and their
 dependencies first. Set `PRM_REVIEWED_NPM_BUILD` to the full reviewed commit
@@ -451,10 +454,11 @@ A bootstrap run:
    `npx -y npm@^11.10 trust github <package> --repo <owner/repo> --file <workflow>`.
    If that command fails, the CLI opens the package's access page and prefills
    the trusted publisher form instead.
-7. Takes npm's `Trust configuration created successfully` as the
-   confirmation; after the browser fallback it confirms the trust with
-   `npm trust list --browser=false`, whose 2FA approval link it opens like
-   the others. Token secrets are retained as fallback. Explicit
+7. Compares npm's stored repository, workflow, environment and permissions
+   with the request. Incomplete replies and browser submissions require a live
+   `npm trust list --browser=false` read. Review any extra staging capability
+   granted alongside direct publishing. Unexpected direct access on a staged
+   workflow blocks verification. Token secrets are retained as fallback. Explicit
    `--delete-token-secrets` offers deletion only for unused credentials after
    release verification.
 8. Signs npm out (only with `--sign-out`) and removes the temporary
@@ -466,9 +470,45 @@ The trusted publisher is the workflow file whose job runs `npm publish` (or
 mentions npm. When several workflows publish, `--workflow <file>` chooses
 one.
 
-Add `--verify-release` to also dispatch the release workflow, watch it with
-`gh run watch`, and confirm that the next version was published with
-provenance. See npm's official
+### Recover a release after changing publisher settings
+
+For a workflow with a release-capable default dispatch, `--verify-release`
+follows the returned run and checks the new publication. For an existing package
+with a failed or obsolete run, specify the intended new version explicitly.
+
+```bash
+package-registry-manager setup --registry npm --package @org/tool --workflow release.yml --execute --recover-release 2.0.0
+```
+
+Both CLIs use the current default branch and require a matching local workflow.
+Rust also needs Node for the shared release policy. PRM checks the workflow
+triggers, defaults and job conditions. It never guesses a missing release mode.
+If a push is necessary, review the reported parent commit and the pending
+release changes. Repeating the command with
+`--allow-release-push <full-reviewed-parent-SHA>` authorizes one empty commit
+using that tree and a non-force branch update. A changed parent blocks the push.
+
+PRM correlates the run with its workflow, event, branch and SHA. It requires
+a successful publishing job and fresh exact-version evidence. An existing
+version or unavailable registry read blocks automatic recovery. For npm, it
+also checks the upload log, trusted publisher, provenance and version commit.
+Use `status --run <run-id> --wait --require-published` to recheck a completed
+run after a registry delay. The local manifest can still name an older release.
+
+For SwiftPM use the bare version. For CMake use the exact GitHub release tag.
+For Go modules include the leading `v`. Marketplace and Open VSX use the
+manifest's `publisher.extension` identity. These other destinations require
+explicit configuration in the environment running PRM.
+
+- Set `PRM_CONAN_REMOTE` to the named remote used by Conan 2.
+- Set `PRM_VCPKG_REGISTRY` to the GitHub `owner/repository` with the port's
+  version database. PRM checks the version entry and Git tree.
+- Set `PRM_CHROME_WEB_STORE_ITEM` to `publishers/PUBLISHER_ID/items/EXTENSION_ID`
+  and supply `PRM_CHROME_WEB_STORE_TOKEN` through a secret manager. Use a
+  read-only Chrome Web Store OAuth access token. Pending submissions block
+  another release.
+
+See npm's official
 [trusted publishing documentation](https://docs.npmjs.com/trusted-publishers/)
 and [`npm trust`](https://docs.npmjs.com/cli/v11/commands/npm-trust).
 

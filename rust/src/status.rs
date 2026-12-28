@@ -41,39 +41,7 @@ static TAG: LazyLock<regex::Regex> = LazyLock::new(|| {
     regex::Regex::new(r"^v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$").unwrap()
 });
 
-async fn gh(args: &[&str]) -> Result<Value, &'static str> {
-    let output = timeout(
-        Duration::from_secs(30),
-        tokio::process::Command::new("gh")
-            .args(args)
-            .kill_on_drop(true)
-            .output(),
-    )
-    .await
-    .map_err(|_| "temporary GitHub failure")?
-    .map_err(|_| "install and authenticate gh")?;
-    if !output.status.success() {
-        let text = String::from_utf8_lossy(&output.stderr).to_lowercase();
-        return Err(
-            if [
-                "http 5",
-                "http 429",
-                "temporar",
-                "timed out",
-                "timeout",
-                "econnreset",
-            ]
-            .iter()
-            .any(|word| text.contains(word))
-            {
-                "temporary GitHub failure"
-            } else {
-                "check GitHub permissions, repository and run selection"
-            },
-        );
-    }
-    serde_json::from_slice(&output.stdout).map_err(|_| "invalid GitHub response")
-}
+use package_registry_manager::version_probe::gh;
 
 async fn poll(
     slug: &str,
@@ -284,7 +252,7 @@ impl Options {
         }
         let mut releases = Vec::new();
         for file in workflows {
-            let release = if skipped {
+            let mut release = if skipped {
                 json!({"state":"skipped","workflow":file,"run":null,"jobs":[]})
             } else if branch.is_none() && self.run.is_none() {
                 json!({"state":"unavailable","workflow":file,"error":"cannot resolve the default branch. Check the GitHub origin and permissions"})
@@ -294,6 +262,9 @@ impl Options {
             } else {
                 json!({"state":"unavailable","workflow":file,"error":"repository has no GitHub origin"})
             };
+            if let Some(name) = slug.as_deref().filter(|_| self.wait && !skipped) {
+                providers::resolve_versions(&mut release, &inspection.packages, name).await;
+            }
             releases.push(release);
         }
         let mut packages = Vec::new();
@@ -304,10 +275,17 @@ impl Options {
                 .iter()
                 .find(|r| r["workflow"].as_str() == item.workflow.as_deref())
                 .unwrap_or(&Value::Null);
-            let mut expected = release["version"]
-                .as_str()
-                .map(str::to_owned)
-                .or_else(|| item.version.clone());
+            let by_name = release["npm_versions"].is_object();
+            let target = if by_name {
+                if item.registry == Registry::Npm {
+                    release["npm_versions"][&item.name].as_str()
+                } else {
+                    None
+                }
+            } else {
+                release["version"].as_str()
+            };
+            let mut expected = target.map(str::to_owned).or_else(|| item.version.clone());
             if item
                 .audit
                 .get("version_source")
@@ -338,7 +316,7 @@ impl Options {
                     || matches!(item.registry, Registry::Ghcr | Registry::Swiftpm)
                     || (providers::supplemental(item.registry)
                         && item.exists_on_registry == Some(true))
-                    || (self.wait && release["state"] == "succeeded" && present != Some(true)))
+                    || (self.wait && release["state"] == "succeeded"))
             {
                 let key = (
                     item.registry,
@@ -355,8 +333,10 @@ impl Options {
                         probe.version.clone_from(&expected);
                         let mut delays = [500, 1500].into_iter();
                         let state = loop {
+                            let fresh =
+                                RegistryClient::new(client.endpoints().clone(), client.verbose());
                             let state =
-                                Box::pin(providers::probe(client, &probe, slug.as_deref())).await;
+                                Box::pin(providers::probe(&fresh, &probe, slug.as_deref())).await;
                             present = state
                                 .audit
                                 .get("manifest_version_exists")
@@ -368,7 +348,10 @@ impl Options {
                                 });
                             if !self.wait
                                 || release["state"] != "succeeded"
-                                || present != Some(false)
+                                || (present != Some(false)
+                                    && !(item.registry == Registry::Npm
+                                        && state.version.is_some()
+                                        && state.version != expected))
                             {
                                 break state;
                             }
@@ -381,6 +364,25 @@ impl Options {
                     }
                 };
                 present = *seen;
+                if self.wait && release["state"] == "succeeded" {
+                    updated.trusted_publishing = if item.registry == Registry::Npm {
+                        state.audit.get("version_trusted").and_then(Value::as_bool)
+                    } else {
+                        state.trusted
+                    };
+                    for key in [
+                        "latest_version",
+                        "version_commit",
+                        "version_provenance",
+                        "version_publisher",
+                        "version_trusted",
+                    ] {
+                        updated.audit.remove(key);
+                        if let Some(value) = state.audit.get(key) {
+                            updated.audit.insert(key.into(), value.clone());
+                        }
+                    }
+                }
                 if expected == item.version || providers::supplemental(item.registry) {
                     updated.exists_on_registry = state.exists;
                     updated.registry_http_status = state.registry_http_status;
@@ -395,6 +397,19 @@ impl Options {
                     }
                     updated.audit.extend(state.audit.clone());
                 }
+            }
+            if by_name && item.registry == Registry::Npm && target.is_none() {
+                present = None;
+                updated.trusted_publishing = None;
+                for key in [
+                    "version_commit",
+                    "version_provenance",
+                    "version_publisher",
+                    "version_trusted",
+                ] {
+                    updated.audit.remove(key);
+                }
+                updated.audit.insert("registry_state_reason".into(),json!("No exact npm publication in this run. Check the successful publishing job log."));
             }
             if !args.offline && item.authentication_gate.is_some() && !excluded(item) {
                 if let Some(name) = &slug {
@@ -486,6 +501,9 @@ fn excluded(item: &Package) -> bool {
 }
 
 fn job_state(item: &Package, release: &Value) -> Option<&'static str> {
+    if item.registry == Registry::Npm && release["npm_versions"][&item.name].is_string() {
+        return Some("succeeded");
+    }
     let Some(jobs) = release["jobs"].as_array().filter(|jobs| !jobs.is_empty()) else {
         return match release["state"].as_str() {
             Some("succeeded") => Some("succeeded"),

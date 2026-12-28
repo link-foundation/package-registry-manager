@@ -5,8 +5,14 @@ use std::collections::BTreeMap;
 /// Successful npm CLI lines bind generated names to their actual release versions.
 #[must_use]
 pub fn published_versions(source: &str, names: &[String]) -> BTreeMap<String, String> {
+    publication_lines(source, names).into_iter().collect()
+}
+
+/// Keep duplicate entries so run evidence can reject conflicting versions.
+#[must_use]
+pub fn publication_lines(source: &str, names: &[String]) -> Vec<(String, String)> {
     let pattern = Regex::new(
-        r"(?:^|\s)\+\s+((?:@[a-z0-9._-]+/)?[a-z0-9][a-z0-9._-]*)@([0-9][0-9A-Za-z.+-]*)(?:\s|$)",
+        r"(?:^|\s)(?:\+|Published)\s+((?:@[a-z0-9._-]+/)?[a-z0-9][a-z0-9._-]*)@([0-9][0-9A-Za-z.+-]*)(?:\s|$)",
     )
     .expect("regex");
     source
@@ -70,7 +76,7 @@ mod tests {
     #[test]
     fn release_versions_are_bound_to_each_actual_name() {
         let versions = published_versions(
-            "+ root@2.0.0\n+ @org/alias@2.0.1\n",
+            "+ root@2.0.0\n✅ Published @org/alias@2.0.1 to npm\n",
             &["root".into(), "@org/alias".into()],
         );
         assert_eq!(versions["root"], "2.0.0");

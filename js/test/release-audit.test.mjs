@@ -157,7 +157,7 @@ test("npm operation grants and blank settings remain distinct", () => {
       ]),
     );
     assert.deepEqual(configured_publishers[0].permissions, permissions);
-    for (const operation of ["direct", "stage"]) {
+    for (const operation of ["direct", "stage", "direct-and-stage"]) {
       const item = {
         ...npm,
         publish_operation: operation,
@@ -166,9 +166,13 @@ test("npm operation grants and blank settings remain distinct", () => {
       verifyPublisherSettings(item, repo);
       assert.equal(
         item.publisher_settings_verified,
-        permissions?.includes(
-          operation === "stage" ? "createStagedPackage" : "createPackage",
-        ),
+        permissions &&
+          (operation === "stage"
+            ? permissions.length === 1 &&
+              permissions.includes("createStagedPackage")
+            : operation === "direct"
+              ? permissions.includes("createPackage")
+              : permissions.length === 2),
       );
     }
   }

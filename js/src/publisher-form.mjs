@@ -460,7 +460,9 @@ export async function submitPrefilledSignIn(
       if (!sawChallenge) {
         sawChallenge = true;
         log(CHALLENGE_SHOWING);
-        await focusApplication({ app, pid }).catch(() => {});
+        if (!externalPasskey) {
+          await focusApplication({ app, pid }).catch(() => {});
+        }
       }
       // A human needs time to pass the check; do not spend the form grace on it.
       await delay(Math.min(pollIntervalMs, 250), undefined, { signal }).catch(

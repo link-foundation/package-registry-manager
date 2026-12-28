@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { cp } from "node:fs/promises";
+import os from "node:os";
+import { cp, mkdtemp, symlink, writeFile, rm } from "node:fs/promises";
 import path from "node:path";
 
 import {
@@ -7,6 +8,7 @@ import {
   connectBrowser,
   EXTENSION_DIRECTORY,
   launchRealBrowser,
+  resolveLaunchExecutable,
   findBrowserSource,
 } from "browser-commander";
 
@@ -232,9 +234,10 @@ export async function connectAutomation(
     );
   }
   const options = launchOptions(browser, profile, verbose, domains, headless);
+  const startDomain = domains[0] === "npmjs.com" ? "www.npmjs.com" : domains[0];
   options.args = [
     !headless && domains.length
-      ? `https://${domains[0]}/`
+      ? `https://${startDomain}/`
       : "chrome://version/",
   ];
   let endpoint;
@@ -257,7 +260,7 @@ export async function connectAutomation(
         timeout: 10_000,
         verbose,
       })
-    : await (dependencies.launchRealBrowser ?? launchRealBrowser)(options);
+    : await launchWindow(options, passive, dependencies);
   let page = connection.page;
   const context = page.context();
   async function selectRealPage() {
@@ -328,10 +331,10 @@ export async function connectAutomation(
       page = await newRegistryPage();
     }
   }
-  let focused = false;
+
   try {
     if (passive && domains.length) {
-      await selectOrigin(`https://${domains[0]}/`);
+      await selectOrigin(`https://${startDomain}/`);
     } else {
       await selectRealPage();
     }
@@ -371,10 +374,7 @@ export async function connectAutomation(
     headless: headless && !endpoint,
     selectOrigin,
     async focus() {
-      if (!focused) {
-        await page.bringToFront?.();
-        focused = true;
-      }
+      await page.bringToFront?.();
     },
     reused: Boolean(endpoint),
     async goto(url) {
@@ -514,4 +514,41 @@ async function connectExtension() {
     },
   };
   return api;
+}
+
+// LaunchServices -g keeps a fresh Chrome behind the user's application.
+// A private symlink keeps paths out of the script and preserves browser argv.
+async function launchWindow(options, passive, dependencies) {
+  const launch = dependencies.launchRealBrowser ?? launchRealBrowser;
+  if (passive && options.restrictions) {
+    options.restrictions = options.restrictions.filter(
+      (flag) => flag !== "start-maximized",
+    );
+  }
+  if (
+    !passive ||
+    options.headless ||
+    process.platform !== "darwin" ||
+    dependencies.launchRealBrowser
+  ) {
+    return launch(options);
+  }
+  const executable = await resolveLaunchExecutable(options);
+  const bundle = executable.match(/^(.+\.app)\/Contents\/MacOS\//)?.[1];
+  if (!bundle) {
+    return launch(options);
+  }
+  const directory = await mkdtemp(path.join(os.tmpdir(), "prm-launch-"));
+  try {
+    await symlink(bundle, path.join(directory, "browser.app"));
+    const executablePath = path.join(directory, "launch");
+    await writeFile(
+      executablePath,
+      '#!/bin/sh\nexec /usr/bin/open -g -n -W -a "${0%/*}/browser.app" --args "$@"\n',
+      { mode: 0o700 },
+    );
+    return await launch({ ...options, executablePath });
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 }

@@ -1,3 +1,4 @@
+import { KeyRequest } from "./npm-prompt.mjs";
 import { setTimeout as delay } from "node:timers/promises";
 
 import { APPROVAL_WINDOW_MS } from "./approvals.mjs";
@@ -11,11 +12,6 @@ import { cachedLockReader, waitForScreenUnlock } from "./session-lock.mjs";
 
 const COOLDOWN = "#cooldownOptin_didOptForCooldown";
 const KEY = "[data-prm-npm-security-key]";
-// A security-key click that leaves the button behind may have been swallowed
-// by a re-render; retry once after a pause, but never while the dialog may
-// still be open.
-const RETRY_KEY_MS = 5_000;
-
 export const npmApprovalState = `(() => {
   if (location.protocol === 'chrome-error:') return { failure: 'the approval page could not load' };
   if (location.protocol !== 'https:' || !/(^|\\.)npmjs\\.com$/i.test(location.hostname)) return {};
@@ -42,7 +38,7 @@ export const npmApprovalState = `(() => {
     url: location.href,
     challenge,
     cooldown: box ? box.checked : null,
-    key: Boolean(button),
+    dismissed: /(?:passkey|security key|webauthn|authentication).{0,60}(?:cancelled|canceled|dismissed|failed to start|could not start|notallowederror)/i.test(text), key: Boolean(button),
     keyLabel: button ? label(button) : '',
   };
 })()`;
@@ -55,7 +51,7 @@ export async function watchNpmApproval(
     timeoutMs = APPROVAL_WINDOW_MS,
     pollIntervalMs = 500,
     log = console.log,
-    focus,
+    prompt,
     snapshot,
     wait = waitForScreenUnlock,
     locked = cachedLockReader(),
@@ -68,10 +64,9 @@ export async function watchNpmApproval(
     return undefined;
   }
   let deadline = Date.now() + timeoutMs;
-  let requestedKey = false;
+  const request = new KeyRequest();
   let sawChallenge = false;
-  let clickedAt = 0;
-  let retried = false;
+
   const captured = new Set();
   // One text snapshot per reason per attempt; it is the readable record of a
   // stalled page when the screenshot-free run is reviewed later.
@@ -92,15 +87,8 @@ export async function watchNpmApproval(
       log,
       pollMs: pollIntervalMs,
       locked,
-      focus,
     });
     deadline += lockedFor;
-    if (lockedFor > 0) {
-      // The unlock may have dismissed the passkey prompt; click it again.
-      requestedKey = false;
-      retried = false;
-      clickedAt = 0;
-    }
     const state = await page.evaluate(npmApprovalState).catch(() => null);
     if (signal?.aborted) {
       break;
@@ -114,7 +102,6 @@ export async function watchNpmApproval(
         sawChallenge = true;
         log(CHALLENGE_SHOWING);
         await capture("challenge");
-        await focus?.();
       }
       // A human needs time to pass the check; do not spend the approval
       // window while the check is showing.
@@ -126,17 +113,19 @@ export async function watchNpmApproval(
       sawChallenge = false;
       log(CHALLENGE_PASSED);
     }
+    await request.observe(state, signal, prompt);
+    if (signal?.aborted) {
+      break;
+    }
     const keyLabel = state?.keyLabel || "Use security key";
-    if (!requestedKey && state?.cooldown === false) {
+    if (!request.pending && state?.cooldown === false) {
       await page.click(COOLDOWN, { timeout: 1_000 }).catch(() => {});
-    } else if (!requestedKey && state?.key) {
-      // Raise the browser so the passkey prompt is visible when it opens.
-      await focus?.();
+    } else if (!request.pending && state?.key) {
       if (signal?.aborted) {
         break;
       }
       // A click can start navigation before its driver acknowledgement arrives.
-      requestedKey = true;
+      request.pending = true;
       const clicked = await page.click(KEY, { timeout: 1_000 }).then(
         () => true,
         () => {
@@ -145,32 +134,8 @@ export async function watchNpmApproval(
         },
       );
       if (clicked && !signal?.aborted) {
-        clickedAt = Date.now();
         log(
           `  Clicked "${keyLabel}"; approve with Touch ID or your security key.`,
-        );
-      }
-    } else if (
-      requestedKey &&
-      state?.key &&
-      !retried &&
-      Date.now() - clickedAt >= RETRY_KEY_MS &&
-      !(await Promise.resolve()
-        .then(() => locked?.())
-        .catch(() => false))
-    ) {
-      if (signal?.aborted) {
-        break;
-      }
-      // Some clicks land before the button is ready; retry once after a pause.
-      retried = true;
-      const clicked = await page.click(KEY, { timeout: 1_000 }).then(
-        () => true,
-        () => false,
-      );
-      if (clicked) {
-        log(
-          `  The "${keyLabel}" button is still present after ${RETRY_KEY_MS / 1_000}s; clicked it again.`,
         );
       }
     }

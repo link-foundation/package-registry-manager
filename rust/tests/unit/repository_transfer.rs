@@ -228,7 +228,7 @@ fn template_or_foreign_owner_blocks_every_registry_step() {
             .unwrap()
             .contains("Rename the package"));
     };
-    blocked(&inspection);
+    assert!(build_plans(&inspection)[0].skipped_reason.is_none());
     inspection.packages[0].audit.remove("registry_owners");
     inspection.packages[0].name = "my-package".into();
     blocked(&inspection);

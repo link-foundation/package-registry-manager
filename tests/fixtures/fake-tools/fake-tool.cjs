@@ -87,7 +87,11 @@ if (tool === "node" && args[0] === "--version")
   console.log(process.env.FAKE_NODE_VERSION || "v20.19.4");
 if (tool === "npm") {
   if (args[0] === "--version") console.log("11.6.2");
-  if (args[0] === "whoami") process.exit(flag("session") ? 0 : 1);
+  if (args[0] === "whoami") {
+    if(flag("session")) console.log("maintainer");
+    process.exit(flag("session") ? 0 : 1);
+  }
+  if(args[0]==="access") {console.log('{"maintainer":"read-write"}');process.exit(0);}
   if (command === "profile get --json") {
     if (!flag("session")) process.exit(1);
     console.log(
@@ -273,6 +277,7 @@ if (tool === "git") {
 }
 if (tool === "gh") {
   if (process.env.FAKE_TRANSFER && args.includes(".full_name")) console.log("acme/pipeline-app");
+  if(args.includes(".sha") && command.includes("/commits/")) console.log("original-sha");
   if (args.includes(".default_branch")) console.log("main");
   if (process.env.FAKE_TRANSFER_METADATA && command.startsWith("pr create")) console.log("https://github.com/acme/pipeline-app/pull/100");
   if (/^api (?:-X (?:POST|PUT) )?repos\/[^ ]+\/pages\b/.test(command)) {
@@ -314,6 +319,37 @@ if (tool === "gh") {
         },
       }),
     );
+  if (args.includes("--include")) {
+    const resource = args.at(-1);
+    const send = doc => console.log("HTTP/2.0 200 OK\r\n\r\n" + JSON.stringify(doc));
+    if (/^repos\/[^/]+\/[^/]+$/.test(resource)) send({default_branch:"main"});
+    if (resource.includes("/commits/")) send({sha:"original-sha"});
+    if (resource.includes("/runs?")) {
+      const query = new URLSearchParams(resource.split("?")[1]);
+      const event = query.get("event");
+      const failed = process.env.FAKE_RELEASE_RUN === "failed-publish";
+      const id = failed ? 42 : 41;
+      const fixture = process.env.FAKE_RELEASE_RUN === "mixed"
+        ? JSON.parse(fs.readFileSync(path.join(process.env.FAKE_STATE, "release-runs.json"), "utf8"))
+        : [{databaseId:id, event:"push", headBranch:"main", headSha:"original-sha",
+           conclusion: failed ? "failure" : "success", status:"completed", createdAt:"2026-10-10T09:00:00Z",
+           url:`https://github.com/acme/pipeline-app/actions/runs/${id}`}];
+      send({workflow_runs: fixture.filter(run => run.event === event && run.headBranch === query.get("branch"))
+        .slice(0, Number(query.get("per_page"))).map(run => ({
+          id:run.databaseId, event, head_branch:run.headBranch, head_sha:run.headSha,
+          created_at:run.createdAt, html_url:run.url, conclusion:run.conclusion, status:run.status,
+        }))});
+    }
+  }
+  if(args.includes("--include") && command.includes("/jobs?")){
+    const failed=process.env.FAKE_RELEASE_RUN;
+    if (failed==="mixed" && command.includes("/runs/200/")) {
+      console.log('HTTP/2.0 200 OK\r\n\r\n{"jobs":[{"name":"Release","conclusion":"success"}]}');
+      process.exit(0);
+    }
+    const lint=failed==="mixed"&&!/runs\/(42|41)\//.test(command);
+    console.log("HTTP/2.0 200 OK\r\n\r\n"+JSON.stringify({jobs:[{name:lint?"lint":"release-preflight",conclusion:failed?"failure":"success"}]}));
+  }
   if (command.startsWith("run list")) {
     if (process.env.FAKE_RELEASE_RUN === "mixed") {
       const fixture = JSON.parse(fs.readFileSync(path.join(process.env.FAKE_STATE, "release-runs.json"), "utf8"));
@@ -333,7 +369,7 @@ if (tool === "gh") {
           headBranch: "main",
           event: args.includes("--event") ? args[args.indexOf("--event") + 1] : "push",
           createdAt: "2026-10-10T09:00:00Z",
-          ...(process.env.FAKE_TRANSFER_METADATA ? {headSha:"original-sha"} : {}),
+          headSha:"original-sha",
           status: "completed",
           url: `https://github.com/acme/pipeline-app/actions/runs/${id}`,
         },
@@ -345,7 +381,7 @@ if (tool === "gh") {
       console.log(args[2] === "42" ? "release-preflight\tCheck\tnpm refused the OIDC package exchange (404) -- the trusted publisher on npmjs.com does not match" : "lint\tCheck\tmissing changeset");
       process.exit(0);
     }
-    console.log("release\tPublish\tnpm error code E404");
+    console.log("release\tPublish\tnpm rejected the OIDC exchange for pipeline-app (404)");
     console.log(
       "release\tPublish\tnpm error 404 Not Found - PUT https://registry.npmjs.org/pipeline-app",
     );

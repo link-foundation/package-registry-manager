@@ -131,18 +131,20 @@ fn build_plan(inspection: &Inspection, package: &Package, options: &PlanOptions)
         || name.ends_with("-ai-driven-development-pipeline-template")
     {
         Some("template placeholder")
-    } else if owner.is_some_and(|expected| {
-        package
-            .audit
-            .get("registry_owners")
-            .and_then(serde_json::Value::as_array)
-            .is_some_and(|owners| {
-                !owners.is_empty()
-                    && !owners
-                        .iter()
-                        .any(|v| v.as_str().is_some_and(|s| s.eq_ignore_ascii_case(expected)))
-            })
-    }) {
+    } else if package.registry != Registry::Npm
+        && owner.is_some_and(|expected| {
+            package
+                .audit
+                .get("registry_owners")
+                .and_then(serde_json::Value::as_array)
+                .is_some_and(|owners| {
+                    !owners.is_empty()
+                        && !owners
+                            .iter()
+                            .any(|v| v.as_str().is_some_and(|s| s.eq_ignore_ascii_case(expected)))
+                })
+        })
+    {
         Some("package maintained by another account")
     } else {
         None

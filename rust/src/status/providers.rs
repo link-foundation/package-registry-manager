@@ -1,143 +1,6 @@
-//! Exact publication evidence used only by the read-only status command.
-use super::{gh, json, Package, Registry, RegistryClient, Value};
-use package_registry_manager::registry_state::{
-    encode_uri_component as encode, Lookup, PackageState,
-};
-
-pub(super) const fn supplemental(registry: Registry) -> bool {
-    matches!(
-        registry,
-        Registry::Ghcr | Registry::Swiftpm | Registry::RubyGems | Registry::DockerHub
-    )
-}
-
-async fn github_tags(owner: &str, image: &str) -> Option<(String, Vec<String>)> {
-    if owner.is_empty()
-        || !owner
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
-        || image.is_empty()
-    {
-        return None;
-    }
-    for scope in ["orgs", "users"] {
-        let api = format!(
-            "{scope}/{owner}/packages/container/{}/versions",
-            encode(image)
-        );
-        let Ok(pages) = gh(&["api", &api, "--paginate", "--slurp"]).await else {
-            continue;
-        };
-        let mut tags = Vec::new();
-        for page in pages.as_array()? {
-            for version in page.as_array()? {
-                for tag in version["metadata"]["container"]["tags"].as_array()? {
-                    tags.push(tag.as_str()?.to_owned());
-                }
-            }
-        }
-        if !tags.is_empty() {
-            return Some((format!("https://api.github.com/{api}"), tags));
-        }
-    }
-    None
-}
-
-async fn exact(
-    client: &RegistryClient,
-    item: &Package,
-    slug: Option<&str>,
-) -> Option<(String, bool)> {
-    let version = item.version.as_deref()?;
-    match item.registry {
-        Registry::Ghcr => {
-            let (owner, image) = item.name.trim_start_matches("ghcr.io/").split_once('/')?;
-            let (url, tags) = github_tags(owner, image).await?;
-            Some((url, tags.iter().any(|tag| tag == version)))
-        }
-        Registry::Swiftpm => {
-            let repo = item
-                .audit
-                .get("distribution_repository")
-                .and_then(Value::as_str)
-                .or(if item.manifest == "Package.swift" {
-                    slug
-                } else {
-                    None
-                })?;
-            let tag = version.trim_start_matches('v');
-            let api = format!("repos/{repo}/git/ref/tags/{}", encode(tag));
-            let result = gh(&["api", &api]).await.ok()?;
-            (result["ref"] == format!("refs/tags/{tag}"))
-                .then(|| (format!("https://api.github.com/{api}"), true))
-        }
-        Registry::RubyGems => {
-            let url = client
-                .endpoints()
-                .state_url(item)?
-                .replace("/gems/", "/versions/");
-            let Lookup::Found(rows) = client.get_json(&url).await else {
-                return None;
-            };
-            let mut found = false;
-            for row in rows.as_array()? {
-                found |= row["number"].as_str()? == version;
-            }
-            Some((url, found))
-        }
-        Registry::DockerHub => {
-            let url = format!(
-                "{}/tags/{}",
-                client.endpoints().state_url(item)?,
-                encode(version)
-            );
-            match client.get_json(&url).await {
-                Lookup::Found(tag) if tag["name"] == version => Some((url, true)),
-                Lookup::Missing => Some((url, false)),
-                _ => None,
-            }
-        }
-        _ => None,
-    }
-}
-
-pub(super) async fn probe(
-    client: &RegistryClient,
-    item: &Package,
-    slug: Option<&str>,
-) -> PackageState {
-    if !supplemental(item.registry) {
-        return client.probe_package(item).await;
-    }
-    let mut state = PackageState {
-        exists: item.exists_on_registry,
-        ..PackageState::default()
-    };
-    if let Some((url, present)) = exact(client, item, slug).await {
-        state.exists = Some(true);
-        state
-            .audit
-            .insert("manifest_version_exists".into(), json!(present));
-        state
-            .audit
-            .insert("version_evidence_url".into(), json!(url));
-        if !present {
-            state
-                .audit
-                .insert("version_state".into(), json!("manifest-version-absent"));
-        }
-    } else {
-        state.audit.insert(
-            "registry_state_reason".into(),
-            json!("exact version unavailable. Check tag, repository and registry read access"),
-        );
-        state
-            .audit
-            .insert("version_state".into(), json!("manifest-version-unknown"));
-    }
-    state
-}
-
+use super::{gh, json, Package, Registry, Value};
+use package_registry_manager::registry_state::encode_uri_component as encode;
+pub(super) use package_registry_manager::version_probe::{probe, supplemental};
 /// Cache paginated reads within one repository. Keep variable values out of the report.
 pub(super) async fn gate_state(
     item: &Package,
@@ -192,10 +55,77 @@ pub(super) async fn gate_state(
     None
 }
 
+fn merge_publications(versions: &mut serde_json::Map<String, Value>, log: &str, names: &[String]) {
+    for (name, v) in package_registry_manager::bootstrap_recovery::publication_lines(log, names) {
+        let value = if versions.get(&name).is_some_and(|prev| prev != &v) {
+            Value::Null
+        } else {
+            json!(v)
+        };
+        versions.insert(name, value);
+    }
+}
+
+/// Only successful upload jobs can bind a push run to a package version.
+pub(super) async fn resolve_versions(record: &mut Value, items: &[Package], slug: &str) {
+    use package_registry_manager::github::{GhManager, GithubGateway};
+    let names: Vec<_> = items
+        .iter()
+        .filter(|p| {
+            p.registry == Registry::Npm && p.workflow.as_deref() == record["workflow"].as_str()
+        })
+        .map(|p| p.name.clone())
+        .collect();
+    if names.is_empty() || !record["version"].is_null() || record["state"] != "succeeded" {
+        return;
+    }
+    let mut versions = serde_json::Map::new();
+    let Some(jobs) = record["jobs"].as_array() else {
+        return;
+    };
+    for id in jobs
+        .iter()
+        .filter(|j| {
+            j["conclusion"] == "success"
+                && package_registry_manager::release_runs::published(std::slice::from_ref(*j))
+        })
+        .filter_map(|j| j["id"].as_u64())
+        .take(8)
+    {
+        if let Ok(log) = GhManager.job_log(slug, id, std::path::Path::new(".")).await {
+            merge_publications(&mut versions, &log, &names);
+        }
+    }
+    if let Some(first) = versions.values().next() {
+        if versions.values().all(|v| v == first) {
+            record["version"] = first.clone();
+        }
+    }
+    record["npm_versions"] = Value::Object(versions);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use package_registry_manager::model::AuthenticationGate;
+    #[test]
+    fn exact_publication_is_scoped_and_rejects_conflicting_versions() {
+        let names = ["@org/demo".into()];
+        let mut versions = serde_json::Map::new();
+        merge_publications(
+            &mut versions,
+            "Published @org/demo@2.0.0 to npm\n+ other@1.5.1",
+            &names,
+        );
+        assert_eq!(json!(versions), json!({"@org/demo":"2.0.0"}));
+        merge_publications(
+            &mut versions,
+            "+ @org/demo@1.5.1\n+ @org/demo@2.0.0",
+            &names,
+        );
+        assert_eq!(json!(versions), json!({"@org/demo":null}));
+    }
+
     #[tokio::test]
     async fn environment_precedes_repository_and_denial_remains_unknown() {
         let mut item = Package::new(Registry::Npm, "demo".into(), None, "package.json".into());

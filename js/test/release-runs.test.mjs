@@ -9,6 +9,8 @@ import {
   eligibleReleaseRuns,
   failedPublishingJob,
   PUBLISH_REJECTED,
+  rejectedFor,
+  guardRetry,
   selectReleaseRun,
 } from "../src/release-runs.mjs";
 import { installFakeTools, runMockSetup } from "./helpers/fake-tools.mjs";
@@ -121,11 +123,7 @@ for (const repair of [false, true]) {
         const queries = commands.filter(
           (args) => args[1] === "run" && args[2] === "list",
         );
-        assert.equal(
-          queries.length,
-          2,
-          "inspection and repair share one selection",
-        );
+        assert.equal(queries.length, 4, "recheck selection just before retry");
         for (const args of queries) {
           assert.equal(args[args.indexOf("--branch") + 1], "main");
           assert.ok(
@@ -217,8 +215,7 @@ test("publish/preflight selection requires a failed job or publishing step", () 
 
 test("classifies registry OIDC preflight rejections", () => {
   for (const log of [
-    "npm error code E404",
-    "npm error 404 Not Found",
+    "npm rejected the OIDC exchange for @link-foundation/gh-manager (404): add a trusted publisher",
     "invalid-publisher",
     "npm refused the OIDC package exchange (404) -- the trusted publisher on npmjs.com does not match",
     "crates.io refused the OIDC token exchange (403)",
@@ -229,6 +226,8 @@ test("classifies registry OIDC preflight rejections", () => {
     assert.equal(PUBLISH_REJECTED.test(log), true, log);
   }
   for (const log of [
+    "npm error code E404",
+    "404 Not Found",
     "lint failed",
     "missing changeset",
     "npm refused the OIDC package exchange (500)",
@@ -321,4 +320,111 @@ test("no eligible publishing failure prevents retry and failed lookup stops sele
     selectReleaseRun({ plan, capture: async () => ({ code: 1, stdout: "" }) }),
     /default branch/,
   );
+});
+
+test("exchange diagnostics require the requested registry and exact scoped name", () => {
+  const plan = { registry: "npm", package: { name: "@org/app" } };
+  const line =
+    "npm rejected the OIDC exchange for @org/app (404): add a trusted publisher";
+  assert.ok(rejectedFor(line, plan));
+  assert.ok(rejectedFor(line.replace("rejected", "refused"), plan));
+  assert.ok(
+    !rejectedFor(`${line.replace("app", "apple")}\n404 Not Found`, plan),
+  );
+  assert.ok(!rejectedFor(line.replace("npm", "PyPI"), plan));
+});
+
+test("two hundred runs cost at most seven reads and a released version supersedes an old failure", async () => {
+  for (const first of ["Release", "checks", "skipped", "lint"]) {
+    let calls = 0;
+    const session = {
+      plan: {
+        repository: { github_owner: "org", github_repository: "app" },
+        trusted_publisher: { workflow: "release.yml" },
+      },
+      capture: async ({ command: { args } }) => {
+        calls++;
+        if (args[0] === "api") {
+          return { code: 0, stdout: args.includes(".sha") ? "moved" : "main" };
+        }
+        const id = Number(args[2]);
+        return {
+          code: 0,
+          stdout: JSON.stringify(
+            args[1] === "list"
+              ? Array.from({ length: 100 }, (_, n) => ({
+                  databaseId: 200 - n,
+                  headSha: "old",
+                  headBranch: "main",
+                  event: "push",
+                  conclusion: n ? "failure" : "success",
+                }))
+              : {
+                  jobs: [
+                    {
+                      name:
+                        id === 200
+                          ? first === "skipped"
+                            ? "Release"
+                            : first
+                          : first === "lint"
+                            ? "lint"
+                            : "Publish",
+                      steps:
+                        id === 200 && first === "skipped"
+                          ? [{ name: "Publish to npm", conclusion: "skipped" }]
+                          : [],
+                      conclusion: id === 200 ? "success" : "failure",
+                    },
+                  ],
+                },
+          ),
+        };
+      },
+    };
+    const selected = await selectReleaseRun(session);
+    assert.equal(
+      selected.publishFailure,
+      ["checks", "skipped"].includes(first),
+    );
+    assert.ok(calls <= 7);
+    if (selected.publishFailure) {
+      await assert.rejects(guardRetry(session), /branch changed/);
+    }
+  }
+});
+
+test("gateway selection stops after the newest successful publication", async () => {
+  const calls = [];
+  const gateway = {
+    request: async (path) => {
+      calls.push(path);
+      if (path === "/repos/acme/app") {
+        return { default_branch: "main" };
+      }
+      if (path.endsWith("/200/jobs?per_page=100")) {
+        return { jobs: [{ name: "Release", conclusion: "success" }] };
+      }
+      const event = path.includes("event=push") ? "push" : "workflow_dispatch";
+      assert.match(path, /branch=main&per_page=4$/);
+      return {
+        workflow_runs: Array.from({ length: 100 }, (_, n) => ({
+          id: (event === "push" ? 200 : 100) - n,
+          event,
+          head_branch: "main",
+          conclusion: n === 0 && event === "push" ? "success" : "failure",
+        })),
+      };
+    },
+  };
+  const selection = await selectReleaseRun({
+    plan: {
+      repository: { github_owner: "acme", github_repository: "app" },
+      trusted_publisher: { workflow: "release.yml" },
+    },
+    options: { releaseGateway: async () => gateway },
+  });
+  assert.equal(selection.publishFailure, false);
+  assert.equal(selection.run.databaseId, 200);
+  assert.equal(calls.length, 4);
 });

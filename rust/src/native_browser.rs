@@ -46,6 +46,8 @@ struct State {
     #[serde(default)]
     challenge: bool,
     failure: String,
+    #[serde(default)]
+    dismissed: bool,
     key: bool,
     submit: bool,
     filled: bool,
@@ -91,7 +93,7 @@ impl NativeTab {
         let app = *BROWSERS.iter().find(|browser| **browser == app)?;
         let url = approved_url(input)?;
         let source = format!(
-            "tell application {}\n             activate\n             if (count of windows) is 0 then\n               make new window\n               set openedTab to active tab of front window\n               set URL of openedTab to {}\n             else\n               tell front window to set openedTab to (make new tab at end of tabs with properties {{URL:{}}})\n               set active tab index of front window to (count of tabs of front window)\n             end if\n             return id of openedTab\n             end tell",
+            "tell application {}\n             if (count of windows) is 0 then\n               make new window\n               set openedTab to active tab of front window\n               set URL of openedTab to {}\n             else\n               tell front window to set openedTab to (make new tab at end of tabs with properties {{URL:{}}})\n             end if\n             return id of openedTab\n             end tell",
             quoted(app),
             quoted(url.as_str()),
             quoted(url.as_str()),
@@ -130,11 +132,6 @@ impl NativeTab {
         }
         *slot = Self::open(app, input).await;
         slot.as_ref()
-    }
-
-    async fn focus(&self) {
-        let source = self.tab_script("set active tab index of targetWindow to tabIndex\nset index of targetWindow to 1\nactivate\nreturn 1");
-        let _ = mac_command("osascript", &["-e", &source]).await;
     }
 
     fn tab_script(&self, action: &str) -> String {
@@ -180,12 +177,10 @@ impl NativeTab {
         let mut deadline = Instant::now() + window;
 
         let mut progress = Progress::default();
+        let mut prompt = crate::approvals::browser::Prompt::default();
         loop {
-            let paused = lock.wait(self.focus()).await;
+            let paused = lock.wait(async {}).await;
             deadline += paused;
-            if !paused.is_zero() {
-                progress.requested_key = false;
-            }
             let started = Instant::now();
             match self.evaluate(STATE).await {
                 Err(()) => {
@@ -202,6 +197,13 @@ impl NativeTab {
                         if !state.failure.is_empty() {
                             return Some(state.failure);
                         }
+                        prompt
+                            .observe(
+                                &mut progress.requested_key,
+                                state.dismissed,
+                                crate::approvals::browser::focus_native_prompt,
+                            )
+                            .await;
                         if let Some(action) = progress.next(&state) {
                             self.step(action, &mut progress).await;
                         }
@@ -229,6 +231,7 @@ impl NativeTab {
                 progress.focused = true;
                 eprintln!("  Choose the browser's saved login if prompted.");
             }
+            (Action::Key, None) => progress.requested_key = true,
             (Action::Key, Some("clicked")) => {
                 progress.requested_key = true;
                 eprintln!(

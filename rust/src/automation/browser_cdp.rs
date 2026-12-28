@@ -27,7 +27,6 @@ const ATTACH_TIMEOUT: Duration = Duration::from_secs(10);
 pub struct AttachedBrowser {
     pub(super) page: Page,
     browser: Browser,
-    pub(super) approval_focused: bool,
     _handler: ConnectionHandler,
 }
 
@@ -65,7 +64,6 @@ impl AttachedBrowser {
             page,
             browser,
             _handler: handler,
-            approval_focused: false,
         })
     }
 
@@ -391,6 +389,35 @@ pub(super) async fn start_slot(
         });
     }
     ready
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn background_launcher(
+    options: &mut browser_commander::browser::real_browser::RealBrowserOptions,
+) -> Result<tempfile::TempDir> {
+    use browser_commander::browser::system_browser::resolve_browser_executable;
+    use std::os::unix::fs::{symlink, PermissionsExt};
+    let executable = resolve_browser_executable(
+        options.browser_channel(),
+        options.executable_path.as_deref(),
+    )?;
+    let directory = tempfile::tempdir()?;
+    if let Some(bundle) = executable
+        .ancestors()
+        .find(|p| p.extension().is_some_and(|ext| ext == "app"))
+    {
+        symlink(bundle, directory.path().join("browser.app"))?;
+        let script = directory.path().join("launch");
+        std::fs::write(
+            &script,
+            r#"#!/bin/sh
+exec /usr/bin/open -g -n -W -a "${0%/*}/browser.app" --args "$@"
+"#,
+        )?;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700))?;
+        options.executable_path = Some(script);
+    }
+    Ok(directory)
 }
 
 #[cfg(test)]

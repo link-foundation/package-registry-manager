@@ -54,7 +54,7 @@ fn failed_jobs_require_publish_or_preflight_failure() {
 fn registry_oidc_rejections_include_preflight_wording() {
     let rejected = Regex::new(PUBLISH_REJECTED).unwrap();
     for log in [
-        "npm error code E404", "npm error 404 Not Found", "invalid-publisher",
+        "npm rejected the OIDC exchange for @link-foundation/gh-manager (404)", "invalid-publisher",
         "npm refused the OIDC package exchange (404) -- the trusted publisher on npmjs.com does not match",
         "crates.io refused the OIDC token exchange (403)",
         "PyPI refused the OIDC exchange (401)", "invalid_publisher", "unregistered-publisher",
@@ -62,10 +62,40 @@ fn registry_oidc_rejections_include_preflight_wording() {
         assert!(rejected.is_match(log), "{log}");
     }
     for log in [
+        "npm error code E404",
+        "404 Not Found",
         "lint failed",
         "missing changeset",
         "npm refused the OIDC package exchange (500)",
     ] {
         assert!(!rejected.is_match(log), "{log}");
     }
+}
+
+#[test]
+fn bounded_history_and_scoped_rejections() {
+    use package_registry_manager::npm_package::rejected_for;
+    use package_registry_manager::release_runs::{job_candidates, published};
+    let history: Vec<_> = (1..=200).map(|id| json!({"databaseId":id})).collect();
+    assert_eq!(job_candidates(&history).count() + 3, 7);
+    for (job, expected) in [
+        ("Release", true),
+        ("Publish npm", true),
+        ("Release Preflight", false),
+        ("checks", false),
+    ] {
+        assert_eq!(
+            published(&[json!({"name":job,"conclusion":"success"})]),
+            expected
+        );
+    }
+    assert!(!published(&[
+        json!({"name":"Release","conclusion":"success","steps":[
+           {"name":"Run lint","conclusion":"success"},{"name":"Publish npm","conclusion":"skipped"}
+        ]})
+    ]));
+    let log = "npm rejected the OIDC exchange for @org/app (404): add a trusted publisher";
+    assert!(rejected_for(log, "npm", "@org/app"));
+    assert!(!rejected_for(log, "npm", "@org/ap"));
+    assert!(!rejected_for(log, "pypi", "@org/app"));
 }

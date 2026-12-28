@@ -6,7 +6,7 @@ import {
   workflowDispatchInputs,
 } from "../src/workflow-inputs.mjs";
 
-test("a required choice input uses its first option", () => {
+test("a required choice without a default needs an explicit selection", () => {
   const yaml = `on:
   workflow_dispatch:
     inputs:
@@ -19,8 +19,10 @@ test("a required choice input uses its first option", () => {
         required: false
         type: string
 `;
-  assert.deepEqual(dispatchInputValues(yaml), { bump_type: "patch" });
-  assert.deepEqual(dispatchInputArgs(yaml), ["-f", "bump_type=patch"]);
+  assert.throws(
+    () => dispatchInputArgs(yaml),
+    /gh workflow run FILE -f NAME=VALUE/,
+  );
 });
 
 test("a declared default wins over the first option", () => {
@@ -37,7 +39,6 @@ test("a declared default wins over the first option", () => {
 `;
   assert.deepEqual(dispatchInputValues(yaml), {
     release_mode: "instant",
-    bump_type: "patch",
   });
 });
 
