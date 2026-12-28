@@ -411,6 +411,19 @@ impl Options {
                 }
                 updated.audit.insert("registry_state_reason".into(),json!("No exact npm publication in this run. Check the successful publishing job log."));
             }
+            if !args.offline && authentication_blocked(item, release) && !excluded(item) {
+                if let Some(name) = &slug {
+                    let state = providers::nuget_user(
+                        item,
+                        name,
+                        std::path::Path::new(&inspection.repository.root),
+                    )
+                    .await;
+                    updated
+                        .audit
+                        .insert("nuget_user_state".into(), json!(state));
+                }
+            }
             if !args.offline && item.authentication_gate.is_some() && !excluded(item) {
                 if let Some(name) = &slug {
                     let state = providers::gate_state(item, name, &mut variables)
@@ -509,7 +522,11 @@ fn authentication_blocked(item: &Package, release: &Value) -> bool {
                         .as_str()
                         .is_some_and(|name| name.ends_with("prepare-release / authenticate"))
                         || job["failed_steps"].as_array().is_some_and(|steps| {
-                            steps.iter().any(|s| s == "Check API key authentication")
+                            steps.iter().any(|s| {
+                                s.as_str().is_some_and(|step| {
+                                    step.starts_with("Check API key authentication")
+                                })
+                            })
                         }))
             })
         })

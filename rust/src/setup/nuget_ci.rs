@@ -55,8 +55,12 @@ fn relevant_job(job: &Value, auth: bool) -> bool {
         .chain(job["steps"].as_array().into_iter().flatten())
         .any(|step| {
             let name = step["name"].as_str().unwrap_or_default().to_lowercase();
-            [
-                "publish",
+            name.split(" / ").any(|segment| {
+                segment == "publish"
+                    || segment.starts_with("publish (")
+                    || segment.contains("publish") && segment.contains("nuget")
+            }) || [
+                "publish package",
                 "pushnuget",
                 "pushtonuget",
                 "push package",
@@ -264,12 +268,17 @@ impl Session<'_> {
         let mut methods = Vec::new();
         let pkg = &self.plan.package;
         let expected = pkg.version.as_deref();
+        let publishing = if pkg.workflow_callees.is_empty() {
+            &required[..]
+        } else {
+            &required[pkg.workflow_jobs.len()..]
+        };
         for job in jobs.iter().filter(|job| {
             job["conclusion"] == "success"
                 && if required.is_empty() {
                     relevant_job(job, false)
                 } else {
-                    required.iter().any(|key| matches_job(job, key))
+                    publishing.iter().any(|key| matches_job(job, key))
                 }
         }) {
             let source = self
@@ -395,7 +404,7 @@ impl Session<'_> {
         }
         if let Some(policy) = self.values.get("temporary_nuget") {
             let expected: Value = serde_json::from_str(policy)?;
-            let fresh = self.inspect_nuget(&expected).await?;
+            let fresh = self.inspect_nuget(&expected, true).await?;
             let activation = crate::nuget_policy::state(
                 fresh["policies"]
                     .as_array()

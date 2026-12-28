@@ -341,7 +341,7 @@ impl AttachedBrowser {
     }
 
     /// Reuse by target ID through provider redirects. Never navigate a transport tab.
-    pub(super) async fn select_origin(&mut self, start: &str) -> Result<bool> {
+    pub(super) async fn select_origin(&mut self, start: &str, refresh: bool) -> Result<bool> {
         anyhow::ensure!(
             !start.to_ascii_lowercase().starts_with("about:blank"),
             "A real destination is required"
@@ -351,7 +351,7 @@ impl AttachedBrowser {
                 if let Ok(page) = self.browser.get_page(id.clone()).await {
                     let current = page.url().await?.unwrap_or_default();
                     self.page = page;
-                    return Ok(current == start || !same_origin(&current, start));
+                    return Ok((!refresh && current == start) || !same_origin(&current, start));
                 }
             }
         }
@@ -359,7 +359,7 @@ impl AttachedBrowser {
             let current = page.url().await.ok().flatten().unwrap_or_default();
             if same_origin(&current, start) {
                 self.page = page;
-                return Ok(current == start);
+                return Ok(!refresh && current == start);
             }
         }
         self.create_owned(start).await?;

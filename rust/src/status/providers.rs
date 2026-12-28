@@ -161,3 +161,29 @@ mod tests {
         );
     }
 }
+
+pub(super) async fn nuget_user(item: &Package, slug: &str, root: &std::path::Path) -> &'static str {
+    use package_registry_manager::github::{GhManager, GithubGateway};
+    let mut args = vec![
+        "variable".into(),
+        "get".into(),
+        "NUGET_USER".into(),
+        "--effective".into(),
+        "--repo".into(),
+        slug.into(),
+    ];
+    if let Some(environment) = &item.environment {
+        args.extend(["--env".into(), environment.clone()]);
+    }
+    let variable = GhManager.call(&args, None, root).await.unwrap_or_default();
+    if variable["verified"] != true {
+        "unknown"
+    } else if variable["value"]
+        .as_str()
+        .is_some_and(|value| !value.is_empty())
+    {
+        "configured"
+    } else {
+        "missing"
+    }
+}

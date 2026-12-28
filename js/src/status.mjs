@@ -1,6 +1,7 @@
 import {
   failedPublishingJob,
   nugetAuthenticationBlocked,
+  nugetUserState,
 } from "./release-runs.mjs";
 import { mapRegistryPackages } from "./request-policy.mjs";
 import { exclusion, readiness, summarizeReadiness } from "./readiness.mjs";
@@ -8,13 +9,10 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { repositorySlug } from "./repository-identity.mjs";
 import { probePackage } from "./registry-state.mjs";
-
 const execute = promisify(execFile);
-
 export const STATUS_RUN_FIELDS =
   "databaseId,status,conclusion,url,headSha,headBranch,event,createdAt,updatedAt";
 export const STATUS_DETAIL_FIELDS = `${STATUS_RUN_FIELDS},jobs`;
-
 const FAILED_CONCLUSIONS = new Set([
   "action_required",
   "cancelled",
@@ -25,12 +23,10 @@ const FAILED_CONCLUSIONS = new Set([
 const RELEASE_BRANCH =
   /^v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
 const PUBLISHABLE_STATES = new Set(["published"]);
-
 /** A release tag branch such as `v1.25.1` also names the version it publishes. */
 export function releaseVersionFromBranch(branch) {
   return RELEASE_BRANCH.test(branch ?? "") ? branch.replace(/^v/, "") : null;
 }
-
 export function runState(run) {
   if (!run) {
     return "missing";
@@ -43,7 +39,6 @@ export function runState(run) {
   }
   return run.conclusion === "success" ? "succeeded" : "completed";
 }
-
 /** Keep only push/manual runs on the default branch or a release tag. */
 export function eligibleStatusRuns(runs, branch) {
   const unique = new Map();
@@ -65,7 +60,6 @@ export function eligibleStatusRuns(runs, branch) {
       Number(right.databaseId ?? right.id) - Number(left.databaseId ?? left.id),
   );
 }
-
 /** Run gh without throwing, so a status report can retain partial evidence. */
 export async function captureGh({ command: { program, args }, cwd = "." }) {
   try {
@@ -83,7 +77,6 @@ export async function captureGh({ command: { program, args }, cwd = "." }) {
     };
   }
 }
-
 export async function readDefaultBranch({ slug, capture = captureGh }) {
   const result = await capture({
     command: {
@@ -99,7 +92,6 @@ export async function readDefaultBranch({ slug, capture = captureGh }) {
     ? branch
     : null;
 }
-
 function normalizedRun(run) {
   if (!run) {
     return null;
@@ -116,7 +108,6 @@ function normalizedRun(run) {
     updated_at: run.updatedAt ?? run.updated_at ?? null,
   };
 }
-
 function summarizedSteps(steps) {
   return (steps ?? []).map((step) => ({
     name: step.name,
@@ -125,7 +116,6 @@ function summarizedSteps(steps) {
     number: step.number,
   }));
 }
-
 function summarizedJobs(jobs) {
   return (jobs ?? []).map((job) => ({
     id: Number(job.databaseId ?? job.id),
@@ -141,7 +131,6 @@ function summarizedJobs(jobs) {
     steps: summarizedSteps(job.steps),
   }));
 }
-
 async function listRuns({ slug, workflow, capture }) {
   const result = await capture({
     command: {
@@ -174,7 +163,6 @@ async function listRuns({ slug, workflow, capture }) {
     return { error: "gh returned invalid release run history" };
   }
 }
-
 async function readRun({ slug, runId, capture }) {
   const result = await capture({
     command: {
@@ -211,7 +199,6 @@ async function readRun({ slug, runId, capture }) {
     return { error: `gh returned invalid details for release run ${runId}` };
   }
 }
-
 function releaseRecord({ workflow, branch, run, jobs = [], error }) {
   const summarized = summarizedJobs(jobs);
   return {
@@ -232,7 +219,6 @@ function releaseRecord({ workflow, branch, run, jobs = [], error }) {
     ...(error ? { error } : {}),
   };
 }
-
 /** Read the newest release run, or a specific run, with its live job state. */
 export async function collectReleaseStatus(options) {
   const { slug, workflow, runId, capture = captureGh } = options;
@@ -982,6 +968,20 @@ export async function buildStatusReport(inspection, options = {}) {
       }
       packages[0].registry_state_reason =
         "No exact npm publication in this run. Check the successful publishing job log.";
+    }
+    if (
+      !options.offline &&
+      !options.probeOptions?.offline &&
+      nugetAuthenticationBlocked(item, current?.jobs ?? [])
+    ) {
+      packages[0] = {
+        ...packages[0],
+        nuget_user_state: await nugetUserState(
+          item,
+          repositorySlug(inspection.repository),
+          options,
+        ),
+      };
     }
     return packageStatuses(packages, current)[0];
   });

@@ -184,3 +184,28 @@ test("NuGet/login requires one real push to NuGet.org in the selected job", asyn
   suffix = " already exists";
   await assert.rejects(verifyNugetRelease(f.session), /unverified/);
 });
+
+test("blocked authentication checks the effective variable without reporting the username", async () => {
+  const { nugetUserState } = await import("../src/release-runs.mjs");
+  for (const [value, verified, expected] of [
+    ["private", true, "configured"],
+    [null, true, "missing"],
+    ["private", false, "unknown"],
+  ]) {
+    const github = {
+      variables(scope) {
+        assert.deepEqual(scope, { repo: "a/b", environment: "prod" });
+        return {
+          effective(name) {
+            assert.equal(name, "NUGET_USER");
+            return { verified, value };
+          },
+        };
+      },
+    };
+    assert.equal(
+      await nugetUserState({ environment: "prod" }, "a/b", { github }),
+      expected,
+    );
+  }
+});

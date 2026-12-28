@@ -93,3 +93,27 @@ test("NuGet resolves the actual nested publishing callee while keeping the calle
     /ambiguous/,
   );
 });
+
+test("native public verification requires exact identity and native content", async () => {
+  const { execFileSync } = await import("node:child_process");
+  const { fileURLToPath } = await import("node:url");
+  execFileSync("python3", [
+    "-B",
+    "-c",
+    `
+import io, runpy, sys, zipfile
+verify = runpy.run_path(sys.argv[1])["exact_version_exists"]
+def check(version, name):
+    output = io.BytesIO()
+    with zipfile.ZipFile(output, "w") as archive:
+        archive.writestr("A.nuspec", f"<metadata><id>A</id><version>{version}</version></metadata>")
+        archive.writestr(name, "data")
+    verify.__globals__["urlopen"] = lambda *args, **kwargs: io.BytesIO(output.getvalue())
+    return verify("A", "1.0.0", True)
+assert check("1.0", "build/native/include/Memory.h") is True
+assert check("1.1", "build/native/include/Memory.h") is None
+assert check("1.0", "readme.md") is None
+`,
+    fileURLToPath(new URL("../src/nuget-publish.py", import.meta.url)),
+  ]);
+});

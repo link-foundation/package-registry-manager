@@ -41,7 +41,7 @@ export function unmetJobs(jobs, required) {
 function relevantJob(job, auth = false) {
   const pattern = auth
     ? /publish|push|authenticate|api key authentication|nuget\/login/i
-    : /publish|push(?:to)?nuget|push package|nuget push/i;
+    : /(?:^| \/ )publish(?:$| \()|publish.*nuget|nuget.*publish|publish package|push(?:to)?nuget|push package|nuget push/i;
   return [job, ...(job.steps ?? [])].some((step) => pattern.test(step.name));
 }
 
@@ -189,13 +189,16 @@ export async function verifyNugetRelease(session) {
       `NuGet current-main pipeline has incomplete gates: ${run.html_url}`,
     );
   }
+  const publishing = pkg.workflow_callees?.length
+    ? required.slice(pkg.workflow_jobs?.length ?? 0)
+    : required;
   const methods = [];
   const expected = pkg.expected_version ?? pkg.version;
   for (const job of jobs.filter(
     (job) =>
       job.conclusion === "success" &&
       (required.length
-        ? required.some((name) => matchesJob(job, name))
+        ? publishing.some((name) => matchesJob(job, name))
         : relevantJob(job)),
   )) {
     const source = await github.runs.jobLog(slug, job.id);

@@ -296,3 +296,26 @@ export function nugetAuthenticationBlocked(item, jobs) {
     )
   );
 }
+
+export async function nugetUserState(item, repo, options) {
+  if (!repo) {
+    return "unknown";
+  }
+  try {
+    const github =
+      options.github ?? (await import("./github.mjs")).githubServices(options);
+    const variable = await github
+      .variables({
+        repo,
+        ...(item.environment ? { environment: item.environment } : {}),
+      })
+      .effective("NUGET_USER");
+    return variable.verified
+      ? variable.value
+        ? "configured"
+        : "missing"
+      : "unknown";
+  } catch {
+    return "unknown";
+  }
+}

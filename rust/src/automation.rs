@@ -305,7 +305,7 @@ impl Automation {
     /// Reuse the loaded registry page. Approval links always use goto instead.
     pub(crate) async fn ensure_registry(&mut self, url: &str) -> Result<()> {
         if let Self::Attached(browser) = self {
-            return browser.select_origin(url).await.map(|_| ());
+            return browser.select_origin(url, false).await.map(|_| ());
         }
         if self
             .evaluate("location.origin")
@@ -320,7 +320,7 @@ impl Automation {
     /// Always visit the fresh approval URL, including on a reused npm tab.
     pub(crate) async fn open_approval(&mut self, url: &str) -> Result<()> {
         if let Self::Attached(browser) = self {
-            if !browser.select_origin(url).await? {
+            if !browser.select_origin(url, false).await? {
                 browser.page.goto(url).await?.wait_for_navigation().await?;
             }
             return Ok(());
@@ -330,6 +330,9 @@ impl Automation {
 
     /// Opens `url`; the extension opens a new tab first, then navigates it.
     pub async fn goto(&mut self, url: &str) -> Result<()> {
+        self.navigate(url, false).await
+    }
+    pub(crate) async fn navigate(&mut self, url: &str, refresh: bool) -> Result<()> {
         anyhow::ensure!(
             !url.to_ascii_lowercase().starts_with("about:blank"),
             "A real destination is required"
@@ -338,7 +341,7 @@ impl Automation {
             return driver.goto(url).await;
         }
         if let Self::Attached(browser) = self {
-            if !browser.select_origin(url).await? {
+            if !browser.select_origin(url, refresh).await? {
                 browser.page.goto(url).await?.wait_for_navigation().await?;
             }
             return Ok(());

@@ -17,8 +17,11 @@ fn script(expected: &Value, create: bool) -> String {
 
 #[allow(clippy::future_not_send)]
 impl Session<'_> {
-    pub(super) async fn inspect_nuget(&mut self, expected: &Value) -> Result<Value> {
-        self.visible_automated().await?.goto(URL).await?;
+    pub(super) async fn inspect_nuget(&mut self, expected: &Value, refresh: bool) -> Result<Value> {
+        self.visible_automated()
+            .await?
+            .navigate(URL, refresh)
+            .await?;
         self.wait_for_page(
             &script(expected, false),
             |s| s["ready"] == true || s["username"].is_null() || !s["error"].is_null(),
@@ -97,12 +100,12 @@ impl Session<'_> {
             config["nuget"]["sign_in_route"].as_str().unwrap_or("work"),
         )
         .to_vec();
-        let mut snapshot = self.inspect_nuget(&expected).await?;
+        let mut snapshot = self.inspect_nuget(&expected, false).await?;
         let account = expected["username"].as_str().unwrap_or_default();
         if snapshot["username"].is_null() && self.options.browser_options.import.is_some() {
             let domains = self.domains.clone();
             if self.offer_sign_in_import(&domains).await? {
-                snapshot = self.inspect_nuget(&expected).await?;
+                snapshot = self.inspect_nuget(&expected, true).await?;
                 if !suggest
                     && !snapshot["username"]
                         .as_str()
@@ -177,7 +180,7 @@ impl Session<'_> {
             if !pending["error"].is_null() {
                 bail!("NuGet policy save failed: {}", pending["error"]);
             }
-            snapshot = self.inspect_nuget(&expected).await?;
+            snapshot = self.inspect_nuget(&expected, true).await?;
             policy_changed = true;
             state = crate::nuget_policy::state(
                 snapshot["policies"]
