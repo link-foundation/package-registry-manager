@@ -116,6 +116,7 @@ impl Session<'_> {
             .await
             .unwrap_or_else(|_| json!({"status":"transport-unknown"}));
         let mut strategy = crate::sign_in_strategy::SignIn::default();
+        let mut checked = false;
         while matches!(
             state["status"].as_str(),
             Some("auth-required" | "transport-unknown")
@@ -129,10 +130,17 @@ impl Session<'_> {
                         .await;
                 }
                 Some("https://central.sonatype.com" | "null" | "chrome-error://chromewebdata") => {
-                    page.navigate("https://central.sonatype.com/usertoken", true)
-                        .await?;
-                    state = page.evaluate(&script(&expected, "read")).await?;
-                    break;
+                    if !checked {
+                        checked = true;
+                        page.navigate("https://central.sonatype.com/usertoken", true)
+                            .await?;
+                    }
+                    if let Ok(value) = page.evaluate(&script(&expected, "read")).await {
+                        state = value;
+                        if state["reason"].is_string() {
+                            break;
+                        }
+                    }
                 }
                 _ => {}
             }

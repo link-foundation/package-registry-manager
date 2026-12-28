@@ -600,19 +600,32 @@ fn job_state(item: &Package, release: &Value) -> Option<&'static str> {
             continue;
         };
         let actual = name.to_lowercase();
-        if !item.workflow_jobs.iter().any(|candidate| {
-            let expected = candidate.to_lowercase();
-            expected.split(" / ").count() == actual.split(" / ").count()
-                && expected
-                    .split(" / ")
-                    .zip(actual.split(" / "))
-                    .all(|(part, label)| {
-                        label == part
-                            || label
-                                .strip_prefix(part)
-                                .is_some_and(|suffix| suffix.starts_with(" ("))
-                    })
-        }) {
+        let labels = item
+            .audit
+            .get("workflow_job_names")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str);
+        if !item
+            .workflow_jobs
+            .iter()
+            .map(String::as_str)
+            .chain(labels)
+            .any(|candidate| {
+                let expected = candidate.to_lowercase();
+                expected.split(" / ").count() == actual.split(" / ").count()
+                    && expected
+                        .split(" / ")
+                        .zip(actual.split(" / "))
+                        .all(|(part, label)| {
+                            label == part
+                                || label
+                                    .strip_prefix(part)
+                                    .is_some_and(|suffix| suffix.starts_with(" ("))
+                        })
+            })
+        {
             continue;
         }
         match job["conclusion"].as_str() {

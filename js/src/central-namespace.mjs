@@ -62,6 +62,7 @@ export async function verifyNamespace(session, step) {
     const deadline = Date.now() + (session.options.waitTimeoutMs ?? 600000);
     let checked = false;
     while (Date.now() < deadline) {
+      session.options.signal?.throwIfAborted();
       const origin = await page.evaluate("location.origin").catch(() => "");
       if (origin === "https://identity.sonatype.com" && !strategy.strategy) {
         await activateSignInStrategy(page, {
@@ -83,8 +84,8 @@ export async function verifyNamespace(session, step) {
         }
         state = await inspect().catch(() => ({ status: "transport-unknown" }));
         if (
-          !["auth-required", "transport-unknown"].includes(state.status) ||
-          checked
+          state.reason ||
+          !["auth-required", "transport-unknown"].includes(state.status)
         ) {
           break;
         }

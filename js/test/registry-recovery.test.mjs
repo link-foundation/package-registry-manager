@@ -400,25 +400,25 @@ test("extension borrows exact settings target and never closes or focuses it", a
   );
 });
 test("provider-backed credential reads are origin scoped and distinguish denied, throttled and rejected sessions", async () => {
-  const guard = await readFile(
-    new URL("../src/provider-outcome.js", import.meta.url),
-    "utf8",
-  );
+  const { default: guard } = await import("../src/provider-outcome.js");
   const check = (
     origin,
     status,
     innerText = "Try a different device or authentication method",
   ) =>
-    runInNewContext(guard, {
-      URL,
-      location: { origin },
-      performance: { getEntriesByType: () => [{ responseStatus: status }] },
-      document: {
-        body: { innerText },
-        readyState: "complete",
-        querySelector: () => null,
+    runInNewContext(
+      `(${guard})("https://dev.azure.com/settings",()=>({returned:true}))`,
+      {
+        URL,
+        location: { origin },
+        performance: { getEntriesByType: () => [{ responseStatus: status }] },
+        document: {
+          body: { innerText },
+          readyState: "complete",
+          querySelector: () => null,
+        },
       },
-    })("https://dev.azure.com/settings", () => ({ returned: true }));
+    );
   for (const origin of [
     "https://github.com",
     "https://login.microsoftonline.com",

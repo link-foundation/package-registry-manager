@@ -52,7 +52,7 @@ test(
     const manifest = JSON.stringify({
       name: "demo",
       version: "1.0.0",
-      bin: "cli.js",
+      bin: { demo: "cli.js", worker: "worker.js" },
     });
     for (const dir of [root, pkg]) {
       await writeFile(path.join(dir, "package.json"), manifest);
@@ -62,8 +62,30 @@ test(
     await writeFile(cli, "#!/usr/bin/env node\nprocess.exit(1)", {
       mode: 0o755,
     });
+    const worker = path.join(pkg, "worker.js");
+    await writeFile(
+      worker,
+      '#!/usr/bin/env node\nthrow new Error("no flags accepted")',
+      { mode: 0o755 },
+    );
+    await symlink(worker, path.join(modules, ".bin/worker"));
     await symlink(cli, link);
     await verifyBins(root, root, "demo", false);
+    await writeFile(
+      cli,
+      '#!/usr/bin/env node\nif(process.argv[2]!=="--help" || process.env.GITHUB_TOKEN) process.exit(1); console.log("usage")',
+    );
+    const previous = process.env.PRM_REVIEWED_BIN_SMOKE;
+    try {
+      process.env.PRM_REVIEWED_BIN_SMOKE = "demo:demo:--help";
+      await verifyBins(root, root, "demo", false);
+    } finally {
+      if (previous === undefined) {
+        delete process.env.PRM_REVIEWED_BIN_SMOKE;
+      } else {
+        process.env.PRM_REVIEWED_BIN_SMOKE = previous;
+      }
+    }
     await writeFile(cli, '#!/usr/bin/env node\nimport "./missing.js"');
     await assert.rejects(
       verifyBins(root, root, "demo", false),

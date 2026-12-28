@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import providerOutcome from "./provider-outcome.js";
 import { waitForCompletion } from "./browser-completion.mjs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -23,14 +23,8 @@ import {
   revokeDockerHubTokens,
 } from "./docker-hub-token.mjs";
 
-const providerOutcome = readFileSync(
-  new URL("./provider-outcome.js", import.meta.url),
-  "utf8",
-)
-  .trim()
-  .replace(/;$/, "");
 const atProvider = (url, script) =>
-  `${providerOutcome}(${JSON.stringify(url)},()=>${script})`;
+  `(${providerOutcome})(${JSON.stringify(url)},()=>${script})`;
 /** Provision only when GitHub CI reports a missing or broken credential. */
 export async function setupCredential(session) {
   const { plan, options } = session;

@@ -19,9 +19,10 @@ use time::{Duration as Days, OffsetDateTime};
 
 fn at_provider(url: &str, script: &str) -> String {
     let guard = include_str!("../provider-outcome.js")
-        .trim()
-        .trim_end_matches(';');
-    format!("{guard}({},()=>{script})", json!(url))
+        .split_once("export default ")
+        .expect("provider function")
+        .1;
+    format!("({guard})({},()=>{script})", json!(url))
 }
 
 struct TokenHost<'s, 'a> {

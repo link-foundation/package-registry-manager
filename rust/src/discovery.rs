@@ -391,6 +391,12 @@ fn with_publisher(
     };
     item.workflow.clone_from(&publisher.workflow);
     item.workflow_jobs.clone_from(&publisher.jobs);
+    if !publisher.labels.is_empty() {
+        item.audit.insert(
+            "workflow_job_names".into(),
+            serde_json::json!(publisher.labels),
+        );
+    }
     // Reusable workflows publish under the caller's identity; the callee
     // jobs are kept so setup and recovery act on the actual publishing job.
     item.workflow_callees.clone_from(&publisher.callees);

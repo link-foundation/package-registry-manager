@@ -239,6 +239,8 @@ pub struct Publisher {
     pub workflow: Option<String>,
     /// The jobs of `workflow` that publish.
     pub jobs: Vec<String>,
+    /// Exact display paths of direct and reusable publishing jobs.
+    pub labels: Vec<String>,
     /// The GitHub environment shared by those jobs, if any.
     pub environment: Option<String>,
     /// Workflow files that all publish, when detection cannot choose one.
@@ -318,6 +320,7 @@ pub fn parse_workflow(contents: &str) -> ParsedWorkflow {
 struct Found {
     workflow: String,
     job: String,
+    labels: Vec<String>,
     callees: Vec<String>,
     id_token: bool,
     environment: Option<String>,
@@ -393,7 +396,7 @@ fn detect_publisher_details(root: &Path, workflows: &[Workflow], registry: Regis
                 .iter()
                 .find_map(|line| LOCAL_WORKFLOW.captures(line))
                 .and_then(|captures| parsed_workflows.get_key_value(&captures[1]));
-            let mut chain = Vec::new();
+            let mut paths = PublishPaths::default();
             let environments = callee.map_or_else(
                 || {
                     if job_publishes(root, parsed, job, registry) {
@@ -412,22 +415,29 @@ fn detect_publisher_details(root: &Path, workflows: &[Workflow], registry: Regis
                         name,
                         registry,
                         &[workflow.name.as_str()],
-                        &mut chain,
+                        &mut paths,
+                        &job_label(job),
                     )
                 },
             );
             if callee.is_none() && registry == Registry::NuGet && !environments.is_empty() {
-                chain.push(format!("{} -> {}", workflow.name, job.name));
+                paths
+                    .chain
+                    .push(format!("{} -> {}", workflow.name, job.name));
             }
             if environments.is_empty() {
                 continue;
+            }
+            if callee.is_none() && job_label(job) != job.name {
+                paths.labels.push(job_label(job));
             }
             let indent = child_indent(&job.lines);
             for environment in environments {
                 found.push(Found {
                     workflow: workflow.name.clone(),
                     job: job.name.clone(),
-                    callees: chain.clone(),
+                    callees: paths.chain.clone(),
+                    labels: paths.labels.clone(),
                     id_token: grants_id_token(
                         child_block(&job.lines, indent, "permissions").as_ref(),
                     )
@@ -505,6 +515,7 @@ fn described(workflow: &str, found: &[&Found]) -> Publisher {
         workflow: Some(workflow.to_owned()),
         callees: unique(jobs.iter().flat_map(|item| item.callees.iter().cloned())),
         jobs: unique(jobs.iter().map(|item| item.job.clone())),
+        labels: unique(jobs.iter().flat_map(|item| item.labels.iter().cloned())),
         environment: if environments.len() == 1 {
             environments.into_iter().next().flatten()
         } else {
@@ -526,13 +537,29 @@ fn unique<T: PartialEq>(items: impl IntoIterator<Item = T>) -> Vec<T> {
     result
 }
 
+#[derive(Default)]
+struct PublishPaths {
+    chain: Vec<String>,
+    labels: Vec<String>,
+}
+
+fn job_label(job: &Job) -> String {
+    child_block(&job.lines, child_indent(&job.lines), "name")
+        .filter(|block| !block.inline.is_empty())
+        .map_or_else(
+            || job.name.clone(),
+            |block| unquote(&block.inline).to_owned(),
+        )
+}
+
 fn called_environments(
     root: &Path,
     workflows: &BTreeMap<&str, ParsedWorkflow>,
     name: &str,
     registry: Registry,
     visited: &[&str],
-    chain: &mut Vec<String>,
+    paths: &mut PublishPaths,
+    prefix: &str,
 ) -> Vec<Option<String>> {
     if visited.contains(&name) {
         return Vec::new();
@@ -555,11 +582,15 @@ fn called_environments(
                 &captures[1],
                 registry,
                 &seen,
-                chain,
+                paths,
+                &format!("{prefix} / {}", job_label(job)),
             ));
         } else if job_publishes(root, parsed, job, registry) {
             // Exact reusable-workflow identity: each callee job that publishes.
-            chain.push(format!("{} -> {}", seen[1..].join(" -> "), job.name));
+            paths.labels.push(format!("{prefix} / {}", job_label(job)));
+            paths
+                .chain
+                .push(format!("{} -> {}", seen[1..].join(" -> "), job.name));
             environments.push(environment_name(
                 child_block(&job.lines, child_indent(&job.lines), "environment").as_ref(),
             ));

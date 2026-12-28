@@ -1,5 +1,5 @@
 /* global location,performance,document */
-(entry, read) => {
+export default function providerOutcome(entry, read) {
   if (location.origin === new URL(entry).origin) {
     return read();
   }
@@ -32,4 +32,4 @@
     return { rejected: true };
   }
   return {};
-};
+}

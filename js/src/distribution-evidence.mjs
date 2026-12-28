@@ -137,7 +137,9 @@ export async function distributionEvidence(
     const names = [
       ...(item.workflow_jobs ?? []),
       ...(item.workflow_job_names ?? []),
-      ...(item.workflow_callees ?? []).map((s) => s.split(" -> ").at(-1)),
+      ...(!item.workflow_job_names?.length
+        ? (item.workflow_callees ?? []).map((s) => s.split(" -> ").at(-1))
+        : []),
     ];
     for (const job of release.jobs ?? []) {
       if (
@@ -147,7 +149,8 @@ export async function distributionEvidence(
           const expected = n.toLowerCase().split(" / ");
           if (
             !actual ||
-            (expected.length > 1 && actual.length !== expected.length)
+            (actual.length !== expected.length &&
+              (expected.length > 1 || item.workflow_job_names?.length))
           ) {
             return false;
           }

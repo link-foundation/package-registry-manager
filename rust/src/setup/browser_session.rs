@@ -46,7 +46,27 @@ impl Session<'_> {
             let paused = lock.wait(page.focus()).await;
             deadline += paused;
             login.pause(paused);
-            let state = page.evaluate(script).await?;
+            let state = match page.evaluate(script).await {
+                Ok(value) => value,
+                Err(error) => {
+                    let message = error.to_string().to_ascii_lowercase();
+                    if ![
+                        "execution context was destroyed",
+                        "cannot find context with specified id",
+                        "frame was detached",
+                    ]
+                    .iter()
+                    .any(|marker| message.contains(marker))
+                    {
+                        return Err(error);
+                    }
+                    if tokio::time::Instant::now() >= deadline {
+                        bail!("Browser navigation remains unverified");
+                    }
+                    tokio::time::sleep(interval).await;
+                    continue;
+                }
+            };
             if state["persistence"] == true && !persistence {
                 persistence = true;
                 eprintln!("Choose No to avoid extending Microsoft sign-in.");
