@@ -76,6 +76,7 @@ fn launches_and_snapshots_every_supported_channel_and_alias() {
         let options = parse_browser_options(&BrowserArgs {
             channel: channel.to_owned(),
             import: Some("firefox".to_owned()),
+            import_scope: Some("domains".to_owned()),
             ..BrowserArgs::default()
         })
         .unwrap();
