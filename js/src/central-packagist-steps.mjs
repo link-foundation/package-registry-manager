@@ -171,10 +171,6 @@ async function ensureCentralPair(session, step) {
   const page = await session.automatedPage(
     {
       ...options.browserOptions,
-      import: options.browserOptions?.import ?? {
-        browser: "auto",
-        profile: null,
-      },
       importScope: "domains",
     },
     true,

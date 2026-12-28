@@ -103,7 +103,7 @@ ${CHALLENGE_SNIPPET}
 
 /** JavaScript that focuses the password field so Chrome offers its saved login. */
 export const FOCUS_PASSWORD = `(() => {
-  const password = document.querySelector('input[type=password]');
+  const password = document.querySelector('input[type=password],input[type=email],input[name=loginfmt],input[autocomplete=username]');
   if (!password) return 'missing';
   password.focus();
   return 'focused';

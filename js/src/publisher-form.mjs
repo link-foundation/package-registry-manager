@@ -11,7 +11,10 @@ import {
 import { npmPrefillScript } from "./browser.mjs";
 import { focusApplication, waitForScreenUnlock } from "./session-lock.mjs";
 import { fillSavedLogin } from "./saved-login.mjs";
-import { activateSignInStrategy } from "./sign-in-strategy.mjs";
+import {
+  activateSignInStrategy,
+  signInOriginGuard,
+} from "./sign-in-strategy.mjs";
 
 const run = promisify(execFile);
 
@@ -21,8 +24,9 @@ const run = promisify(execFile);
  * sessionStorage marker prevents repeated automatic submissions after a failed
  * sign-in or a 2FA page reload.
  */
-export function signInScript(selected) {
+export function signInScript(selected, registry, route) {
   return `(() => {
+    if(!(${signInOriginGuard(registry, route)})) return {present:false,submitted:false};
     ${CHALLENGE_SNIPPET}
     const form = Array.from(document.forms).find(candidate =>
       candidate.querySelector('input[name="username"], input[autocomplete="username"], input[type="email"]') &&
@@ -31,7 +35,7 @@ export function signInScript(selected) {
     if (!form) return { present: false, prefilled: false, submitted: false, challenge };
     const username = form.querySelector('input[name="username"], input[autocomplete="username"], input[type="email"]');
     const password = form.querySelector('input[type="password"]');
-    ${selected ? `if(location.origin!==${JSON.stringify(new URL(selected.origin).origin)}||(username.value&&username.value!==${JSON.stringify(selected.username)}))throw new Error("Account mismatch");` : ""}
+    ${selected ? `if(location.protocol!=="https:"||location.origin!==${JSON.stringify(new URL(selected.origin).origin)}||(username.value&&username.value!==${JSON.stringify(selected.username)}))throw new Error("Account mismatch");` : ""}
     const prefilled = Boolean(username?.value && password?.value && !username.disabled && !password.disabled);
     if (!prefilled) return { present: true, prefilled: false, submitted: false };
     for (const field of [username, password]) {
@@ -453,12 +457,14 @@ export async function submitPrefilledSignIn(
       continue;
     }
     const signIn =
-      (await page.evaluate(signInScript(savedLogin)).catch(() => {
-        if (savedLogin) {
-          throw new Error("Selected sign-in could not be verified");
-        }
-        return {};
-      })) ?? {};
+      (await page
+        .evaluate(signInScript(savedLogin, registry, route))
+        .catch(() => {
+          if (savedLogin) {
+            throw new Error("Selected sign-in could not be verified");
+          }
+          return {};
+        })) ?? {};
     if (signal?.aborted) {
       return undefined;
     }
@@ -521,10 +527,8 @@ export async function submitPrefilledSignIn(
       !attemptedSavedLogin &&
       savedLogin
     ) {
-      // The maintainer's own browser holds this password; typing it here is
-      // faster and needs no Touch ID autofill prompt.
       attemptedSavedLogin = true;
-      await fillSavedLogin(page, savedLogin, { log });
+      await fillSavedLogin(page, savedLogin);
       continue;
     }
     if (signIn.present && !signIn.prefilled && !announcedPrefill) {
@@ -649,12 +653,20 @@ export async function fillPublisherForm(
           "  PyPI needs email confirmation for this device; open the link from noreply@pypi.org in the automated Chrome window.",
         );
       }
-      const signIn = await page.evaluate(signInScript(savedLogin)).catch(() => {
-        if (savedLogin) {
-          throw new Error("Selected sign-in could not be verified");
-        }
-        return {};
-      });
+      const signIn = await page
+        .evaluate(
+          signInScript(
+            savedLogin,
+            session.plan.registry,
+            session.options.signInRoute,
+          ),
+        )
+        .catch(() => {
+          if (savedLogin) {
+            throw new Error("Selected sign-in could not be verified");
+          }
+          return {};
+        });
       if (
         signIn.present &&
         !signIn.prefilled &&

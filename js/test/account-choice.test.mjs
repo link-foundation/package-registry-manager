@@ -44,9 +44,11 @@ esac
         }),
       );
       return spawnSync(
-        process.execPath,
+        process.env.PRM_TEST_BINARY ?? process.execPath,
         [
-          fileURLToPath(new URL("../src/cli.mjs", import.meta.url)),
+          ...(process.env.PRM_TEST_BINARY
+            ? []
+            : [fileURLToPath(new URL("../src/cli.mjs", import.meta.url))]),
           "setup",
           "--execute",
           "--yes",

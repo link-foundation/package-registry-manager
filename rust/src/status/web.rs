@@ -114,14 +114,19 @@ pub async fn verify(
             && matches!(item.registry, Registry::PyPi | Registry::NuGet)
     };
     let mut packages = inspection.packages.iter_mut().filter(selected).peekable();
-    if packages.peek().is_none() {
+    let Some(first) = packages.peek() else {
         return;
-    }
+    };
+    let domain = if first.registry == Registry::NuGet {
+        "www.nuget.org"
+    } else {
+        "pypi.org"
+    };
     let mut page = Automation::connect_with_visibility(
         browser,
         profile,
         verbose,
-        &["pypi.org", "www.nuget.org"],
+        &[domain],
         !browser.keep_open,
     )
     .await

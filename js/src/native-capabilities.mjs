@@ -7,8 +7,13 @@ import { installedBrowsers } from "./browser-catalogue.mjs";
 
 // Neither an installed browser nor a WebAuthn API implies a stored credential.
 export async function nativeCapabilities(session, domains) {
-  if (session.nativeCapabilities) {
-    return session.nativeCapabilities;
+  const page = session.automation;
+  const current = typeof page?.url === "function" ? page.url() : "";
+  const origin = URL.canParse(current) ? new URL(current).origin : "";
+  const key = JSON.stringify([origin, domains]);
+  const results = (session.nativeCapabilityResults ??= new Map());
+  if (results.has(key)) {
+    return results.get(key);
   }
   const channel = session.options.browserOptions?.channel;
   const installed =
@@ -23,12 +28,12 @@ export async function nativeCapabilities(session, domains) {
   const result = {
     installed,
     providers,
+    provider_availability: "unknown",
     configured: channel ?? null,
     credentials: "unknown",
     authentication: "unverified",
     state: "user-action-required",
   };
-  const page = session.automation;
   if (page?.evaluate) {
     const evidence = await page
       .evaluate(probe.replaceAll("__PRM_DOMAINS__", JSON.stringify(domains)))
@@ -47,7 +52,7 @@ export async function nativeCapabilities(session, domains) {
       result.autofill = Boolean(evidence.autofill);
     }
   }
-  session.nativeCapabilities = result;
+  results.set(key, result);
   (session.signInEvidence ??= []).push(result);
   if (session.options.verbose) {
     (session.options.log ?? console.error)(

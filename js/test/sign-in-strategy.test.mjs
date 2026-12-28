@@ -322,3 +322,17 @@ test("native capability probes are origin bound, redacted and cached", async () 
     assert.equal(calls, 1);
   }
 });
+
+test("Microsoft account entry stays on the selected provider and rejects lookalike hosts", async () => {
+  const { signInOriginGuard } = await import("../src/sign-in-strategy.mjs");
+  const { runInNewContext } = await import("node:vm");
+  const allowed = (route, hostname) =>
+    runInNewContext(signInOriginGuard("nuget", route), {
+      location: { hostname, protocol: "https:" },
+    });
+  assert.equal(allowed("work", "login.microsoftonline.com"), true);
+  assert.equal(allowed("personal", "login.live.com"), true);
+  assert.equal(allowed("auto", "login.live.com"), true);
+  assert.equal(allowed("work", "login.live.com"), false);
+  assert.equal(allowed("personal", "login.live.com.example"), false);
+});

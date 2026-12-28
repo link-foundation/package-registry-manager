@@ -129,8 +129,12 @@ impl SignIn {
                 },
             )
             .replace("__PRM_GITHUB__", if github { "true" } else { "false" });
+        let mut domains = domains.to_vec();
+        if github && !domains.contains(&"github.com") {
+            domains.push("github.com");
+        }
         let domains = serde_json::json!(domains);
-        let allowed = format!("location.protocol === 'https:' && {domains}.some(domain => location.hostname === domain || location.hostname.endsWith('.' + domain)) && (document.querySelector('input[type=password]') || /(?:^|\\/)(?:login|sign[_-]?in|session|sso|oauth|auth|logon)(?:[\\/._-]|$)/i.test(location.pathname))");
+        let allowed = format!("location.protocol === 'https:' && {domains}.some(domain => location.hostname === domain || location.hostname.endsWith('.' + domain)) && (document.querySelector('input[type=password],input[type=email],input[name=loginfmt],input[autocomplete=username]') || location.hostname === 'login.microsoftonline.com' || location.hostname === 'login.live.com' || /(?:^|\\/)(?:login|sign[_-]?in|session|sso|oauth|auth|logon)(?:[\\/._-]|$)/i.test(location.pathname))");
         let script = format!("({allowed}) ? {script} : null");
         let Some(state) = page
             .evaluate(&script)

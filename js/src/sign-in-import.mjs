@@ -61,6 +61,9 @@ export function importSources() {
 
 /** The sign-in domains of a registry, or none. */
 export function signInDomains(registry, route = "work") {
+  if (registry === "nuget" && route === "auto") {
+    return ["nuget.org", "login.microsoftonline.com", "login.live.com"];
+  }
   if (registry === "nuget") {
     return [
       "nuget.org",
@@ -283,7 +286,7 @@ export async function findSignInSources(domains, options = {}) {
       if (profile.error) {
         options.diagnostic?.({
           browser,
-          profile: profile.name,
+          profile: "***",
           cookies: "unreadable",
           passkey_presence: "unknown",
           provider_availability: "unknown",
@@ -313,7 +316,7 @@ export async function findSignInSources(domains, options = {}) {
       }
       options.diagnostic?.({
         browser,
-        profile: profile.name,
+        profile: "***",
         cookies: unreadable
           ? "unreadable"
           : matched.length
@@ -494,6 +497,7 @@ export async function offerSignInImport(session, domains, verifySession) {
   const preferred = await defaultSource(options);
   const sources = await findSignInSources(domains, {
     ...options,
+    ...(choice === "default" ? { sources: preferred ? [preferred] : [] } : {}),
     defaultSource: preferred,
   });
   const attempt = async (candidates) => {

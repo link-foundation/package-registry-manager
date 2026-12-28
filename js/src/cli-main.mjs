@@ -115,8 +115,8 @@ Setup options:
                                   Copy data from your installed browser profile:
                                   ${importSources().join(", ")}
                                   into the automated profile; default takes the
-                                  system default browser, auto the first
-                                  browser with registry cookies or saved logins
+                                  system default browser, auto discovers
+                                  registry cookies and pauses for ambiguity
   --browser-import-scope <full|domains>
                                   Import the whole profile, or only the
                                   registry's sign-in cookies (default: full
@@ -416,9 +416,6 @@ async function runCommand(values, command, browserOptions, probeOptions) {
     }
     if (values["sign-out"] && values["keep-session"]) {
       throw new Error("--sign-out and --keep-session are mutually exclusive");
-    }
-    if (!browserOptions.attach) {
-      browserOptions.import ??= { browser: "auto", profile: null };
     }
     return accountCommand(
       command,

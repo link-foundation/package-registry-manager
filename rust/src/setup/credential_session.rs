@@ -1,7 +1,7 @@
 //! Registry browser acquisition with gh-manager CI evidence and org-first secrets.
 use super::{is_yes, prompt, Session};
 use crate::{
-    browser_options::{ImportScope, ImportSource},
+    browser_options::ImportScope,
     ci_credential_cycle::{
         complete_rotation, cycle_credential_with, record_token_id, secret_name, tracked_token_ids,
         CiCredentialAdapter,
@@ -280,14 +280,10 @@ impl CiCredentialAdapter for TokenHost<'_, '_> {
             });
         }
         if self.session.browser.is_none() {
-            let mut browser = self.session.options.browser_options.clone();
-            if browser.import.is_none() {
-                browser.import = Some(ImportSource {
-                    browser: "auto".into(),
-                    profile: None,
-                });
-            }
-            let original = self.session.launch_browser_with(&browser).await?;
+            let original = self
+                .session
+                .launch_browser_with(self.session.options.browser_options)
+                .await?;
             self.session.browser = Some(
                 crate::automation::Automation::connect(
                     &original,

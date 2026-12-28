@@ -1,3 +1,4 @@
+import { signInDomains, identityProviderDomains } from "./sign-in-import.mjs";
 import capabilities from "./sign-in-capabilities.json" with { type: "json" };
 import { readFileSync } from "node:fs";
 export const GITHUB_SIGN_IN_REGISTRIES = Object.freeze(capabilities.github);
@@ -12,6 +13,16 @@ export function supportsGithubSignIn(registry, route = "work") {
   return GITHUB_SIGN_IN_REGISTRIES.includes(registry);
 }
 
+export function signInOriginGuard(registry, route) {
+  if (!registry) {
+    return "true";
+  }
+  const domains = [
+    ...signInDomains(registry, route),
+    ...identityProviderDomains(registry),
+  ];
+  return `location.protocol==="https:" && ${JSON.stringify(domains)}.some(d=>location.hostname===d||location.hostname.endsWith("."+d))`;
+}
 export function signInStrategyScript({
   github = true,
   microsoft = false,
@@ -67,7 +78,9 @@ export async function activateSignInStrategy(
     state.changedAt += now() - started;
   }
   const snapshot = await page
-    .evaluate(signInStrategyScript({ github, microsoft }))
+    .evaluate(
+      `(${signInOriginGuard(registry, route)}) ? ${signInStrategyScript({ github, microsoft }).replace(/;$/, "")} : null`,
+    )
     .catch(() => null);
   if (!snapshot) {
     return state.strategy && state.strategy !== "password"

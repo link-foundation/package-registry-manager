@@ -268,16 +268,13 @@ export function fillSavedLoginScript({ username, origin }) {
  })()`;
 }
 
-/**
- * Fills `page` from a saved login. Returns whether the password field now holds
- * a value; the value itself is never logged or returned.
- */
-export async function fillSavedLogin(
-  page,
-  savedLogin,
-  { log = () => {} } = {},
-) {
-  if (!savedLogin?.password || typeof page?.evaluate !== "function") {
+/** Focus the native picker with identity metadata only. The browser fills the fields. */
+export async function fillSavedLogin(page, savedLogin) {
+  if (
+    !savedLogin?.username ||
+    !savedLogin.origin ||
+    typeof page?.evaluate !== "function"
+  ) {
     return false;
   }
   const result = await page
@@ -285,10 +282,6 @@ export async function fillSavedLogin(
     .catch(() => "missing");
   if (result === "mismatch" || result === "ambiguous") {
     throw new Error("Selected account or provider does not match this form");
-  }
-  if (result === "filled") {
-    log("  Filled the saved sign-in from your browser.");
-    return true;
   }
   return false;
 }

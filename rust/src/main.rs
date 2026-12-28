@@ -34,7 +34,7 @@ fn browser_channel_help() -> String {
 
 fn browser_import_help() -> String {
     format!(
-        "Copy data from an installed profile (<browser>[:<profile>]): {}. default takes the system default browser, auto discovers registry cookies or usable saved logins.",
+        "Copy data from an installed profile (<browser>[:<profile>]): {}. default takes the system default browser, auto discovers registry cookies and pauses for ambiguity.",
         import_sources().join(", ")
     )
 }

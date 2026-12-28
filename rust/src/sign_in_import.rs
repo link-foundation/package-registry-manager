@@ -1,10 +1,4 @@
-//! Reusing a registry sign-in from an installed browser (#26).
-//!
-//! The automated profile stays fresh and clean by default; when a step needs
-//! a sign-in it does not hold, the tool offers registry-domain cookies, then
-//! supported saved logins when no cookies exist. Credential values are never
-//! logged; discovery counts them through Browser Commander.
-
+//! Only explicit imports inspect registry cookies. Credential selection stays in the native picker.
 use anyhow::Result;
 use browser_commander::{
     browser_ids, list_browser_profiles, read_browser_cookies, BrowserCookieReadOptions,
@@ -346,6 +340,7 @@ pub fn default_unreadable() -> String {
 #[must_use]
 pub fn nuget_sign_in_domains(route: &str) -> &'static [&'static str] {
     match route {
+        "auto" => &["nuget.org", "login.microsoftonline.com", "login.live.com"],
         "personal" => &["nuget.org", "login.live.com"],
         "github" => &["nuget.org", "github.com"],
         _ => &["nuget.org", "login.microsoftonline.com"],

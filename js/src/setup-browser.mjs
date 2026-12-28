@@ -83,6 +83,9 @@ export class SetupBrowserSession {
       }
       return result;
     } catch (error) {
+      if (error.selection) {
+        throw error;
+      }
       console.error(
         `warning: could not import identity-provider cookies: ${error.message}`,
       );

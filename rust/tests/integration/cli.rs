@@ -409,3 +409,27 @@ fn status_checks_an_explicit_container_tag_without_release_reads() {
     assert_eq!(report["packages"][0]["state"], "published");
     assert_eq!(registry.requests().len(), 2);
 }
+
+#[cfg(unix)]
+#[test]
+fn resumes_only_the_selected_github_actor() {
+    let test = Path::new(env!("CARGO_MANIFEST_DIR")).join("../js/test/account-choice.test.mjs");
+    if !test.exists() || Command::new("node").arg("--version").output().is_err() {
+        return;
+    }
+    let result = Command::new("node")
+        .args(["--test", "--test-name-pattern", "CLI pauses"])
+        .arg(test)
+        .env(
+            "PRM_TEST_BINARY",
+            env!("CARGO_BIN_EXE_package-registry-manager"),
+        )
+        .output()
+        .expect("run the shared CLI fixture");
+    assert!(
+        result.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&result.stdout),
+        String::from_utf8_lossy(&result.stderr)
+    );
+}

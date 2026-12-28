@@ -97,7 +97,9 @@ impl Session<'_> {
             bail!("selected package is outside configured NuGet policy IDs");
         }
         self.domains = crate::sign_in_import::nuget_sign_in_domains(
-            config["nuget"]["sign_in_route"].as_str().unwrap_or("work"),
+            config["nuget"]["sign_in_route"]
+                .as_str()
+                .unwrap_or(if suggest { "auto" } else { "work" }),
         )
         .to_vec();
         let mut snapshot = self.inspect_nuget(&expected, false).await?;
@@ -116,7 +118,9 @@ impl Session<'_> {
             }
         }
         if snapshot["username"].is_null() {
-            let route = config["nuget"]["sign_in_route"].as_str().unwrap_or("work");
+            let route = config["nuget"]["sign_in_route"]
+                .as_str()
+                .unwrap_or(if suggest { "auto" } else { "work" });
             snapshot = self
                 .wait_for_page(
                     &script(&expected, false),
