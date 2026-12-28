@@ -16,7 +16,7 @@ const STATE: &str = r"(() => {
   if (location.protocol !== 'https:' || !/(^|\.)npmjs\.com$/i.test(location.hostname)) return {};
   const text = document.body?.innerText ?? '';
   if (/(?:passkey|security key|webauthn|authentication).{0,60}(?:cancelled|canceled)/i.test(text)) return { failure: 'authentication cancelled' };
-  if (document.querySelector('#challenge-form,#challenge-stage,iframe[src*=cloudflare]') || /performing security verification|checking your browser|just a moment|verify you are human/i.test(text)) return { challenge:true };
+  if (document.querySelector('#challenge-form,#challenge-stage,iframe[src*=cloudflare]') || /performing security verification|checking your browser|just a moment|verify you are human/i.test(text)) return { challenge:true, hidden:document.hidden };
   if (/something went wrong/i.test(text)) return { failure: 'the approval page reported Something went wrong' };
   if (/\bexpired\b|\binvalid (?:approval|link|session)\b/i.test(text)) {
     return { failure: 'the approval page reported an expired or invalid link' };
@@ -30,7 +30,7 @@ const STATE: &str = r"(() => {
     if (marked !== button) marked.removeAttribute('data-prm-npm-security-key');
   }
   button?.setAttribute('data-prm-npm-security-key', '');
-  return { cooldown: box ? box.checked : null, dismissed: /(?:passkey|security key|webauthn|authentication).{0,60}(?:dismissed|failed to start|could not start|notallowederror)/i.test(text), key: Boolean(button) };
+  return { hidden:document.hidden, cooldown: box ? box.checked : null, dismissed: /(?:passkey|security key|webauthn|authentication).{0,60}(?:dismissed|failed to start|could not start|notallowederror)/i.test(text), key: Boolean(button) };
 })()";
 
 #[derive(Default, Deserialize)]
@@ -42,6 +42,8 @@ struct State {
     dismissed: bool,
     #[serde(default)]
     challenge: bool,
+    #[serde(default)]
+    hidden: bool,
     failure: Option<String>,
 }
 
@@ -86,6 +88,7 @@ impl Prompt {
 }
 
 trait ApprovalPage {
+    async fn raise_tab(&self);
     async fn focus_prompt(&self) -> bool;
     async fn state(&self) -> State;
     async fn click(&self, selector: &str) -> Result<()>;
@@ -93,6 +96,9 @@ trait ApprovalPage {
 }
 
 impl ApprovalPage for Automation {
+    async fn raise_tab(&self) {
+        self.focus().await;
+    }
     async fn focus_prompt(&self) -> bool {
         focus_native_prompt().await
     }
@@ -127,6 +133,7 @@ async fn watch_page(
 ) -> String {
     let mut deadline = Instant::now() + timeout;
     let mut requested_key = false;
+    let mut raised = false;
     let mut prompt = Prompt::default();
 
     let mut strategy = SignIn::default();
@@ -136,6 +143,10 @@ async fn watch_page(
         strategy.pause(paused);
         let started = Instant::now();
         let state = page.state().await;
+        if !raised && state.hidden && (state.key || state.challenge) {
+            raised = true;
+            page.raise_tab().await;
+        }
         if state.challenge {
             sleep(interval).await;
             let spent = started.elapsed();
@@ -182,6 +193,7 @@ mod tests {
     #[derive(Default)]
     struct Page {
         challenges: Cell<u8>,
+        raises: Cell<usize>,
         box_clicks: Cell<usize>,
         after_key: Cell<usize>,
         probes: RefCell<Vec<usize>>,
@@ -189,6 +201,11 @@ mod tests {
     }
 
     impl ApprovalPage for Page {
+        fn raise_tab(&self) -> impl Future<Output = ()> {
+            self.raises.set(self.raises.get() + 1);
+            ready(())
+        }
+
         fn focus_prompt(&self) -> impl Future<Output = bool> {
             self.probes.borrow_mut().push(self.after_key.get());
             ready(self.after_key.get() == 2)
@@ -205,6 +222,7 @@ mod tests {
             let mut state = State {
                 cooldown: Some(self.box_clicks.get() >= 2),
                 key: true,
+                hidden: true,
                 dismissed: false,
                 challenge: false,
                 failure: None,
@@ -259,6 +277,7 @@ mod tests {
         )
         .await;
         assert_eq!(failure, "Something went wrong");
+        assert_eq!(page.raises.get(), 1);
         assert_eq!(*page.clicks.borrow(), [COOLDOWN, COOLDOWN, KEY]);
         // No probes before the click or after the second probe finds the dialog.
         assert_eq!(*page.probes.borrow(), [1, 2]);

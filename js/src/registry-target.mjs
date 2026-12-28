@@ -174,7 +174,11 @@ export async function attachRegistryBrowser({ wsEndpoint, destination }) {
   const detach = () => browser.close();
   try {
     const context = browser.contexts()[0];
-    const existing = context.pages()[0];
+    const existing =
+      context
+        .pages()
+        .find((tab) => tab.url() && !tab.url().startsWith("about:blank")) ??
+      context.pages()[0];
     if (existing) {
       return { page: existing, detach };
     }

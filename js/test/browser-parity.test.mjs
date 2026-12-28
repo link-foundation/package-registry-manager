@@ -112,7 +112,11 @@ test(
     const { watchNpmApproval } = await import("../src/npm-approval.mjs");
     const profile = await mkdtemp(path.join(os.tmpdir(), "prm-npm-cdp-"));
     t.after(() => rm(profile, { recursive: true, force: true }));
-    const options = { browser: parseBrowserOptions(), profile, headless: true };
+    const options = {
+      browser: parseBrowserOptions({ executable: process.env.PRM_TEST_CHROME }),
+      profile,
+      headless: true,
+    };
     const original = await connectAutomation(options);
     try {
       assert.equal(original.reused, false);
@@ -125,10 +129,10 @@ test(
         assert.equal(attached.reused, true);
         assert.equal(await attached.evaluate("globalThis.prmReuse"), 42);
         const context = attached.pages()[0].context();
-        await context.route("https://www.npmjs.com/auth/cli/*", (route) =>
-          route.fulfill({
-            contentType: "text/html",
-            body: `<meta charset="utf-8">
+        // Intercept at browser level before the new target has a page session.
+        const network = await context.browser().newBrowserCDPSession();
+        const fixture = {
+          body: `<meta charset="utf-8">
               <main style="font: 16px system-ui; padding: 20px 24px; max-width: 540px">
               <h1>Security key approval</h1>
               <label><input type="checkbox" id="cooldownOptin_didOptForCooldown">
@@ -148,8 +152,18 @@ test(
                   }
                 });
               </script>`,
+        };
+        network.on("Fetch.requestPaused", ({ requestId }) =>
+          network.send("Fetch.fulfillRequest", {
+            requestId,
+            responseCode: 200,
+            responseHeaders: [{ name: "Content-Type", value: "text/html" }],
+            body: Buffer.from(fixture.body).toString("base64"),
           }),
         );
+        await network.send("Fetch.enable", {
+          patterns: [{ urlPattern: "https://www.npmjs.com/auth/cli/*" }],
+        });
         await attached.goto("https://www.npmjs.com/auth/cli/first");
         await attached.evaluate("document.querySelector('input').click()");
         assert.equal(
@@ -159,7 +173,8 @@ test(
         const capture = async (state) => {
           if (process.env.PRM_NPM_APPROVAL_SCREENSHOTS === "1") {
             await attached
-              .pages()[0]
+              .pages()
+              .find((tab) => tab.url() === attached.url())
               .locator("main")
               .screenshot({
                 path: path.join(
@@ -171,6 +186,12 @@ test(
           }
         };
         await capture("before");
+        const focus = attached.focus;
+        let raises = 0;
+        attached.focus = async () => {
+          raises++;
+          await focus();
+        };
         const failure = await watchNpmApproval(attached, {
           timeoutMs: 5_000,
           pollIntervalMs: 10,
@@ -178,25 +199,25 @@ test(
           log: () => {},
         });
         assert.match(failure, /Something went wrong/);
+        assert.ok(raises <= 1);
         assert.equal(
           await attached.evaluate("document.querySelector('input').checked"),
           true,
         );
         await capture("after");
-        assert.equal(attached.pages().length, 1);
+        const approval = attached
+          .pages()
+          .find((tab) => tab.url() === attached.url());
+        assert.equal(attached.pages().length, 2);
         await attached.goto("https://www.npmjs.com/auth/cli/fresh");
-        assert.equal(attached.pages().length, 1);
-        assert.match(
-          await original.evaluate("location.href"),
-          /\/auth\/cli\/fresh$/,
-        );
+        assert.equal(attached.pages().length, 2);
+        assert.match(approval.url(), /\/auth\/cli\/fresh$/);
+        assert.equal(await original.evaluate("globalThis.prmReuse"), 42);
       } finally {
         await attached.close();
       }
-      assert.match(
-        await original.evaluate("location.href"),
-        /\/auth\/cli\/fresh$/,
-      );
+      assert.equal(original.pages().length, 1);
+      assert.equal(await original.evaluate("globalThis.prmReuse"), 42);
       await writeFile(
         path.join(profile, ".prm-cdp-endpoint"),
         "ws://127.0.0.1:1/devtools/browser/stale\n",
@@ -207,7 +228,7 @@ test(
       });
       try {
         assert.equal(recovered.reused, true);
-        assert.match(recovered.url(), /\/auth\/cli\/fresh$/);
+        assert.equal(await recovered.evaluate("globalThis.prmReuse"), 42);
       } finally {
         await recovered.close();
       }
@@ -218,13 +239,16 @@ test(
 );
 
 test(
-  "a persistent launch survives detach and leaves one real tab after retry",
+  "a persistent launch preserves unrelated tabs and releases only its retry target",
   { skip: !smoke, timeout: 90_000 },
   async () => {
     const { connectAutomation } = await import("../src/automation.mjs");
     const profile = await mkdtemp(path.join(os.tmpdir(), "prm-slot-"));
     const options = {
-      browser: { ...parseBrowserOptions(), keepOpen: true },
+      browser: {
+        ...parseBrowserOptions({ executable: process.env.PRM_TEST_CHROME }),
+        keepOpen: true,
+      },
       profile,
     };
     let launched;
@@ -243,16 +267,21 @@ test(
       });
       try {
         assert.equal(await second.evaluate("globalThis.prmSlot"), 42);
-        assert.equal(second.pages().length, 1);
-        await second.pages()[0].context().newPage();
+        const original = second
+          .pages()
+          .find((tab) => tab.url() === second.url());
+        const blank = second.pages().find((tab) => tab.url() === "about:blank");
+        assert.ok(blank);
+        assert.equal(second.pages().length, 2);
         await second.closePage();
-        assert.equal(second.pages().length, 1);
-        assert.notEqual(second.pages()[0].url(), "about:blank");
+        assert.equal(second.pages().length, 2);
         await second.goto("data:text/html,retry");
-        assert.deepEqual(
-          second.pages().map((page) => page.url()),
-          ["data:text/html,retry"],
-        );
+        assert.equal(second.pages().length, 3);
+        assert.equal(second.url(), "data:text/html,retry");
+        await second.closePage();
+        assert.equal(second.pages().length, 2);
+        assert.equal(blank.isClosed(), false);
+        assert.equal(await original.evaluate("globalThis.prmSlot"), 42);
       } finally {
         await second.close();
       }
