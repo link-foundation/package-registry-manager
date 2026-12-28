@@ -1,3 +1,4 @@
+import { distributionEvidence } from "./distribution-evidence.mjs";
 import { resolveRunVersions } from "./npm-release.mjs";
 import { auditRepository } from "./repository-audit.mjs";
 import { repositorySlug } from "./repository-identity.mjs";
@@ -83,6 +84,14 @@ export async function workflowReport(inspection, options) {
       readNpmPublishers: undefined,
     },
   });
+  if (!skipped && slug && !options.capture) {
+    await distributionEvidence(
+      inspection.repository.root,
+      slug,
+      report.packages,
+      releases,
+    );
+  }
   if (
     !skipped &&
     report.packages.length &&

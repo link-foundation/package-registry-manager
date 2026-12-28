@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { execFile } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
@@ -582,22 +583,18 @@ export async function submitPrefilledSignIn(
 
 /** Verify the server-rendered publisher row, and surface form validation errors. */
 export function publisherConfirmationScript(config, pending = true) {
-  return `(() => {
-    const config = ${JSON.stringify(config)};
-    const pending = ${JSON.stringify(pending)};
-    const errors = Array.from(document.querySelectorAll('#pending-github-publisher-form .form-errors, #pending-github-publisher-form .form-group__error, #github-publisher-form .form-errors, #github-publisher-form .form-group__error, .error-message, .notification-bar--danger')).map(node => node.textContent.trim()).filter(Boolean);
-    const rows = Array.from(document.querySelectorAll('tr, .publisher, .card'));
-    const confirmed = rows.some(row => {
-      const repository = Array.from(row.querySelectorAll('a[href]')).some(link => {
-        try { const url = new URL(link.href); return url.hostname === 'github.com' && (url.pathname === '/' + config.organization + '/' + config.repository || url.pathname.startsWith('/' + config.organization + '/' + config.repository + '/')); } catch { return false; }
-      });
-      return repository && row.querySelector('td')?.textContent.trim() === (pending ? config.project : 'GitHub')
-        && [config.workflow, config.environment].filter(Boolean).every(value => row.innerText.split(/\\s+/).includes(value));
-    });
-    return { confirmed, error: errors.join('; ') };
-  })()`;
+  return `(${readback})(${JSON.stringify(config)},${pending})`;
 }
-
+const readback = readFileSync(
+  new URL("./publisher-readback-dom.js", import.meta.url),
+  "utf8",
+)
+  .trim()
+  .replace(/;$/, "");
+const authenticator = readFileSync(
+  new URL("./authenticator-dom.js", import.meta.url),
+  "utf8",
+);
 /** Wait through sign-in, fill and verify a trusted-publisher form. */
 export async function fillPublisherForm(
   session,
@@ -609,6 +606,8 @@ export async function fillPublisherForm(
   console.log(
     "  Waiting for the trusted-publisher form; a prefilled sign-in form is submitted automatically.",
   );
+  let codeAnnounced = false,
+    rejected = false;
   let announcedPrefill = false;
   let announcedSubmit = false;
   let announcedRetry = false;
@@ -624,6 +623,49 @@ export async function fillPublisherForm(
     deadline += paused;
     if (signInStrategy.changedAt !== undefined) {
       signInStrategy.changedAt += paused;
+    }
+    if (session.plan.registry === "pypi") {
+      const code = await page.evaluate(authenticator).catch(() => null);
+      if (code?.viewport !== undefined) {
+        if (!codeAnnounced) {
+          codeAnnounced = true;
+          console.log(
+            "Enter the authentication code directly in PyPI and click Verify. Waiting for PyPI.",
+          );
+          await page.focus?.();
+          const native = await focusApplication({ pid: page.pid?.() });
+          const check = await page.evaluate(authenticator).catch(() => null);
+          if (
+            check &&
+            (!check.visible ||
+              !check.focused ||
+              !check.painted ||
+              !check.viewport ||
+              !native)
+          ) {
+            console.log(
+              "Could not verify browser focus and rendering. Select the existing PyPI tab.",
+            );
+          }
+        }
+        if (code.rejected && !rejected) {
+          console.log(
+            "PyPI rejected the code. Try a fresh code directly in PyPI.",
+          );
+        }
+        rejected = code.rejected;
+      } else if (
+        codeAnnounced &&
+        /^https:\/\/pypi.org\/(?:account\/|$)/.test(page.url?.() ?? "") &&
+        !page.url().includes("two-factor")
+      ) {
+        codeAnnounced = false;
+        await page.goto(
+          pending
+            ? "https://pypi.org/manage/account/publishing/"
+            : `https://pypi.org/manage/project/${encodeURIComponent(session.plan.package.name)}/settings/publishing/`,
+        );
+      }
     }
     await prepareLoginDevice(page, { log: console.log, state: loginDevice });
     const strategy = await activateSignInStrategy(page, {
@@ -751,6 +793,11 @@ export async function fillPublisherForm(
     );
   }
   if (submit) {
+    if (session.plan.registry === "pypi") {
+      await page.evaluate(
+        "document.documentElement.setAttribute('data-prm-submitting','1')",
+      );
+    }
     const submission = await page.evaluate(
       npmPrefillScript(session.plan.trusted_publisher, true),
     );
@@ -771,7 +818,9 @@ export async function fillPublisherForm(
           )
           .catch(() => ({}));
         if (state.error) {
-          throw new Error(`PyPI refused the pending publisher: ${state.error}`);
+          throw new Error(
+            `PyPI refused the ${pending ? "pending " : ""}publisher: ${state.error}`,
+          );
         }
         if (state.confirmed) {
           session.conditions.delete("trust-missing");
@@ -779,7 +828,7 @@ export async function fillPublisherForm(
         }
         if (Date.now() >= deadline) {
           throw new Error(
-            "timed out verifying the PyPI pending publisher; release not started",
+            `timed out verifying the PyPI ${pending ? "pending " : ""}publisher; release not started`,
           );
         }
         await new Promise((resolve) =>

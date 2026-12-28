@@ -127,6 +127,10 @@ pub fn setup_command(
         .env("LOCALAPPDATA", state)
         .env("XDG_STATE_HOME", state)
         .env("FAKE_STATE", state)
+        .env(
+            "PRM_REVIEWED_BIN_SMOKE",
+            "pipeline-app:pipeline-app:--version",
+        )
         .envs(env.iter().copied())
         .env_remove("NODE_OPTIONS")
         .stdin(Stdio::piped())

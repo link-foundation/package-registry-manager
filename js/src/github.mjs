@@ -1,3 +1,4 @@
+import { githubPages } from "./github-pages.mjs";
 import { delay, retryDelay } from "./request-policy.mjs";
 import { requestScan, scanResponse } from "./account-tree.mjs";
 import {
@@ -48,7 +49,14 @@ export function githubServices(options = {}) {
       return scanResponse(status, body);
     },
     repos: createRepoManager(context),
-    runs: createRunManager(context),
+    runs: {
+      ...createRunManager(context),
+      jobs: (slug, id) =>
+        githubPages(
+          (path) => rest.request(path),
+          `/repos/${slug}/actions/runs/${id}/jobs`,
+        ),
+    },
     health: createSecretHealth(context),
     variables: (scope) => createVariableManager({ ...context, scope }),
     repair: createRepairVerifier(context),

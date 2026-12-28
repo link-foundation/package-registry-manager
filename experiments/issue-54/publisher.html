@@ -18,6 +18,11 @@ document.querySelector('#pending-github-publisher-form, #github-publisher-form')
  event.preventDefault(); const data = new FormData(event.target);
  const row = document.createElement('tr');
  for (const value of [...(data.has('project_name') ? [data.get('project_name')] : []), 'GitHub']) { const cell=document.createElement('td');cell.textContent=value;row.append(cell); }
- const details=document.createElement('td');const link=document.createElement('a');link.href='https://github.com/'+data.get('owner')+'/'+data.get('repository')+'/blob/main/.github/workflows/'+data.get('workflow_filename');link.textContent=data.get('repository');details.append(link, document.createElement('br'), 'Workflow: '+data.get('workflow_filename'), document.createElement('br'),'Environment name: '+(data.get('environment')||'(Any)'));row.append(details);document.querySelector('#publishers').append(row);
+ const details=document.createElement('td');const link=document.createElement('a');link.href='https://github.com/'+data.get('owner')+'/'+data.get('repository')+'/blob/main/.github/workflows/'+data.get('workflow_filename');link.textContent=data.get('repository');const small=document.createElement('small');details.append(small);small.append(link);
+ for(const [name,value] of [['Workflow:',data.get('workflow_filename')],['Environment name:',data.get('environment')||'(Any)']]){
+   const label=document.createElement('b');label.textContent=name;small.append(document.createElement('br'),label,value);
+ }
+ document.documentElement.removeAttribute('data-prm-submitting');
+ row.append(details);document.querySelector('#publishers').append(row);
 };
 </script></html>

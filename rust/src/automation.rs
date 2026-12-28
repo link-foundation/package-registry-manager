@@ -363,6 +363,7 @@ impl Automation {
         if let Some(session) = session {
             session.send("Page.navigate", json!({ "url": url })).await?;
         } else {
+            let _existing = relay.tabs().await?;
             let tab = relay.new_tab(Some(url)).await?;
             *session = Some(relay.session(tab).await?);
         }
@@ -512,6 +513,14 @@ impl Automation {
 
 async fn connect_extension() -> Result<Automation> {
     let directory = write_extension_directory(relay_extension_directory()?)?;
+    let handler = directory.join("relay-handler.js");
+    let source = std::fs::read_to_string(&handler)?;
+    let background = source.replace("{ url: params.url }", "{ url: params.url, active: false }");
+    anyhow::ensure!(
+        source != background,
+        "Background extension tabs unsupported"
+    );
+    std::fs::write(handler, background)?;
     let relay = ExtensionRelay::listen(RelayOptions {
         timeout: EXTENSION_TIMEOUT,
         ..RelayOptions::default()

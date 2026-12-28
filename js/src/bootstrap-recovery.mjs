@@ -8,8 +8,20 @@ import {
 } from "./repository-identity.mjs";
 
 /** Bootstrap is a repaired prerequisite, separate from OIDC rejection. */
-export function bootstrapNames(log) {
+export function bootstrapNames(log, plan) {
   const names = [];
+  for (const [, name, workflow] of log.matchAll(
+    /Publish ((?:@[a-z0-9._-]+\/)?[a-z0-9][a-z0-9._-]*) manually once, then configure npm trusted publishing for ([\w.-]+\.ya?ml)\b/g,
+  )) {
+    if (
+      !plan ||
+      (plan.registry === "npm" &&
+        plan.package.name === name &&
+        plan.trusted_publisher?.workflow === workflow)
+    ) {
+      names.push(name);
+    }
+  }
   for (const match of log.matchAll(
     /npm owner setup required for ([^:\n]+):|npm has no package (\S+) yet\b/gi,
   )) {
@@ -118,7 +130,7 @@ export async function recoverBootstrap(session) {
       );
     }
     if (
-      bootstrapNames(String(log.stdout)).some((name) =>
+      bootstrapNames(String(log.stdout), session.plan).some((name) =>
         session.bootstrapNames.includes(name),
       )
     ) {

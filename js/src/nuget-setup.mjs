@@ -96,19 +96,47 @@ export async function configureNuget(session) {
       snapshot = await inspect();
     } else {
       const page = session.automation ?? (await session.visiblePage());
-      snapshot = await waitForCompletion(
-        session,
-        () => page.evaluate(script()),
-        (s) =>
-          s.error ||
-          (s.username &&
-            (s.ready ||
-              (!expected.suggest &&
-                s.username.toLowerCase() !== expected.username.toLowerCase()))),
-        "Complete NuGet authentication in the browser.",
-        () => session.submitPrefilledSignIn?.({ formGraceMs: 5000 }),
-      );
+      let announced = false;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        snapshot = await waitForCompletion(
+          session,
+          async () => {
+            const state = await page.evaluate(script());
+            if (state.mfa && !announced) {
+              announced = true;
+              (session.options.log ?? console.error)(
+                "Complete Microsoft verification in the browser. Do not send codes to the CLI.",
+              );
+            }
+            return state;
+          },
+          (s) =>
+            s.error ||
+            (s.username &&
+              (s.ready ||
+                (!expected.suggest &&
+                  s.username.toLowerCase() !==
+                    expected.username.toLowerCase()))),
+          "Complete NuGet authentication in the browser.",
+          () => session.submitPrefilledSignIn?.({ formGraceMs: 5000 }),
+        );
+        if (!snapshot.rejected || attempt === 1) {
+          break;
+        }
+        session.options.signal?.throwIfAborted();
+        (session.options.log ?? console.error)(
+          "Sign-in rejected. Checking NuGet once. Choose a different method if prompted.",
+        );
+        session.signInState = {};
+        snapshot = await inspect(true);
+        if (snapshot.username || snapshot.error) {
+          break;
+        }
+      }
     }
+  }
+  if (snapshot.rejected || snapshot.error?.startsWith("Sign-in throttled")) {
+    throw new Error(snapshot.error);
   }
   if (expected.suggest) {
     const suggestion = snapshot.suggestion;

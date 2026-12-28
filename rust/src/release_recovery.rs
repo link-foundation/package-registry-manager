@@ -17,6 +17,7 @@ use tokio::{
 };
 
 const ENGINE: &str = concat!(
+    include_str!("github-pages.mjs"),
     include_str!("release-trigger.mjs"),
     include_str!("recovery-evidence.mjs"),
     r"
@@ -28,7 +29,7 @@ const ask=async message=>{console.log(JSON.stringify(message));return read();};
 try{
  const options=await read();
  const request=(endpoint,{method,body})=>ask({endpoint,method,body});
- const id=await triggerRelease(options,{
+ const id=await triggerRelease(options,{pages:githubPages,
  request, parse:source=>ask({source}),
  probe:()=>recoveryEvidence(options,{request,probe:()=>ask({probe:true})}),
  log:job=>ask({job}),sleep

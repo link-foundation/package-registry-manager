@@ -568,6 +568,11 @@ pub fn workflow_migration_proposal(
                 content = convert_job(root, &parsed[&workflow.name], &content, registry, packages)?;
             }
             body.push(lines[position].clone());
+            if registries.contains(&Registry::NuGet) {
+                for l in &mut content {
+                    *l=l.replace("HAS_KEY: ${{ secrets.NUGET_API_KEY != '' }}","HAS_KEY: ${{ vars.NUGET_USER != '' || secrets.NUGET_API_KEY != '' }}").replace("Set NUGET_API_KEY in Actions secrets","Set NUGET_USER in Actions variables or NUGET_API_KEY in Actions secrets");
+                }
+            }
             body.extend(content);
         }
         let names: BTreeSet<_> = jobs

@@ -3,7 +3,9 @@
   if (
     location.protocol !== "https:" ||
     !__PRM_DOMAINS__.some(
-      (d) => location.hostname === d || location.hostname.endsWith(`.${d}`),
+      (d) =>
+        location.hostname === d ||
+        (!d.startsWith("login.") && location.hostname.endsWith(`.${d}`)),
     )
   ) {
     return { state: "unsupported" };
@@ -19,8 +21,9 @@
       (await api?.isConditionalMediationAvailable?.()) ?? false;
     return {
       state:
-        conditional || autofill
-          ? "available"
+        autofill &&
+        !document.querySelector("[data-test-id=accountTile], [role=option]")
+          ? "native-account-selection"
           : api
             ? "user-action-required"
             : "unsupported",

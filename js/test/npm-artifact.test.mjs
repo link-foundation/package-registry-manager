@@ -41,7 +41,7 @@ test("prepack workers and wildcard assets must be present in the reviewed archiv
   await assert.rejects(artifactDigest(file, integrity), /SHA-512/);
 });
 test(
-  "installed CLI accepts help only for unsupported version and rejects link substitution",
+  "operational bins never execute by default and broken imports and links fail",
   { skip: process.platform === "win32" },
   async (t) => {
     const root = await temporary(t);
@@ -59,13 +59,16 @@ test(
     }
     const cli = path.join(pkg, "cli.js");
     const link = path.join(modules, ".bin/demo");
-    await writeFile(
-      cli,
-      '#!/usr/bin/env node\nif(process.argv[2]==="--version"){console.error("Unexpected argument --version"); process.exit(1)} console.log("Usage")',
-      { mode: 0o755 },
-    );
+    await writeFile(cli, "#!/usr/bin/env node\nprocess.exit(1)", {
+      mode: 0o755,
+    });
     await symlink(cli, link);
     await verifyBins(root, root, "demo", false);
+    await writeFile(cli, '#!/usr/bin/env node\nimport "./missing.js"');
+    await assert.rejects(
+      verifyBins(root, root, "demo", false),
+      /Broken import/,
+    );
     await rm(link);
     await symlink(path.join(pkg, "package.json"), link);
     await assert.rejects(

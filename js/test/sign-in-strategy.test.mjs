@@ -176,7 +176,7 @@ test("gates GitHub login by registry and NuGet sign-in route", () => {
   assert.equal(supportsGithubSignIn("nuget", "work"), false);
   assert.equal(supportsGithubSignIn("nuget", "personal"), false);
   assert.equal(supportsGithubSignIn("docker-hub"), true);
-  assert.equal(supportsGithubSignIn("maven-central"), false);
+  assert.equal(supportsGithubSignIn("maven-central"), true);
   assert.equal(supportsGithubSignIn(undefined), false);
 });
 
@@ -313,7 +313,7 @@ test("native capability probes are origin bound, redacted and cached", async () 
       "login.microsoftonline.com",
     ]);
     assert.equal(result.state, state);
-    assert.equal(result.providers.length, 4);
+    assert.equal(result.providers.length, 0);
     assert.doesNotMatch(JSON.stringify(result), /sensitive/);
     await nativeCapabilities(session, [
       "nuget.org",

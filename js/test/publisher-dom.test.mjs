@@ -12,10 +12,17 @@ import {
 import { signInStrategyScript } from "../src/sign-in-strategy.mjs";
 
 // setContent alone keeps about:blank, which the sign-in flow closes.
-async function openFixture(page) {
-  const url = "https://pypi.example/fixture";
-  await page.route(url, (route) =>
-    route.fulfill({ contentType: "text/html", body: "<main></main>" }),
+async function openFixture(page, pending = true) {
+  const url = pending
+    ? "https://pypi.org/manage/account/publishing/"
+    : "https://pypi.org/manage/project/prm-example/settings/publishing/";
+  await page.route(url, async (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: route.request().isNavigationRequest()
+        ? "<main></main>"
+        : await page.content(),
+    }),
   );
   await page.goto(url);
 }
@@ -35,7 +42,7 @@ test(
     });
     try {
       const page = await browser.newPage();
-      await openFixture(page);
+      await openFixture(page, false);
       const html = (
         await readFile(
           new URL("../../experiments/issue-54/publisher.html", import.meta.url),

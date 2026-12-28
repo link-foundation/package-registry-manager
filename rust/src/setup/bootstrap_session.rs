@@ -80,9 +80,12 @@ impl Session<'_> {
                     "--log",
                 ])
                 .await?;
-            if crate::bootstrap_recovery::bootstrap_names(&output)
-                .iter()
-                .any(|name| names.contains(name))
+            if crate::bootstrap_recovery::bootstrap_for(
+                &output,
+                Some((&self.plan.package.name, &publisher.workflow)),
+            )
+            .iter()
+            .any(|name| names.contains(name))
             {
                 ids.push(job["databaseId"].clone());
             }

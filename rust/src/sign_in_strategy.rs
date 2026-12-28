@@ -86,11 +86,20 @@ impl SignIn {
         let probe = include_str!("native-capabilities-dom.js")
             .replace("__PRM_DOMAINS__", &domains.to_string());
         let result = page.evaluate(&probe).await.unwrap_or_default();
+        if result["state"] == "native-account-selection" {
+            eprintln!("Choose the intended account in this browser tab or sign in manually. Waiting for sign-in.");
+        }
         if let Some(channel) = &self.diagnostic_channel {
             let state = result["state"]
                 .as_str()
                 .filter(|state| {
-                    matches!(*state, "available" | "permission-required" | "unsupported")
+                    matches!(
+                        *state,
+                        "available"
+                            | "native-account-selection"
+                            | "permission-required"
+                            | "unsupported"
+                    )
                 })
                 .unwrap_or("user-action-required");
             eprintln!(
@@ -168,7 +177,7 @@ impl SignIn {
             domains.push("github.com");
         }
         let domains = serde_json::json!(domains);
-        let allowed = format!("location.protocol === 'https:' && {domains}.some(domain => location.hostname === domain || location.hostname.endsWith('.' + domain)) && (document.querySelector('input[type=password],input[type=email],input[name=loginfmt],input[autocomplete=username]') || location.hostname === 'login.microsoftonline.com' || location.hostname === 'login.live.com' || /(?:^|\\/)(?:login|sign[_-]?in|session|sso|oauth|auth|logon)(?:[\\/._-]|$)/i.test(location.pathname))");
+        let allowed = format!("location.protocol === 'https:' && {domains}.some(domain => location.hostname === domain || (!domain.startsWith('login.') && location.hostname.endsWith('.' + domain))) && (document.querySelector('input[type=password],input[type=email],input[name=loginfmt],input[autocomplete=username]') || location.hostname === 'login.microsoftonline.com' || location.hostname === 'login.live.com' || location.hostname === 'login.microsoft.com' || /(?:^|\\/)(?:login|sign[_-]?in|session|sso|oauth|auth|logon)(?:[\\/._-]|$)/i.test(location.pathname))");
         let script = format!("({allowed}) ? {script} : null");
         let Some(state) = page
             .evaluate(&script)

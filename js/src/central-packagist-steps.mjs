@@ -128,13 +128,14 @@ async function ensureCentralPair(session, step) {
     };
   }
   const { slug, present, missing } = await secretPresence(session, names);
-  if (!missing.length) {
+  if (!missing.length && process.env.PRM_REPLACE_CENTRAL_PAIR !== slug) {
+    const expiry = await centralExpiry(services(session), slug, names);
     return {
-      status: "present",
+      status: expiry.expired ? "expired" : "present",
+      ...(expiry.expired ? { stop: true } : {}),
       secrets: present,
-      reason:
-        "existing Central secrets kept; values are not readable and validity is not inferred from names",
-      expiry: await centralExpiry(services(session), slug, names),
+      reason: `Existing Central secrets kept. Presence does not prove validity. Authorize matched replacement with PRM_REPLACE_CENTRAL_PAIR=${slug}`,
+      expiry,
     };
   }
   const { options } = session;
@@ -209,7 +210,12 @@ async function ensureCentralPair(session, step) {
   for (const [index, name] of names.entries()) {
     await github
       .secrets({ repo: slug })
-      .set(name, values[index], { expiresAt: pair.expires_at ?? undefined });
+      .set(name, values[index], { expiresAt: pair.expires_at ?? undefined })
+      .catch(() => {
+        throw new Error(
+          `Central pair write incomplete (${index}/2 confirmed). Replace both fields with PRM_REPLACE_CENTRAL_PAIR=${slug} before retrying CI`,
+        );
+      });
   }
   const check = await secretPresence(session, names);
   if (check.missing.length) {

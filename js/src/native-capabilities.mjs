@@ -18,16 +18,9 @@ export async function nativeCapabilities(session, domains) {
   const channel = session.options.browserOptions?.channel;
   const installed =
     session.options.importDiscovery?.sources ?? installedBrowsers();
-  const providers = [
-    ...new Set(
-      installed.map((id) =>
-        id === "safari" ? "Apple Passwords / iCloud Keychain" : id,
-      ),
-    ),
-  ];
   const result = {
     installed,
-    providers,
+    providers: [],
     provider_availability: "unknown",
     configured: channel ?? null,
     credentials: "unknown",
@@ -43,6 +36,7 @@ export async function nativeCapabilities(session, domains) {
       [
         "permission-required",
         "available",
+        "native-account-selection",
         "unsupported",
         "user-action-required",
       ].includes(evidence.state)
@@ -51,6 +45,11 @@ export async function nativeCapabilities(session, domains) {
       result.conditional = Boolean(evidence.conditional);
       result.autofill = Boolean(evidence.autofill);
     }
+  }
+  if (result.state === "native-account-selection") {
+    (session.options.log ?? console.error)(
+      "Choose the intended account in this browser tab or sign in manually. Waiting for sign-in.",
+    );
   }
   results.set(key, result);
   (session.signInEvidence ??= []).push(result);

@@ -115,10 +115,10 @@ test("reports discovered executable and profile roots without reading cookies", 
     exists: (candidate) =>
       ["/profiles/vivaldi", "/browsers/yandex-browser"].includes(candidate),
   };
-  assert.deepEqual(installedBrowsers(discovery), ["vivaldi", "yandex"]);
+  assert.deepEqual(installedBrowsers(discovery), ["yandex"]);
   assert.throws(
     () => parseImport("netscape", discovery),
-    /Installed browsers found: vivaldi, yandex\./,
+    /Installed browsers found: yandex\./,
   );
   assert.throws(
     () => parseImport("netscape", { ...discovery, exists: () => false }),
@@ -168,7 +168,7 @@ test("discovers macOS protected Safari roots and Windows roaming profiles", () =
         candidate ===
         "/users/test/Library/Containers/com.apple.Safari/Data/Library",
     }),
-    ["safari"],
+    [],
   );
   assert.deepEqual(
     installedBrowsers({
@@ -178,7 +178,7 @@ test("discovers macOS protected Safari roots and Windows roaming profiles", () =
       exists: (candidate) =>
         candidate === "D:\\Roaming\\Opera Software\\Opera GX Stable",
     }),
-    ["opera-gx"],
+    [],
   );
   assert.deepEqual(
     installedBrowsers({

@@ -120,19 +120,41 @@ impl Session<'_> {
             let route = config["nuget"]["sign_in_route"]
                 .as_str()
                 .unwrap_or(if suggest { "auto" } else { "work" });
-            snapshot = self
-                .wait_for_page(
-                    &script(&expected, false),
-                    |s| {
-                        !s["error"].is_null()
-                            || s["username"].as_str().is_some_and(|u| {
-                                (!suggest && !u.eq_ignore_ascii_case(account)) || s["ready"] == true
-                            })
-                    },
-                    "Complete NuGet sign-in in the browser.",
-                    Some(route),
-                )
-                .await?;
+            for attempt in 0..2 {
+                snapshot = self
+                    .wait_for_page(
+                        &script(&expected, false),
+                        |s| {
+                            !s["error"].is_null()
+                                || s["username"].as_str().is_some_and(|u| {
+                                    (!suggest && !u.eq_ignore_ascii_case(account))
+                                        || s["ready"] == true
+                                })
+                        },
+                        "Complete NuGet sign-in in the browser.",
+                        Some(route),
+                    )
+                    .await?;
+                if snapshot["rejected"] != true || attempt == 1 {
+                    break;
+                }
+                eprintln!(
+                    "Sign-in rejected. Checking NuGet once. Choose a different method if prompted."
+                );
+                snapshot = self.inspect_nuget(&expected, true).await?;
+                if !snapshot["username"].is_null() || !snapshot["error"].is_null() {
+                    break;
+                }
+            }
+        }
+        if snapshot["rejected"] == true
+            || snapshot["error"]
+                .as_str()
+                .is_some_and(|s| s.starts_with("Sign-in throttled"))
+        {
+            bail!(
+                "Provider rejected or throttled sign-in. Wait before choosing a different method."
+            );
         }
         if suggest {
             let mut suggestion = snapshot["suggestion"].clone();

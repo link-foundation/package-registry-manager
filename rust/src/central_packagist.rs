@@ -277,12 +277,16 @@ pub async fn central_pair_preflight(
         })));
     };
     let (present, missing) = setting_presence(github, &slug, &names, cwd).await?;
-    if missing.is_empty() {
+    if missing.is_empty()
+        && std::env::var("PRM_REPLACE_CENTRAL_PAIR").as_deref() != Ok(slug.as_str())
+    {
+        let expiry = central_expiry(github, &slug, &names, cwd).await;
         return Ok(CentralPairStart::Done(json!({
-            "status": "present",
+            "status": if expiry["expired"]==true{"expired"}else{"present"},
+            "stop":expiry["expired"]==true,
             "secrets": present,
-            "reason": "existing Central secrets kept; presence does not prove token validity",
-            "expiry": central_expiry(github, &slug, &names, cwd).await,
+            "reason": format!("existing Central secrets kept; presence does not prove token validity. Authorize matched replacement with PRM_REPLACE_CENTRAL_PAIR={slug}"),
+            "expiry": expiry,
         })));
     }
     let url = step
@@ -330,7 +334,7 @@ pub async fn store_central_pair_with_expiry(
         if let Some(expiry) = expires_at {
             args.extend(["--expires-at".into(), expiry.into()]);
         }
-        context.github.call(&args, Some(value), context.cwd).await?;
+        context.github.call(&args, Some(value), context.cwd).await.map_err(|_|anyhow::anyhow!("Central pair write incomplete at {name}. Replace both fields with PRM_REPLACE_CENTRAL_PAIR={slug} before retrying CI"))?;
     }
     let (_, unread) = setting_presence(context.github, slug, names, context.cwd).await?;
     if !unread.is_empty() {
@@ -395,13 +399,12 @@ pub async fn retry_causal_jobs(
             .collect::<Vec<_>>()
             .join("|"),
     )?;
-    let jobs = github
-        .rest(
-            &format!("repos/{slug}/actions/runs/{run_id}/jobs?per_page=100"),
-            context.cwd,
-        )
-        .await?
-        .unwrap_or_default();
+    let jobs = crate::github::run_jobs(
+        github,
+        &format!("repos/{slug}/actions/runs/{run_id}/jobs"),
+        context.cwd,
+    )
+    .await?;
     let mut causal = Vec::new();
     for job in jobs["jobs"].as_array().into_iter().flatten() {
         if job["conclusion"] != "failure" {

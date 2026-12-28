@@ -685,12 +685,34 @@ for (const attached of [false, true]) {
   test(`npm navigation reuses a passive ${attached ? "attached" : "fresh"} browser without focus`, async (t) => {
     const profile = await temporary(t);
     const events = [];
+    const pages = [];
+    const context = {
+      pages: () => pages,
+      newCDPSession: async (tab) => ({
+        detach: async () => {},
+        send: async (method, params) => {
+          if (method === "Target.getTargetInfo") {
+            return { targetInfo: { targetId: tab.id } };
+          }
+          assert.equal(method, "Target.createTarget");
+          assert.equal(params.background, true);
+          events.push(params.url);
+          pages.push({ ...page, id: "owned", url: () => params.url });
+          return { targetId: "owned" };
+        },
+      }),
+    };
     const page = {
+      id: "source",
       url: () => "https://www.npmjs.com/",
-      context: () => ({ pages: () => [page] }),
+      context: () => context,
       bringToFront: () => events.push("focus"),
       goto: async (url) => events.push(url),
+      async close() {
+        events.push(["close", this.id]);
+      },
     };
+    pages.push(page);
     const session = new SetupSession(
       { registry: "npm", package: npm },
       {
@@ -726,6 +748,7 @@ for (const attached of [false, true]) {
     } finally {
       session.unregisterCleanup?.();
       await session.automation?.close();
+      assert.deepEqual(events.at(-1), ["close", attached ? "owned" : "source"]);
     }
   });
 }

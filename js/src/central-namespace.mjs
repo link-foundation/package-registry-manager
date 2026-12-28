@@ -1,5 +1,6 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { activateSignInStrategy } from "./sign-in-strategy.mjs";
 import centralPage from "./central-page.mjs";
 import { githubServices } from "./github.mjs";
 import { repositorySlug } from "./repository-identity.mjs";
@@ -47,13 +48,54 @@ export async function verifyNamespace(session, step) {
   const page = await session.automatedPage(
     { ...session.options.browserOptions, importScope: "domains" },
     true,
+    false,
+    "https://central.sonatype.com/publishing/namespaces",
   );
   await page.goto("https://central.sonatype.com/publishing/namespaces");
   const inspect = async (action = "read") =>
     page.evaluate(
       `(${centralPage})(${JSON.stringify(expected)},${JSON.stringify(action)})`,
     );
-  let state = await inspect();
+  let state = await inspect().catch(() => ({ status: "transport-unknown" }));
+  if (["auth-required", "transport-unknown"].includes(state.status)) {
+    const strategy = {};
+    const deadline = Date.now() + (session.options.waitTimeoutMs ?? 600000);
+    let checked = false;
+    while (Date.now() < deadline) {
+      const origin = await page.evaluate("location.origin").catch(() => "");
+      if (origin === "https://identity.sonatype.com" && !strategy.strategy) {
+        await activateSignInStrategy(page, {
+          registry: "maven-central",
+          state: strategy,
+          click: (s) => page.click(s),
+          log: console.log,
+        });
+      } else if (
+        origin === "https://central.sonatype.com" ||
+        origin === "null" ||
+        origin === "chrome-error://chromewebdata"
+      ) {
+        if (!checked) {
+          checked = true;
+          await page.goto("https://central.sonatype.com/usertoken", {
+            refresh: true,
+          });
+        }
+        state = await inspect().catch(() => ({ status: "transport-unknown" }));
+        if (
+          !["auth-required", "transport-unknown"].includes(state.status) ||
+          checked
+        ) {
+          break;
+        }
+      } else if (!origin || typeof origin !== "string") {
+        break;
+      }
+      await new Promise((resolve) =>
+        setTimeout(resolve, session.options.pollIntervalMs ?? 500),
+      );
+    }
+  }
   const directory = path.join(
     session.options.repository ?? ".",
     ".package-registry-manager",

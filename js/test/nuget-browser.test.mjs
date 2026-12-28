@@ -21,6 +21,7 @@ test("physical browser aliases are inspected once and NuGet domains follow the c
   assert.deepEqual(signInDomains("nuget", "personal"), [
     "nuget.org",
     "login.live.com",
+    "login.microsoft.com",
   ]);
   assert.deepEqual(signInDomains("nuget", "github"), [
     "nuget.org",

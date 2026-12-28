@@ -41,7 +41,7 @@
   "maven-central": [
     "401.*Unauthorized",
     "403.*Forbidden",
-    "Invalid user token"
+    "Invalid request[.] Status: 401 Response body:", "Upload failed.*Invalid token", "Invalid user token"
   ],
   "vscode-marketplace": [
     "Invalid.*(?:PAT|token)",

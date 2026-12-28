@@ -402,7 +402,9 @@ fn with_publisher(
     }
     item.credential_requirements =
         crate::credential_requirements::credential_requirements(item.registry, workflows);
-    let secrets = token_secrets(workflows, item.registry);
+    let mut secrets = token_secrets(workflows, item.registry);
+    let mut names = std::collections::BTreeSet::new();
+    secrets.retain(|s| names.insert(s.secret.clone()));
     item.warnings.extend(publisher.warnings.iter().cloned());
     if publisher.policy.is_some() {
         item.publishing_policy.clone_from(&publisher.policy);
@@ -423,10 +425,9 @@ fn with_publisher(
         secrets
             .iter()
             .filter(|_| {
-                !item
-                    .publishing_policy
-                    .as_deref()
-                    .is_some_and(|policy| policy.contains("oidc"))
+                !item.publishing_policy.as_deref().is_some_and(|policy| {
+                    policy.contains("oidc") || policy == "mixed-authentication"
+                })
             })
             .map(|secret| token_secret_warning(item.registry, secret)),
     );

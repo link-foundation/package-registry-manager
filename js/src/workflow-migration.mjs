@@ -425,6 +425,19 @@ export async function workflowMigrationProposal(root, packages, workflows) {
           packages,
         );
       }
+      if (packages.some((p) => p.registry === "nuget")) {
+        content = content.map((l) =>
+          l
+            .replace(
+              "HAS_KEY: ${{ secrets.NUGET_API_KEY != '' }}",
+              "HAS_KEY: ${{ vars.NUGET_USER != '' || secrets.NUGET_API_KEY != '' }}",
+            )
+            .replace(
+              "Set NUGET_API_KEY in Actions secrets",
+              "Set NUGET_USER in Actions variables or NUGET_API_KEY in Actions secrets",
+            ),
+        );
+      }
       body.push(lines[position], ...content);
     }
     const names = new Set(

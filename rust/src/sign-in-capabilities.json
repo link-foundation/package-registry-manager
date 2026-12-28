@@ -1,5 +1,6 @@
 {
   "github": [
+    "maven-central",
     "npm",
     "pypi",
     "crates-io",

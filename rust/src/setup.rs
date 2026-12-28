@@ -529,8 +529,28 @@ impl<'a> Session<'a> {
             "read-release-failure" => {
                 if result.code != 0 {
                     eprintln!("warning: could not read the failed release log");
-                } else if !crate::bootstrap_recovery::bootstrap_names(output).is_empty() {
-                    let names = crate::bootstrap_recovery::bootstrap_names(output);
+                } else if !crate::bootstrap_recovery::bootstrap_for(
+                    output,
+                    Some((
+                        &self.plan.package.name,
+                        self.plan
+                            .oidc_publisher
+                            .as_ref()
+                            .map_or("", |p| p.workflow.as_str()),
+                    )),
+                )
+                .is_empty()
+                {
+                    let names = crate::bootstrap_recovery::bootstrap_for(
+                        output,
+                        Some((
+                            &self.plan.package.name,
+                            self.plan
+                                .oidc_publisher
+                                .as_ref()
+                                .map_or("", |p| p.workflow.as_str()),
+                        )),
+                    );
                     println!("  Bootstrap preflight requires {}; fresh existence and publisher checks are required before retry.", names.join(", "));
                     self.values
                         .insert("bootstrap_names".into(), serde_json::to_string(&names)?);

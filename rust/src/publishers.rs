@@ -334,7 +334,16 @@ pub fn detect_publisher(root: &Path, workflows: &[Workflow], registry: Registry)
     ) && (result.workflow.is_some() || !result.candidates.is_empty())
     {
         let (policy, gates) = publishing_policies(root, workflows, registry);
-        if let Some(first) = gates.first() {
+        let paths = gates
+            .iter()
+            .filter_map(|g| g.path.as_deref())
+            .collect::<Vec<_>>();
+        if paths.iter().any(|p| p.contains("token-if-nonempty")) {
+            result
+                .warnings
+                .push(format!("Secret availability unknown. {}", paths.join(", ")));
+        }
+        if let Some(first) = gates.iter().find(|g| g.gate.is_some()) {
             result.gate.clone_from(&first.gate);
             if gates.iter().any(|facts| facts.password_always_token) {
                 let variable = result

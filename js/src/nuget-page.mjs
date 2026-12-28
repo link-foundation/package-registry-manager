@@ -5,7 +5,46 @@ export default function nugetPage(expected, create = false) {
     globalThis.location &&
     globalThis.location.origin !== "https://www.nuget.org"
   ) {
-    return { username: null, ready: false, policies: [] };
+    const pending = { username: null, ready: false, policies: [] };
+    if (
+      ![
+        "https://login.microsoft.com",
+        "https://login.microsoftonline.com",
+        "https://login.live.com",
+      ].includes(globalThis.location.origin)
+    ) {
+      return pending;
+    }
+    const status =
+      globalThis.performance?.getEntriesByType?.("navigation")[0]
+        ?.responseStatus;
+    const message = document.body?.innerText ?? "";
+    if (status === 429 || /too many requests|try again later/i.test(message)) {
+      return {
+        ...pending,
+        error: "Sign-in throttled. Wait before trying again.",
+      };
+    }
+    if (
+      status === 400 &&
+      document.readyState === "complete" &&
+      !document.querySelector("form,[role=alert]") &&
+      /different device or (?:authentication|sign.in) method/i.test(message)
+    ) {
+      return {
+        ...pending,
+        error: "Sign-in rejected. Choose a different authentication method.",
+        rejected: true,
+      };
+    }
+    if (
+      /approve sign.in request|verify your identity|enter (?:the )?code/i.test(
+        message,
+      )
+    ) {
+      return { ...pending, mfa: true };
+    }
+    return pending;
   }
   const username =
     document.querySelector("#account-dropdown b span")?.textContent.trim() ??

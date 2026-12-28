@@ -78,7 +78,7 @@ async fn poll(
     let Some(number) = id else {
         return Ok(json!({"state":"missing","run":null,"jobs":[]}));
     };
-    let run = gh(&[
+    let details = gh(&[
         "run",
         "view",
         &number.to_string(),
@@ -87,7 +87,36 @@ async fn poll(
         "--json",
         "databaseId,status,conclusion,url,headSha,headBranch,event,createdAt,updatedAt,jobs",
     ])
-    .await?;
+    .await;
+    let run = match details {
+        Ok(run) if run["jobs"].as_array().is_none_or(|j| j.len() < 100) => run,
+        Ok(_) | Err("temporary GitHub failure") => {
+            let path = format!("repos/{slug}/actions/runs/{number}");
+            let mut run = gh(&["api", &path]).await?;
+            let endpoint = run["run_attempt"].as_u64().map_or_else(
+                || format!("{path}/jobs"),
+                |n| format!("{path}/attempts/{n}/jobs"),
+            );
+            run["jobs"] = package_registry_manager::github::run_jobs(
+                &package_registry_manager::github::GhManager,
+                &endpoint,
+                std::path::Path::new("."),
+            )
+            .await
+            .map_err(|_| "incomplete release job evidence")?["jobs"]
+                .take();
+            for (to, from) in [
+                ("databaseId", "id"),
+                ("headSha", "head_sha"),
+                ("headBranch", "head_branch"),
+                ("url", "html_url"),
+            ] {
+                run[to] = run[from].clone();
+            }
+            run
+        }
+        Err(e) => return Err(e),
+    };
     let state = match (run["status"].as_str(), run["conclusion"].as_str()) {
         (None, _) => return Err("invalid release run"),
         (Some("completed"), Some("success")) => "succeeded",
@@ -100,7 +129,9 @@ async fn poll(
     };
     let mut jobs = run["jobs"].as_array().cloned().unwrap_or_default();
     for job in &mut jobs {
-        job["id"] = job["databaseId"].clone();
+        if job["databaseId"].is_number() {
+            job["id"] = job["databaseId"].clone();
+        }
         job["failed_steps"] = json!(job["steps"]
             .as_array()
             .into_iter()
@@ -439,6 +470,15 @@ impl Options {
                 release,
             ));
         }
+        if let Some(slug) = slug.as_deref().filter(|_| !skipped) {
+            providers::distribution_evidence(
+                &inspection.repository.root,
+                slug,
+                &mut packages,
+                &releases,
+            )
+            .await;
+        }
         let first = releases.first().cloned().unwrap_or_else(|| {
             json!({"state": if skipped { "skipped" } else { "unavailable" },
                 "workflow": null, "run": null, "jobs": []})
@@ -483,7 +523,14 @@ impl Options {
                 }
             }
         }
-        if (self.require_ready && report["readiness"]["ok"] != true)
+        if (self.run.is_some()
+            && report["releases"].as_array().is_none_or(|runs| {
+                runs.is_empty()
+                    || runs
+                        .iter()
+                        .any(|r| r["state"] == "unavailable" || r["run"].is_null())
+            }))
+            || (self.require_ready && report["readiness"]["ok"] != true)
             || (self.require_published && report["summary"]["ok"] != true)
             || (self.wait
                 && report["releases"].as_array().is_none_or(|runs| {
@@ -678,10 +725,43 @@ fn package_status(
         _ => "check publisher settings and workflow permissions",
     };
     row["readiness"] = json!({"state": readiness, "workflow": item.workflow, "action": action});
+    if item.registry == Registry::Npm
+        && item.exists_on_registry == Some(false)
+        && !matches!(state, "published" | "excluded" | "not-publishable")
+    {
+        row["action"] = json!("bootstrap the first npm publication, then configure the publisher");
+        row["readiness"]["action"] = row["action"].clone();
+        row["readiness"]["state"] = json!("missing");
+    } else if state == "published" {
+        let steps = release["jobs"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .flat_map(|j| j["steps"].as_array().into_iter().flatten())
+            .filter(|s| s["conclusion"] == "failure")
+            .map(|s| s["name"].as_str().unwrap_or_default().to_lowercase())
+            .collect::<Vec<_>>();
+        if steps.iter().any(|s| s.contains("codecov")) {
+            row["action"] =
+                json!("Check CODECOV_TOKEN for the failed CI prerequisite. Do not republish");
+        } else if outcome == Some("failed") || steps.iter().any(|s| s.contains("trust")) {
+            row["action"]=json!("Inspect historical release gates. Verify live publisher settings and use attach-only setup if missing. Do not republish");
+        } else if row["latest_version"].is_string()
+            && row["latest_version"] != row["expected_version"]
+        {
+            row["action"] = json!("Check manifest and release tag version drift. Do not republish");
+        }
+    }
     row["capabilities"] = json!({"publisher_settings":oidc,"publication":if matches!(item.registry,Registry::Swiftpm|Registry::GoModules){"tag"}else{"registry"}});
     row["workflow_intent"] = json!({"workflow":item.workflow,"policy":item.publishing_policy,"operation":row["publish_operation"].as_str().unwrap_or("direct")});
     row["registry_settings"] = json!({"verified":item.publisher_settings_verified,"source":if cached{"receipt"}else if item.configured_publishers.is_some(){"live"}else{"unknown"}});
     row["release_evidence"] = json!({"workflow":release["workflow"],"job_state": outcome.unwrap_or("unknown"),"trusted":item.trusted_publishing,"version_exists":present});
+    if item.registry == Registry::Npm && row["latest_version"].is_string() {
+        row["release_evidence"]["provenance_version"] = row["latest_version"].clone();
+        if row["latest_version"] != row["expected_version"] {
+            row["release_evidence"]["trusted"] = Value::Null;
+        }
+    }
     row
 }
 

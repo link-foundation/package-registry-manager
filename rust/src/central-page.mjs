@@ -1,6 +1,12 @@
 /* global document */
 /** Official Portal UI endpoints, evaluated only in the dedicated signed-in page. */
 export default async function centralPage(expected, action = "read") {
+  if (
+    typeof globalThis.location !== "undefined" &&
+    globalThis.location.origin !== "https://central.sonatype.com"
+  ) {
+    return { status: "auth-required" };
+  }
   const request = async (path, method = "GET", body) => {
     try {
       const response = await fetch(path, {

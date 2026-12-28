@@ -105,11 +105,20 @@ fn rust_publishes(source: &str) -> bool {
         })
 }
 
-pub(super) fn checks_script(line: &str, script: &str, source: &str) -> bool {
+pub(super) fn checks_script(
+    line: &str,
+    script: &str,
+    source: &str,
+    registry: Option<crate::Registry>,
+) -> bool {
     // An argv-based release dispatcher can also serve preflight and verification.
     regex(r"\bprocess\.argv\b").is_match(source)
         && line.split_once(script).is_some_and(|(_, suffix)| {
-            regex(r#"^["']?\s+["']?(?:check|verify)(?:["'\s;&|]|$)"#).is_match(suffix)
+            if let Some(m) = regex(r#"^["']?\s+["']?(nuget|pypi)\b"#).captures(suffix) {
+                return registry.is_some_and(|r| r.to_string() != m[1]);
+            }
+            regex(r#"^["']?\s+["']?(?:check|verify|pack|test|dry-run|preflight)(?:["'\s;&|]|$)"#)
+                .is_match(suffix)
         })
 }
 

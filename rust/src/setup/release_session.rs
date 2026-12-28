@@ -163,13 +163,11 @@ impl Session<'_> {
                 break;
             }
             let endpoint = format!(
-                "repos/{slug}/actions/runs/{}/jobs?per_page=100",
+                "repos/{slug}/actions/runs/{}/jobs",
                 json_text(&run["databaseId"])
             );
-            let Some(mut details) = GhManager.rest(&endpoint, self.options.repository).await?
-            else {
-                break;
-            };
+            let mut details =
+                crate::github::run_jobs(&GhManager, &endpoint, self.options.repository).await?;
             let Some(jobs) = details["jobs"].as_array_mut() else {
                 break;
             };

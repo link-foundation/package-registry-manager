@@ -99,7 +99,7 @@ fn commands_publish(
                     continue;
                 };
                 if line.contains("--dry-run")
-                    || script_wrappers::checks_script(line, &script, contents)
+                    || script_wrappers::checks_script(line, &script, contents, registry)
                 {
                     continue;
                 }

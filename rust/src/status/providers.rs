@@ -187,3 +187,49 @@ mod tests {
         );
     }
 }
+
+pub(super) async fn distribution_evidence(
+    root: &str,
+    slug: &str,
+    packages: &mut Vec<Value>,
+    releases: &[Value],
+) {
+    use std::process::Stdio;
+    use tokio::io::AsyncWriteExt;
+    let Ok(mut child) = tokio::process::Command::new("node")
+        .args([
+            "--input-type=module",
+            "--eval",
+            concat!(
+                include_str!("../distribution-evidence.mjs"),
+                r#"
+import {readFileSync} from "node:fs";
+const input = JSON.parse(readFileSync(0,"utf8"));
+console.log(JSON.stringify(await distributionEvidence(...input)));
+"#
+            ),
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+    else {
+        return;
+    };
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin
+            .write_all(
+                json!([root, slug, packages, releases])
+                    .to_string()
+                    .as_bytes(),
+            )
+            .await;
+    }
+    if let Ok(output) = child.wait_with_output().await {
+        if let Ok(updated) = serde_json::from_slice::<Vec<Value>>(&output.stdout) {
+            if updated.len() == packages.len() {
+                *packages = updated;
+            }
+        }
+    }
+}

@@ -19,6 +19,7 @@ let temporary;
 let repository;
 
 before(async () => {
+  process.env.PRM_REVIEWED_BIN_SMOKE = "pipeline-app:pipeline-app:--version";
   temporary = await mkdtemp(path.join(os.tmpdir(), "prm-npm-bootstrap-"));
   repository = path.join(temporary, "pipeline-template");
   await cp(

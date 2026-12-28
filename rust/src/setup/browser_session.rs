@@ -27,13 +27,18 @@ impl Session<'_> {
         let verbose = self.options.verbose;
         let page = self.automated().await?;
         let mut focused = false;
+        let mut mfa = false;
         loop {
             let paused = lock.wait(page.focus()).await;
             deadline += paused;
             login.pause(paused);
             let state = page.evaluate(script).await?;
+            if state["mfa"] == true && !mfa {
+                mfa = true;
+                eprintln!("Complete verification in the browser. Do not send codes to the CLI.");
+            }
             if ready(&state) {
-                if verbose && route.is_some() {
+                if verbose && route.is_some() && state["error"].is_null() {
                     eprintln!(
                         "{}",
                         serde_json::json!({"native_sign_in":{"state":"signed-in"}})
@@ -51,7 +56,7 @@ impl Session<'_> {
                 }
                 focused = true;
             }
-            if let Some(route) = route {
+            if let Some(route) = route.filter(|_| state["mfa"] != true) {
                 login.advance(page, registry, route).await;
                 if login.cancelled {
                     bail!("Sign-in cancelled");

@@ -411,7 +411,9 @@ export async function triggerRelease(options, io) {
       run.conclusion === "success",
       `Run ${id} ended with ${run.conclusion}.`,
     );
-    const finished = (await api(`/actions/runs/${id}/jobs?per_page=100`)).jobs;
+    const finished = await (
+      io.pages ?? (await import("./github-pages.mjs")).githubPages
+    )(api, `/actions/runs/${id}/jobs`);
     const passed = finished.filter(
       (job) =>
         job.conclusion === "success" &&

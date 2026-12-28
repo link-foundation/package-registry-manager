@@ -1,6 +1,13 @@
 import { registryTarget, reapTargets } from "./registry-target.mjs";
 import os from "node:os";
-import { cp, mkdtemp, symlink, writeFile, rm } from "node:fs/promises";
+import {
+  readFile,
+  cp,
+  mkdtemp,
+  symlink,
+  writeFile,
+  rm,
+} from "node:fs/promises";
 import path from "node:path";
 
 import {
@@ -17,7 +24,6 @@ import { connectWebDriverAutomation } from "./webdriver-automation.mjs";
 import {
   configuredCdpPort,
   forgetEndpoint,
-  isNpmPage,
   rememberEndpoint,
   runningEndpoint,
 } from "./browser-cdp.mjs";
@@ -167,17 +173,6 @@ export async function closeExtraPages(page) {
   return closed;
 }
 
-async function reuseNpmPage(foreground) {
-  const pages = foreground.context().pages();
-  const npmPages = pages.filter((page) => isNpmPage(page.url()));
-  const working = npmPages.includes(foreground)
-    ? foreground
-    : (npmPages[0] ?? foreground);
-  // The caller closes the other tabs after choosing the one to keep.
-  await working.bringToFront?.().catch(() => {});
-  return working;
-}
-
 /**
  * Maximizes the visible Chromium window through CDP. A profile that saved a
  * small window placement ignores the launch switch, so set the bounds after
@@ -213,6 +208,7 @@ export async function connectAutomation(
     headless = false,
     passive = false,
     existingOnly = false,
+    startUrl,
   },
   dependencies = {},
 ) {
@@ -233,7 +229,7 @@ export async function connectAutomation(
     return;
   }
   if (browser.attach?.mode === "extension") {
-    return connectExtension();
+    return connectExtension(dependencies);
   }
   const source = findBrowserSource(browser.channel);
   if (source?.family === "safari") {
@@ -276,11 +272,12 @@ export async function connectAutomation(
     ? `www.${domains[0]}`
     : domains[0];
   options.args = [
-    !headless && domains.length
-      ? startDomain === "www.nuget.org"
-        ? "https://www.nuget.org/account/TrustedPublishing"
-        : `https://${startDomain}/`
-      : "chrome://version/",
+    startUrl ??
+      (domains.length
+        ? startDomain === "www.nuget.org"
+          ? "https://www.nuget.org/account/TrustedPublishing"
+          : `https://${startDomain}/`
+        : "chrome://version/"),
   ];
   let endpoint;
   if (!browser.attach) {
@@ -305,21 +302,23 @@ export async function connectAutomation(
     : await launchWindow(options, passive, dependencies);
   let page = connection.page;
   const context = page.context();
-  async function selectRealPage() {
-    if (page.url?.() === "about:blank") {
-      const existing = context
-        .pages()
-        .find((tab) => tab.url() !== "about:blank");
-      page = existing ?? page;
-      if (!existing) {
-        await page.goto(options.args[0]);
-      }
-    }
-  }
+  const placeholder = (tab) => !tab.url?.() || /^about:blank/i.test(tab.url());
+  const approval = (url) =>
+    /^https:\/\/(?:www\.)?npmjs\.com\/(?:auth|login|settings)\//.test(url);
   let closing;
   const close = () =>
     (closing ??= (async () => {
-      for (const [tab, { forget }] of owned) {
+      for (const [tab, { forget, origin }] of owned) {
+        if (
+          tab.url()?.startsWith("https://") &&
+          !tab.url().startsWith(`${origin}/`) &&
+          !/^https:\/\/(identity.sonatype.com|github.com|login\.live\.com|login\.microsoft\.com|login\.microsoftonline\.com)\//.test(
+            tab.url(),
+          )
+        ) {
+          await forget();
+          continue;
+        }
         if (!tab.isClosed?.()) {
           await tab.close().catch(() => {});
         }
@@ -328,9 +327,6 @@ export async function connectAutomation(
         }
       }
       if (endpoint || browser.keepOpen) {
-        if (!passive && page && !page.isClosed?.()) {
-          await closeExtraPages(page);
-        }
         return connection.detach({ page: page ?? undefined });
       }
       await connection.close();
@@ -339,6 +335,12 @@ export async function connectAutomation(
       }
     })());
   const owned = new Map();
+  if (!endpoint && startUrl && approval(startUrl)) {
+    owned.set(page, {
+      origin: new URL(startUrl).origin,
+      forget: async () => {},
+    });
+  }
   let selected;
   async function selectOrigin(url) {
     const origin = new URL(url).origin;
@@ -352,11 +354,14 @@ export async function connectAutomation(
       context
         .pages()
         .find(
-          (tab) => !tab.isClosed?.() && tab.url()?.startsWith(`${origin}/`),
+          (tab) =>
+            !tab.isClosed?.() &&
+            !approval(tab.url()) &&
+            tab.url()?.startsWith(`${origin}/`),
         );
     if (existing) {
       page = existing;
-    } else if (passive && endpoint) {
+    } else if (endpoint) {
       page = null;
     }
     selected = origin;
@@ -365,44 +370,30 @@ export async function connectAutomation(
     if (endpoint && !browser.attach) {
       await reapTargets(context, profile);
     }
-    if (passive) {
-      if (domains.length) {
-        await selectOrigin(`https://${startDomain}/`);
+    if (domains.length || startUrl) {
+      const initial = page;
+      await selectOrigin(options.args[0]);
+      if (!page && placeholder(initial)) {
+        page = initial;
       }
-    } else {
-      await selectRealPage();
+      if (page && placeholder(page)) {
+        await page.goto(options.args[0]);
+      }
     }
-    if (endpoint) {
-      if (!passive) {
-        page = await reuseNpmPage(page);
-        // A dedicated profile may keep tabs from an interrupted run; leave one.
-        await closeExtraPages(page);
-      }
-    } else {
-      if (!browser.attach) {
-        await rememberEndpoint(profile, connection.remoteDebuggingPort).catch(
-          (error) => {
-            if (verbose) {
-              console.error(
-                `Could not record browser endpoint: ${error.message}`,
-              );
-            }
-          },
-        );
-      }
-      if (!passive) {
-        await closeExtraPages(page);
-      }
+    if (!endpoint && !browser.attach) {
+      await rememberEndpoint(profile, connection.remoteDebuggingPort).catch(
+        (error) => {
+          if (verbose) {
+            console.error(
+              `Could not record browser endpoint: ${error.message}`,
+            );
+          }
+        },
+      );
     }
   } catch (error) {
-    if (!passive) {
-      await closeExtraPages(page).catch(() => {});
-    }
     await close();
     throw error;
-  }
-  if (!passive && !headless) {
-    await maximizeWindow(page).catch(() => {});
   }
   return {
     headless: headless && !endpoint,
@@ -416,8 +407,11 @@ export async function connectAutomation(
         throw new Error("A real target URL is required");
       }
       const origin = new URL(url).origin;
-      if (passive && selected !== origin) {
+      if ((endpoint || passive) && selected !== origin) {
         await selectOrigin(url);
+      }
+      if (endpoint && approval(url) && page && !owned.has(page)) {
+        page = null;
       }
       if (!page || page.isClosed?.()) {
         const created = await registryTarget(
@@ -430,26 +424,30 @@ export async function connectAutomation(
         selected = origin;
         return;
       }
-      if (!refresh && passive && page.url() === url) {
+      if (!refresh && page.url() === url) {
         return;
       }
       if (
         selected === origin &&
         (owned.has(page) || !endpoint) &&
         origin === "https://www.nuget.org" &&
-        /^https:\/\/(?:login\.live\.com|login\.microsoftonline\.com|github\.com)\//.test(
+        /^https:\/\/(?:login\.live\.com|login\.microsoft\.com|login\.microsoftonline\.com|github\.com)\//.test(
           page.url(),
         )
       ) {
         return;
       }
       try {
-        return await page.goto(url);
-      } catch (error) {
+        const result = await page.goto(url);
+        if (approval(url) && !endpoint && !owned.has(page)) {
+          owned.set(page, { origin, forget: async () => {} });
+        }
+        return result;
+      } catch {
         if (owned.has(page)) {
           await page.close().catch(() => {});
         }
-        throw error;
+        throw new Error("Registry navigation failed");
       }
     },
     click: (selector, options) => page.click(selector, options),
@@ -481,15 +479,12 @@ export async function connectAutomation(
       if (!previous) {
         return;
       }
-      if (passive) {
-        if (owned.has(previous)) {
-          await previous.close();
-        }
-        page = null;
-        return;
+      if (owned.has(previous)) {
+        await previous.close();
+        await owned.get(previous).forget();
+        owned.delete(previous);
       }
-      // Keep the dedicated slot alive until goto has a fresh target.
-      await closeExtraPages(page);
+      page = null;
     },
     close,
     async addCookies(cookies) {
@@ -509,27 +504,60 @@ export async function connectAutomation(
   };
 }
 
-async function connectExtension() {
+async function connectExtension(dependencies) {
   const directory = relayExtensionDirectory();
   await cp(EXTENSION_DIRECTORY, directory, { recursive: true });
-  const relay = await attachViaExtension({
+  const handler = path.join(directory, "relay-handler.js");
+  const source = await readFile(handler, "utf8");
+  const background = source.replace(
+    "{ url: params.url }",
+    "{ url: params.url, active: false }",
+  );
+  if (background === source) {
+    throw new Error("Background extension tabs unsupported");
+  }
+  await writeFile(handler, background);
+  const relay = await (dependencies.attachViaExtension ?? attachViaExtension)({
     timeoutMs: EXTENSION_TIMEOUT_MS,
     onListening: () => console.error(extensionInstructions(directory)),
   });
   let session = null;
-  let currentUrl = "";
+  let currentUrl = "",
+    ownedId;
   const api = {
     async goto(url) {
       if (/^about:blank/i.test(url)) {
         throw new Error("A real destination is required");
       }
-      currentUrl = url;
-      if (session) {
-        await session.send("Page.navigate", { url });
-      } else {
-        const { tabId } = await relay.newTab(url);
-        session = await relay.session(tabId);
+      const tabs = await relay.tabs();
+      const current = tabs.find((t) => t.tabId === ownedId);
+      currentUrl = current?.url ?? "";
+      if (currentUrl === url && session) {
+        return;
       }
+      if (!current) {
+        session = null;
+        ownedId = undefined;
+      }
+      try {
+        if (session) {
+          const result = await session.send("Page.navigate", { url });
+          if (result?.errorText) {
+            throw new Error();
+          }
+        } else {
+          ownedId = (await relay.newTab(url)).tabId;
+          session = await relay.session(ownedId);
+        }
+        currentUrl =
+          (await relay.tabs()).find((t) => t.tabId === ownedId)?.url ?? "";
+      } catch {
+        await api.closePage();
+        throw new Error("Extension navigation failed");
+      }
+    },
+    async focus() {
+      await session?.send("Page.bringToFront");
     },
     url: () => currentUrl,
     pages: () => [api],
@@ -563,11 +591,18 @@ async function connectExtension() {
           `the page script failed: ${exceptionDetails.exception?.description ?? exceptionDetails.text}`,
         );
       }
+      currentUrl =
+        (await relay.tabs()).find((t) => t.tabId === ownedId)?.url ?? "";
       return result.value;
     },
     /** Closes only the working tab, keeping the relay for a fresh attempt. */
     async closePage() {
-      const tab = session;
+      const tab =
+        session ??
+        (ownedId === undefined
+          ? null
+          : await relay.session(ownedId).catch(() => null));
+      ownedId = undefined;
       session = null;
       currentUrl = "";
       await tab?.send("Page.close").catch(() => {});
@@ -585,7 +620,7 @@ async function connectExtension() {
 // A private symlink keeps paths out of the script and preserves browser argv.
 async function launchWindow(options, passive, dependencies) {
   const launch = dependencies.launchRealBrowser ?? launchRealBrowser;
-  if (passive && options.restrictions) {
+  if (options.restrictions) {
     options.restrictions = options.restrictions.filter(
       (flag) => flag !== "start-maximized",
     );

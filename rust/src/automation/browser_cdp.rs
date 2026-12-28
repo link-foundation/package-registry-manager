@@ -231,7 +231,7 @@ pub(super) const DEFAULT_START: &str = "chrome://version/";
 fn matches_start(url: &str, start: &str) -> bool {
     if start == DEFAULT_START {
         // A connection without a registry should resume the running page.
-        url != "about:blank"
+        !url.is_empty() && !url.starts_with("about:blank")
     } else {
         same_origin(url, start)
     }
@@ -351,13 +351,16 @@ impl AttachedBrowser {
                 if let Ok(page) = self.browser.get_page(id.clone()).await {
                     let current = page.url().await?.unwrap_or_default();
                     self.page = page;
-                    return Ok((!refresh && current == start) || !same_origin(&current, start));
+                    return Ok(!refresh && (current == start || !same_origin(&current, start)));
                 }
             }
         }
         for page in self.browser.pages().await? {
             let current = page.url().await.ok().flatten().unwrap_or_default();
-            if same_origin(&current, start) {
+            if same_origin(&current, start)
+                && !current.contains("npmjs.com/auth/")
+                && !start.contains("npmjs.com/auth/")
+            {
                 self.page = page;
                 return Ok(!refresh && current == start);
             }
@@ -401,10 +404,9 @@ pub(super) async fn clean_launched(
     let selected = page.target_id().await?;
     if let Some(selected) = selected {
         let tabs = page_tabs(&client, port).await?;
-        if tabs
-            .iter()
-            .any(|tab| tab.id == selected && tab.url == "about:blank")
-        {
+        if tabs.iter().any(|tab| {
+            tab.id == selected && (tab.url.is_empty() || tab.url.starts_with("about:blank"))
+        }) {
             page.goto(start).await?;
         }
     }
@@ -542,7 +544,9 @@ mod tests {
     fn generic_reconnect_keeps_the_running_page() {
         let page = "data:text/html,<main>approval smoke</main>";
         assert!(matches_start(page, DEFAULT_START));
-        assert!(!matches_start("about:blank", DEFAULT_START));
+        for url in ["", "about:blank", "about:blank#prm-old"] {
+            assert!(!matches_start(url, DEFAULT_START));
+        }
         assert!(!matches_start(page, "https://crates.io/"));
     }
 
