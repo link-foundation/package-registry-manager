@@ -93,6 +93,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 
 
+
+## [0.33.1] - 2026-12-28
+
+### Fixed
+
+- Allow a bound temporary NuGet policy to reach first publication and check permanent activation afterward.
+- Validate native NuGet manifests separately, identify blocked authentication and verify every required release job and exact upload.
+- Keep provider redirects in the registry tab, prefer native account entry before GitHub and stop on ambiguous sign-in choices.
+
 ## [0.33.0] - 2026-12-28
 
 ### Fixed
