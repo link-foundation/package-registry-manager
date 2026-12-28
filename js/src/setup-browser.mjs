@@ -102,10 +102,12 @@ export class SetupBrowserSession {
       await this.importIdentityProviderCookies();
     }
     const { nativeCapabilities } = await import("./native-capabilities.mjs");
-    await nativeCapabilities(
-      this,
-      signInDomains(this.plan.registry, this.options.signInRoute),
-    );
+    await nativeCapabilities(this, [
+      ...new Set([
+        ...signInDomains(this.plan.registry, this.options.signInRoute),
+        ...identityProviderDomains(this.plan.registry),
+      ]),
+    ]);
     const { browserApplication, submitPrefilledSignIn } =
       await import("./publisher-form.mjs");
     return submitPrefilledSignIn(this.automation, {
@@ -241,10 +243,8 @@ export class SetupBrowserSession {
           ...this.options.importDiscovery,
         }),
         headless,
-        passive:
-          headless ||
-          this.options.publisherAudit ||
-          ["npm", "crates-io", "nuget"].includes(this.plan.registry),
+        // Registry setup must never clean up unrelated restored tabs.
+        passive: true,
         profile: this.options.browserProfile,
         verbose: quiet ? false : this.options.verbose,
         domains,

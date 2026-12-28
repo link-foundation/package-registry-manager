@@ -769,3 +769,39 @@ test("an attachment timeout closes only the returned target ID and startup reaps
   await reapTargets(context, profile);
   assert.deepEqual(closed, [id, id]);
 });
+
+test("direct registry setup leaves unrelated tabs untouched", async (t) => {
+  const profile = await temporary(t);
+  const unrelated = {
+    url: () => "https://example.org/",
+    close: () => assert.fail("closed unrelated tab"),
+    goto: () => assert.fail("navigated unrelated tab"),
+    context: () => ({ pages: () => [unrelated, registry] }),
+  };
+  const registry = {
+    url: () => "https://pypi.org/",
+    goto: async (url) => assert.equal(url, "https://pypi.org/account/login/"),
+  };
+  const session = new SetupSession(
+    { registry: "pypi", package: { ...npm, registry: "pypi" } },
+    {
+      browserOptions: browser,
+      browserProfile: profile,
+      connectAutomation: (options) =>
+        connectAutomation(options, {
+          runningEndpoint: async () => "ws://localhost/",
+          connectBrowser: async () => ({
+            page: unrelated,
+            detach: async () => {},
+          }),
+        }),
+    },
+  );
+  try {
+    await session.open("https://pypi.org/account/login/", true);
+    assert.equal(session.automation.url(), registry.url());
+  } finally {
+    session.unregisterCleanup?.();
+    await session.automation?.close();
+  }
+});

@@ -60,6 +60,8 @@ struct Snapshot {
 pub struct SignIn {
     url: String,
     next: usize,
+    diagnostic_channel: Option<String>,
+    probed: std::collections::HashSet<String>,
     waiting: Option<Instant>,
     focused: bool,
     logged: Vec<Strategy>,
@@ -67,6 +69,37 @@ pub struct SignIn {
 }
 
 impl SignIn {
+    pub(crate) fn new(verbose: bool, channel: &str) -> Self {
+        Self {
+            diagnostic_channel: verbose.then(|| channel.to_owned()),
+            ..Self::default()
+        }
+    }
+
+    async fn probe(&mut self, page: &Automation, url: &str, domains: &serde_json::Value) {
+        let Ok(url) = reqwest::Url::parse(url) else {
+            return;
+        };
+        if !self.probed.insert(url.origin().ascii_serialization()) {
+            return;
+        }
+        let probe = include_str!("native-capabilities-dom.js")
+            .replace("__PRM_DOMAINS__", &domains.to_string());
+        let result = page.evaluate(&probe).await.unwrap_or_default();
+        if let Some(channel) = &self.diagnostic_channel {
+            let state = result["state"]
+                .as_str()
+                .filter(|state| {
+                    matches!(*state, "available" | "permission-required" | "unsupported")
+                })
+                .unwrap_or("user-action-required");
+            eprintln!(
+                "{}",
+                serde_json::json!({"native_sign_in":{"installed":crate::browser_catalogue::installed_description(),"configured":channel,"provider_availability":"unknown","credentials":"unknown","state":state,"conditional":result["conditional"]==true,"autofill":result["autofill"]==true}})
+            );
+        }
+    }
+
     pub fn pause(&mut self, duration: Duration) {
         if let Some(waiting) = &mut self.waiting {
             *waiting += duration;
@@ -80,26 +113,27 @@ impl SignIn {
             self.waiting = None;
             self.focused = false;
         }
-        if state.cancelled || (self.waiting.is_some() && !state.unavailable) {
+        if state.cancelled || (self.waiting.is_some() && !(self.next == 1 && state.unavailable)) {
             return None;
         }
         self.waiting = None;
-        for (strategy, candidate) in [
+        for (index, (strategy, candidate)) in [
             (Strategy::Passkey, &state.passkey),
             (Strategy::Microsoft, &state.microsoft),
             (Strategy::Github, &state.github),
         ]
         .into_iter()
+        .enumerate()
         .skip(self.next)
         {
             if strategy == Strategy::Github && state.form {
                 return None;
             }
-            self.next += 1;
             if strategy == Strategy::Passkey && state.unavailable {
                 continue;
             }
             if candidate.as_deref() == Some(strategy.selector()) {
+                self.next = index + 1;
                 self.waiting = Some(now);
                 return Some(strategy);
             }
@@ -148,6 +182,7 @@ impl SignIn {
             self.cancelled = true;
             return;
         }
+        self.probe(page, &state.url, &domains).await;
         if let Some(strategy) = self.choose(&state, Instant::now()) {
             if !self.logged.contains(&strategy) {
                 self.logged.push(strategy);
@@ -181,6 +216,10 @@ mod tests {
             form: true,
         };
         let start = Instant::now();
+        // Controls can arrive after the first observation on the same URL.
+        let key = state.passkey.take();
+        assert_eq!(sign_in.choose(&state, start), None);
+        state.passkey = key;
         assert_eq!(sign_in.choose(&state, start), Some(Strategy::Passkey));
         assert_eq!(sign_in.choose(&state, start + Duration::from_secs(2)), None);
         assert_eq!(sign_in.choose(&state, start + Duration::from_secs(8)), None);

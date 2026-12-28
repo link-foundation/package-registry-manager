@@ -104,7 +104,7 @@ export async function activateSignInStrategy(
     throw new Error("Sign-in cancelled");
   }
   if (state.strategy && state.strategy !== "password") {
-    if (!snapshot.unavailable) {
+    if (state.strategy !== "passkey" || !snapshot.unavailable) {
       return { strategy: state.strategy, clicked: false, waiting: true };
     }
     state.strategy = undefined;

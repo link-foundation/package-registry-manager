@@ -336,3 +336,14 @@ test("Microsoft account entry stays on the selected provider and rejects lookali
   assert.equal(allowed("work", "login.live.com"), false);
   assert.equal(allowed("personal", "login.live.com.example"), false);
 });
+
+test("late controls and a persistent passkey error do not repeat GitHub approval", async () => {
+  const snapshot = { url: "login" };
+  const page = fakePage(snapshot);
+  const options = { registry: "npm", state: {} };
+  await activateSignInStrategy(page, options);
+  Object.assign(snapshot, { github: "github", unavailable: true });
+  await activateSignInStrategy(page, options);
+  await activateSignInStrategy(page, options);
+  assert.deepEqual(page.clicks, ["github"]);
+});

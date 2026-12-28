@@ -17,12 +17,14 @@ impl Session<'_> {
         route: Option<&str>,
     ) -> Result<serde_json::Value> {
         let mut lock = crate::session_lock::ConsoleLock::default();
-        let mut login = crate::sign_in_strategy::SignIn::default();
+        let mut login = crate::sign_in_strategy::SignIn::new(
+            self.options.verbose,
+            &self.options.browser_options.channel,
+        );
         let registry = self.plan.registry;
         let interval = self.options.poll_interval;
         let mut deadline = tokio::time::Instant::now() + self.options.wait_timeout;
         let verbose = self.options.verbose;
-        let channel = self.options.browser_options.channel.clone();
         let page = self.automated().await?;
         let mut focused = false;
         loop {
@@ -31,32 +33,18 @@ impl Session<'_> {
             login.pause(paused);
             let state = page.evaluate(script).await?;
             if ready(&state) {
+                if verbose && route.is_some() {
+                    eprintln!(
+                        "{}",
+                        serde_json::json!({"native_sign_in":{"state":"signed-in"}})
+                    );
+                }
                 return Ok(state);
             }
             if tokio::time::Instant::now() >= deadline {
                 bail!("browser action remains unverified");
             }
             if !focused {
-                if verbose && route.is_some() {
-                    let domains = if registry == crate::Registry::NuGet {
-                        crate::sign_in_import::nuget_sign_in_domains(route.unwrap_or_default())
-                    } else {
-                        crate::sign_in_import::sign_in_domains(registry)
-                    };
-                    let probe = include_str!("../native-capabilities-dom.js")
-                        .replace("__PRM_DOMAINS__", &serde_json::json!(domains).to_string());
-                    let result = page.evaluate(&probe).await.unwrap_or_default();
-                    let state = result["state"]
-                        .as_str()
-                        .filter(|state| {
-                            matches!(*state, "available" | "permission-required" | "unsupported")
-                        })
-                        .unwrap_or("user-action-required");
-                    eprintln!(
-                        "{}",
-                        serde_json::json!({"native_sign_in":{"installed":crate::browser_catalogue::installed_description(),"configured":channel,"credentials":"unknown","state":state,"conditional":result["conditional"]==true,"autofill":result["autofill"]==true}})
-                    );
-                }
                 eprintln!("{message}");
                 if route.is_none() {
                     page.focus().await;

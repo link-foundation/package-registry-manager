@@ -34,11 +34,15 @@ struct PublishHost<'s, 'a> {
 
 impl<'s, 'a> PublishHost<'s, 'a> {
     fn new(session: &'s mut Session<'a>, step: &'s SetupStep) -> Self {
+        let sign_in = SignIn::new(
+            session.options.verbose,
+            &session.options.browser_options.channel,
+        );
         Self {
             session,
             step,
             lock: ConsoleLock::default(),
-            sign_in: SignIn::default(),
+            sign_in,
         }
     }
 }
