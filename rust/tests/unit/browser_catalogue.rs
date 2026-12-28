@@ -73,6 +73,9 @@ fn launches_and_snapshots_every_supported_channel_and_alias() {
             ..BrowserArgs::default()
         })
         .is_ok());
+        if browser_commander::browser::safari::is_safari_channel(channel) {
+            continue;
+        }
         let options = parse_browser_options(&BrowserArgs {
             channel: channel.to_owned(),
             import: Some("firefox".to_owned()),
@@ -90,7 +93,7 @@ fn launches_and_snapshots_every_supported_channel_and_alias() {
             find_browser_source(channel).unwrap().id
         );
     }
-    for channel in ["safari", "duckduckgo", "netscape"] {
+    for channel in ["duckduckgo", "netscape"] {
         let error = parse_browser_options(&BrowserArgs {
             channel: channel.to_owned(),
             ..BrowserArgs::default()
@@ -190,7 +193,7 @@ fn accepts_every_channel_with_a_control_protocol_and_selects_its_engine() {
         source
             .control_protocol
             .as_deref()
-            .is_some_and(|protocol| ["cdp", "bidi"].contains(&protocol))
+            .is_some_and(|protocol| ["cdp", "bidi", "webdriver"].contains(&protocol))
     }) {
         for channel in std::iter::once(&source.id).chain(&source.aliases) {
             assert!(launch_channels().contains(&channel.as_str()), "{channel}");
@@ -213,14 +216,19 @@ fn accepts_every_channel_with_a_control_protocol_and_selects_its_engine() {
 }
 
 #[test]
-fn safari_launch_errors_link_to_the_upstream_capability_issue() {
+fn safari_uses_an_isolated_session_without_importing_a_profile() {
     for channel in ["safari", "safari-technology-preview", "safari-tp"] {
-        let error = parse_browser_options(&BrowserArgs {
+        let mut args = BrowserArgs {
             channel: channel.to_owned(),
             ..BrowserArgs::default()
-        })
-        .unwrap_err()
-        .to_string();
-        assert!(error.contains("browser-commander/issues/126"), "{error}");
+        };
+        let browser = parse_browser_options(&args).unwrap();
+        let launch = launch_options(&browser, Path::new("/unused"), false, &["nuget.org"]);
+        assert_eq!(launch.user_data_dir, None);
+        args.import = Some("auto".to_owned());
+        assert!(parse_browser_options(&args)
+            .unwrap_err()
+            .to_string()
+            .contains("isolated"));
     }
 }

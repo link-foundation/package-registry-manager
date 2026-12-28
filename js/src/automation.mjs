@@ -8,6 +8,7 @@ import {
   connectBrowser,
   EXTENSION_DIRECTORY,
   launchRealBrowser,
+  launchWebDriver,
   resolveLaunchExecutable,
   findBrowserSource,
 } from "browser-commander";
@@ -59,6 +60,13 @@ export function launchOptions(
     headless,
     verbose,
   };
+  if (findBrowserSource(browser.channel)?.family === "safari") {
+    return {
+      ...options,
+      headless: false,
+      driverPath: browser.executable ?? undefined,
+    };
+  }
   if (browser.executable) {
     options.executablePath = browser.executable;
   }
@@ -220,14 +228,44 @@ export async function connectAutomation(
   if (
     existingOnly &&
     (browser.attach ||
-      findBrowserSource(browser.channel)?.controlProtocol === "bidi")
+      findBrowserSource(browser.channel)?.controlProtocol !== "cdp")
   ) {
     return;
   }
   if (browser.attach?.mode === "extension") {
     return connectExtension();
   }
-  if (findBrowserSource(browser.channel)?.controlProtocol === "bidi") {
+  const source = findBrowserSource(browser.channel);
+  if (source?.family === "safari") {
+    if (
+      browser.attach ||
+      browser.import ||
+      browser.restrictions.length ||
+      Object.keys(browser.preferences).length
+    ) {
+      throw new Error("Safari requires an isolated automation session");
+    }
+    const connection = await (dependencies.launchWebDriver ?? launchWebDriver)({
+      browser: source.id,
+      driverPath: browser.executable ?? undefined,
+      headless: false,
+      bidi: false,
+      verbose,
+    });
+    return {
+      headless: false,
+      async goto(url) {
+        if (/^about:blank/i.test(url)) {
+          throw new Error("A real destination is required");
+        }
+        await connection.page.goto(url);
+      },
+      evaluate: (script) => connection.page.evaluate(script),
+      click: (selector) => connection.page.click(selector),
+      close: () => connection.close(),
+    };
+  }
+  if (source?.controlProtocol === "bidi") {
     return connectWebDriverAutomation(
       { browser, profile, verbose, domains, headless },
       dependencies,

@@ -135,7 +135,10 @@ test("accepts every launchable id and alias and rejects unsupported engines", ()
     );
   }
   for (const channel of BROWSER_IDS.filter(
-    (id) => !["cdp", "bidi"].includes(findBrowserSource(id).controlProtocol),
+    (id) =>
+      !["cdp", "bidi", "webdriver"].includes(
+        findBrowserSource(id).controlProtocol,
+      ),
   )) {
     assert.throws(
       () => parseBrowserOptions({ channel }),

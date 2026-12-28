@@ -1,4 +1,4 @@
-//! Firefox-family form filling through Browser Commander's native `WebDriver` API.
+//! Firefox `BiDi` and isolated Safari sessions through the common `WebDriver` API.
 
 use std::collections::HashSet;
 use std::future::Future;
@@ -36,7 +36,29 @@ where
                 .as_ref()
                 .is_some_and(|include| include.len() == 1 && include[0] == "cookies")
     {
-        bail!("unsupported Firefox launch options; use --browser-import-scope domains without preferences or restrictions");
+        bail!("unsupported WebDriver launch options; use --browser-import-scope domains without preferences or restrictions");
+    }
+    if let Some(source) = browser_commander::find_browser_source(options.browser_channel())
+        .filter(|source| source.family == "safari")
+    {
+        let driver = options.executable_path.clone().or_else(|| {
+            source
+                .executables
+                .get("darwin")?
+                .first()
+                .map(std::path::PathBuf::from)
+        });
+        return launcher(WebDriverOptions {
+            browser: if source.id == "safari" {
+                WebDriverBrowser::Safari
+            } else {
+                WebDriverBrowser::SafariTechnologyPreview
+            },
+            driver_executable: driver,
+            bidi: false,
+            ..WebDriverOptions::default()
+        })
+        .await;
     }
     let executable = if let Some(path) = &options.executable_path {
         path.clone()
@@ -66,10 +88,11 @@ pub async fn connect(options: RealBrowserOptions, domains: &[&str]) -> Result<Ma
         bail!("a domains import needs the registry's sign-in domains");
     }
     let driver = launch_with(&options, launch_webdriver).await?;
+    let Some(bidi) = &driver.bidi else {
+        return Ok(driver);
+    };
     let initialized = async {
-        driver
-            .bidi
-            .send("storage.getCookies", json!({}))
+        bidi.send("storage.getCookies", json!({}))
             .await
             .context("Firefox lacks BiDi cookie storage; update Firefox and geckodriver")?;
         if let Some(source) = options.migrate_from {
@@ -117,7 +140,7 @@ pub async fn connect(options: RealBrowserOptions, domains: &[&str]) -> Result<Ma
 }
 
 pub async fn clear_cookies(driver: &ManagedWebDriver, domains: &[&str]) -> Result<()> {
-    let bidi = &driver.bidi;
+    let bidi = driver.bidi.as_ref().context("BiDi storage unavailable")?;
     let result = bidi.send("storage.getCookies", json!({})).await?;
     for cookie in result["cookies"]
         .as_array()
@@ -141,6 +164,33 @@ mod tests {
     use super::*;
     use browser_commander::EngineType;
     use std::path::PathBuf;
+
+    #[tokio::test]
+    async fn safari_launcher_requests_only_the_native_browser() {
+        for (channel, name) in [
+            ("safari", "safari"),
+            ("safari-tp", "Safari Technology Preview"),
+        ] {
+            let options = RealBrowserOptions::default().channel(channel);
+            launch_with(&options, |request| async move {
+                assert!(!request.bidi);
+                assert!(request
+                    .driver_executable
+                    .as_ref()
+                    .unwrap()
+                    .ends_with("safaridriver"));
+                let caps = browser_commander::browser::webdriver::build_capabilities(
+                    &request,
+                    std::path::Path::new("unused"),
+                    None,
+                )?;
+                assert_eq!(Value::Object(caps), json!({"browserName":name}));
+                Ok(())
+            })
+            .await
+            .unwrap();
+        }
+    }
 
     #[tokio::test]
     async fn bidi_channel_uses_stubbed_native_launcher() {

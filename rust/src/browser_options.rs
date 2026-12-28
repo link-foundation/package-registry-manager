@@ -191,6 +191,12 @@ pub fn parse_browser_options(args: &BrowserArgs) -> Result<BrowserOptions> {
             "--browser-attach extension cannot be combined with --browser-executable, --browser-pref, or --browser-restriction"
         );
     }
+    if options.attach != Some(AttachMode::Extension)
+        && browser_commander::browser::safari::is_safari_channel(&options.channel)
+        && (options.import.is_some() || args.profile_given)
+    {
+        bail!("Safari uses an isolated automation session without profile or import options");
+    }
     validate_engine_options(&options)?;
     Ok(options)
 }

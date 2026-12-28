@@ -18,7 +18,7 @@ import { pageFetchScript } from "../src/crates-api.mjs";
 
 for (const id of BROWSER_IDS) {
   const source = findBrowserSource(id);
-  if (!["cdp", "bidi"].includes(source.controlProtocol)) {
+  if (!["cdp", "bidi", "webdriver"].includes(source.controlProtocol)) {
     continue;
   }
   test(`accepts launchable ${id} and forwards its engine`, () => {
@@ -404,4 +404,57 @@ test("two setup batches share a dedicated browser and check the saved session on
     "me",
     "detach",
   ]);
+});
+
+test("Safari uses one isolated WebDriver session without BiDi or a profile", async () => {
+  for (const channel of ["safari", "safari-tp"]) {
+    const browser = parseBrowserOptions({ channel });
+    const visits = [];
+    let closed = false;
+    const dependencies = {
+      async launchWebDriver(options) {
+        assert.equal(options.browser, findBrowserSource(channel).id);
+        assert.equal(options.bidi, false);
+        assert.equal(options.userDataDir, undefined);
+        assert.equal(options.headless, false);
+        return {
+          page: {
+            goto: async (url) => visits.push(url),
+            evaluate: async () => "https://www.nuget.org",
+          },
+          async close() {
+            closed = true;
+          },
+        };
+      },
+    };
+    assert.equal(
+      await connectAutomation({ browser, existingOnly: true }, dependencies),
+      undefined,
+    );
+    const session = await connectAutomation(
+      { browser, passive: true },
+      dependencies,
+    );
+    assert.deepEqual(visits, []);
+    await session.goto("https://www.nuget.org/account/TrustedPublishing");
+    assert.deepEqual(visits, [
+      "https://www.nuget.org/account/TrustedPublishing",
+    ]);
+    assert.equal(
+      await session.evaluate("location.origin"),
+      "https://www.nuget.org",
+    );
+    await assert.rejects(session.goto("about:blank"), /real destination/i);
+    await session.close();
+    assert.ok(closed);
+    assert.throws(
+      () => parseBrowserOptions({ channel, importFrom: "auto" }),
+      /isolated/,
+    );
+    assert.throws(
+      () => parseBrowserOptions({ channel, profileGiven: true }),
+      /isolated/,
+    );
+  }
 });

@@ -84,6 +84,15 @@ export function parseBrowserOptions({
       "--browser-attach extension cannot be combined with --browser-executable, --browser-pref, or --browser-restriction",
     );
   }
+  if (
+    options.attach?.mode !== "extension" &&
+    findBrowserSource(channel)?.family === "safari" &&
+    (profileGiven || options.import)
+  ) {
+    throw new Error(
+      "Safari uses an isolated automation session without profile or import options",
+    );
+  }
   validateEngineOptions(options);
   return options;
 }

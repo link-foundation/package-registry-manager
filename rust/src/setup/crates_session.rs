@@ -137,7 +137,9 @@ impl Session<'_> {
             );
         }
         if self.browser.is_none() {
-            self.browser_headless = !self.options.browser_options.keep_open
+            self.browser_headless = !browser_commander::browser::safari::is_safari_channel(
+                &self.options.browser_options.channel,
+            ) && !self.options.browser_options.keep_open
                 && self.options.browser_options.attach
                     != Some(crate::browser_options::AttachMode::Extension);
         }

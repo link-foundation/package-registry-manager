@@ -69,7 +69,9 @@ pub fn launch_options(
         options = options.executable_path(executable);
     }
     options.preferences.clone_from(&browser.preferences);
-    if browser.attach.is_some() {
+    if browser.attach.is_some()
+        || browser_commander::browser::safari::is_safari_channel(&browser.channel)
+    {
         return options;
     }
     options = options.user_data_dir(profile);
@@ -203,6 +205,15 @@ impl Automation {
         }
         if browser.attach == Some(AttachMode::Extension) {
             return connect_extension().await;
+        }
+        if browser_commander::browser::safari::is_safari_channel(&browser.channel) {
+            anyhow::ensure!(
+                browser.attach.is_none() && browser.import.is_none(),
+                "Safari requires an isolated automation session"
+            );
+            let options = launch_options(browser, profile, verbose, domains);
+            let driver = Box::pin(crate::webdriver_automation::connect(options, domains)).await?;
+            return Ok(Self::WebDriver(Box::new(driver)));
         }
         let mut options = if headless {
             quiet_launch_options(browser, profile, verbose, domains)
@@ -456,6 +467,10 @@ impl Automation {
     /// whether it could. The user's own browser is never touched.
     pub async fn clear_cookies(&self, domains: &[&str]) -> Result<bool> {
         if let Self::WebDriver(driver) = self {
+            if driver.bidi.is_none() {
+                // Safari discards the isolated session on close.
+                return Ok(false);
+            }
             crate::webdriver_automation::clear_cookies(driver, domains).await?;
             return Ok(true);
         }

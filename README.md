@@ -330,9 +330,15 @@ channel with its default launch settings. Launch options include:
   currently detection-only. Firefox imports sign-in cookies through BiDi;
   full target migration, snapshots, `--browser-pref`, and Chromium launch
   restrictions are unavailable for Firefox in the current upstream release
-  and produce explicit errors. Safari and Safari Technology Preview are
-  import sources; selecting them as launch channels reports that the catalogue
-  has no control protocol, pending [Safari launcher support](https://github.com/link-foundation/browser-commander/issues/126).
+  and produce explicit errors.
+- On macOS, `--browser-channel safari` and `--browser-channel safari-tp`
+  use [Safari WebDriver](https://github.com/link-foundation/browser-commander/pull/127).
+  Enable Allow Remote Automation in Safari’s Develop menu and authorize
+  the corresponding `safaridriver` before use. PRM never changes these settings.
+  Safari opens an isolated, visible automation window. It cannot reuse your
+  normal tabs or a persistent profile. Profile imports, snapshots and
+  `--keep-browser-open` are unavailable for this target. Apple Passwords
+  and passkey availability depend on the OS and the automation session.
 - `--browser-attach snapshot[:<profile>]` fills forms in a temporary copy of
   your own profile of the `--browser-channel` browser (default `Default`),
   which is deleted afterwards. `--browser-attach extension` drives your
