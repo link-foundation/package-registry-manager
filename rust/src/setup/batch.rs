@@ -366,7 +366,10 @@ pub async fn execute_plans_with_output(
                         .map_or(String::new(), |reason| format!("; {reason}"))
                 )
             });
-        if result.is_ok() {
+        if let Err(error) = result {
+            outcomes.push(format!("failed{details}"));
+            record_failure(&mut failure, error);
+        } else {
             let incomplete = (!session.incomplete.is_empty()).then(|| {
                 let steps: Vec<_> = session
                     .incomplete
@@ -401,11 +404,6 @@ pub async fn execute_plans_with_output(
             outcomes.push(format!("{status}{details}"));
             if let Some(prefill) = &plan.oidc_publisher {
                 println!("\n{}", oidc_release_note(&prefill.workflow));
-            }
-        } else {
-            outcomes.push(format!("failed{details}"));
-            if failure.is_none() {
-                failure = result.err();
             }
         }
         sessions.push((session, deferred));
@@ -532,4 +530,25 @@ pub async fn execute_plans_with_output(
         return Err(error);
     }
     Ok(())
+}
+
+fn record_failure(failure: &mut Option<anyhow::Error>, error: anyhow::Error) {
+    if failure.is_none() || error.is::<crate::sign_in_import::SelectionRequired>() {
+        *failure = Some(error);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::sign_in_import::SelectionRequired;
+
+    #[test]
+    fn a_later_selection_checkpoint_stops_a_batch_after_an_earlier_failure() {
+        let mut failure = Some(anyhow::anyhow!("first package failed"));
+        super::record_failure(&mut failure, SelectionRequired("choose".into()).into());
+        assert_eq!(
+            failure.unwrap().downcast::<SelectionRequired>().unwrap().0,
+            "choose"
+        );
+    }
 }
