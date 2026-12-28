@@ -100,8 +100,8 @@ export function selectAccount(
       number: i + 1,
       registry,
       account: mask(c.login),
-      method: kind === "github" ? "gh" : "browser session",
-      provider: kind === "github" ? "github.com" : registry,
+      method: kind === "github" ? "gh" : (c.method ?? "browser session"),
+      provider: kind === "github" ? "github.com" : (c.provider ?? registry),
       browser: c.browser,
       profile: mask(c.profile),
       reference,
@@ -122,7 +122,9 @@ export function githubActor(args) {
   const env = process.env;
   if (
     !args.some((a) =>
-      ["--execute", "--org", "--user", "--scan-checkpoint"].includes(a),
+      ["--execute", "--org", "--user", "--scan-checkpoint"].includes(
+        a.split("=")[0],
+      ),
     ) ||
     args.some((a) =>
       ["--offline", "--help", "--version", "--dry-run"].includes(a),

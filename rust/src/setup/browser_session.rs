@@ -46,12 +46,12 @@ impl Session<'_> {
                     let probe = include_str!("../native-capabilities-dom.js")
                         .replace("__PRM_DOMAINS__", &serde_json::json!(domains).to_string());
                     let result = page.evaluate(&probe).await.unwrap_or_default();
-                    let state = match result["state"].as_str() {
-                        Some(value @ ("available" | "permission-required" | "unsupported")) => {
-                            value
-                        }
-                        _ => "user-action-required",
-                    };
+                    let state = result["state"]
+                        .as_str()
+                        .filter(|state| {
+                            matches!(*state, "available" | "permission-required" | "unsupported")
+                        })
+                        .unwrap_or("user-action-required");
                     eprintln!(
                         "{}",
                         serde_json::json!({"native_sign_in":{"installed":crate::browser_catalogue::installed_description(),"configured":channel,"credentials":"unknown","state":state,"conditional":result["conditional"]==true,"autofill":result["autofill"]==true}})

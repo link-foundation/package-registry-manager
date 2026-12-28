@@ -84,3 +84,49 @@ esac
     assert.equal(readFileSync(join(home, "used"), "utf8"), "bob\n");
   },
 );
+
+test("different credentials for one identity require a scoped, expiring choice", async (t) => {
+  const { selectAccount } = await import("../src/account-choice.mjs");
+  const home = mkdtempSync(join(tmpdir(), "prm-account-"));
+  const original = process.env;
+  process.env = {
+    ...original,
+    HOME: home,
+    USERPROFILE: home,
+    PRM_SIGN_IN_CHOICE: "",
+  };
+  t.after(() => {
+    process.env = original;
+    rmSync(home, { force: true, recursive: true });
+  });
+  const first = {
+    browser: "chrome",
+    profile: "default",
+    login: "alice",
+    credential: "private-id",
+    method: "passkey",
+    provider: "native",
+  };
+  const second = { ...first, credential: "another-id" };
+  const choose = (items, registry = "nuget") =>
+    selectAccount(items, registry, "profile", ["setup"]);
+  assert.equal(choose([first, first]), first);
+  assert.throws(
+    () => choose([first, second]),
+    (error) => {
+      const { choices } = error.selection;
+      assert.equal(choices.length, 2);
+      assert.doesNotMatch(
+        JSON.stringify(choices),
+        /alice|private-id|another-id/,
+      );
+      process.env.PRM_SIGN_IN_CHOICE = choices[1].reference;
+      return true;
+    },
+  );
+  assert.equal(choose([second, first]), second);
+  assert.throws(() => choose([first]), /selection_required/);
+  assert.throws(() => choose([second, first], "npm"), /selection_required/);
+  t.mock.method(Date, "now", () => Number.MAX_SAFE_INTEGER);
+  assert.throws(() => choose([second, first]), /selection_required/);
+});

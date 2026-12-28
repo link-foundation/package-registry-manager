@@ -281,7 +281,7 @@ export async function connectAutomation(
   let closing;
   const close = () =>
     (closing ??= (async () => {
-      for (const [tab, forget] of owned) {
+      for (const [tab, { forget }] of owned) {
         if (!tab.isClosed?.()) {
           await tab.close().catch(() => {});
         }
@@ -307,9 +307,15 @@ export async function connectAutomation(
     if (selected === origin && page && !page.isClosed?.()) {
       return;
     }
-    const existing = context
-      .pages()
-      .find((tab) => !tab.isClosed?.() && tab.url()?.startsWith(`${origin}/`));
+    const existing =
+      Array.from(owned).find(
+        ([tab, entry]) => entry.origin === origin && !tab.isClosed?.(),
+      )?.[0] ??
+      context
+        .pages()
+        .find(
+          (tab) => !tab.isClosed?.() && tab.url()?.startsWith(`${origin}/`),
+        );
     if (existing) {
       page = existing;
     } else if (passive && endpoint) {
@@ -382,7 +388,7 @@ export async function connectAutomation(
           browser.attach ? undefined : profile,
         );
         page = created.page;
-        owned.set(page, created.forget);
+        owned.set(page, { origin, forget: created.forget });
         selected = origin;
         return;
       }

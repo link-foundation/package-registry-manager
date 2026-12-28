@@ -1,16 +1,16 @@
-// Reusing a registry sign-in from an installed browser (#26): the automated
-// profile stays fresh and clean by default; when a step needs a sign-in it
-// does not hold, the tool offers registry-domain cookies, then supported
-// saved logins when no cookies exist. Credential values are never logged;
-// discovery counts them through Browser Commander.
+// Registry cookies require explicit import. Native credential discovery never migrates secrets.
 import { selectAccount } from "./account-choice.mjs";
 import * as commander from "browser-commander";
-import { mkdtemp, rm, realpath } from "node:fs/promises";
+import { mkdtemp, realpath } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { nativeCapabilities } from "./native-capabilities.mjs";
 
-import { catalogueName, resolveExecutable } from "./browser-catalogue.mjs";
+import {
+  catalogueName,
+  installedBrowsers,
+  resolveExecutable,
+} from "./browser-catalogue.mjs";
 import { detectDefaultBrowser } from "./default-browser.mjs";
 
 // Browser Commander lazily imports node:sqlite. Load it synchronously so
@@ -100,7 +100,7 @@ export function sourceId(displayName) {
 
 /**
  * The migration Browser Commander runs: the whole profile for `full`, or
- * registry-domain cookies, with usable saved logins for the automatic fallback.
+ * registry-domain cookies.
  */
 export function migrationFor(source, scope, domains) {
   const migration = { browser: source.browser };
@@ -108,9 +108,7 @@ export function migrationFor(source, scope, domains) {
     migration.profile = source.profile;
   }
   if (scope === "domains" && domains.length > 0) {
-    migration.include = source.savedLogins
-      ? ["cookies", "passwords", "passkeys"]
-      : ["cookies"];
+    migration.include = ["cookies"];
     migration.domains = domains;
   }
   return migration;
@@ -165,9 +163,11 @@ export async function importSignInCookies(session, registry, options = {}) {
   let profile = source.profile;
   if (!profile && list) {
     const profiles = await list({ browser: source.browser }).catch(() => []);
-    profile =
-      profiles.find((candidate) => /^default$/i.test(candidate.name))?.name ??
-      profiles[0]?.name;
+    profile = selectAccount(
+      profiles.map(({ name }) => ({ browser: source.browser, profile: name })),
+      registry,
+      "profile",
+    )?.profile;
   }
   const seen = new Set();
   const cookies = [];
@@ -181,8 +181,11 @@ export async function importSignInCookies(session, registry, options = {}) {
         cache: false,
       });
     } catch (error) {
+      const permission =
+        source.browser === "safari" &&
+        /Full Disk Access|EPERM|EACCES|permission denied/i.test(error.message);
       options.warn?.(
-        `could not read ${domain} cookies from ${source.browser}${profile ? ` (${profile})` : ""}: ${error.message}`,
+        `could not read ${domain} cookies from ${source.browser}${permission ? ". Full Disk Access is required" : ""}`,
       );
       continue;
     }
@@ -261,7 +264,7 @@ export async function findSignInSources(domains, options = {}) {
         "Safari sign-ins are unreadable: enable Full Disk Access for your terminal app in Privacy & Security, then restart the terminal app and retry.",
       );
     } else if (options.verbose) {
-      console.error(`could not read ${browser} sign-in data: ${error.message}`);
+      console.error(`could not read ${browser} sign-in data`);
     }
   };
   for (const browser of browsers) {
@@ -338,96 +341,13 @@ export async function findSignInSources(domains, options = {}) {
   return found;
 }
 
-/** Count usable saved logins through upstream migration into a disposable profile. */
+/** Native providers control their inventory. Never migrate a profile to discover credentials. */
 export async function findSavedLoginSources(domains, options = {}) {
-  if (
-    commander.findBrowserSource(options.targetBrowser ?? "chrome")
-      ?.controlProtocol === "bidi"
-  ) {
-    (options.warn ?? console.error)(
-      "Saved-password migration into Firefox is unavailable in Browser Commander; use --browser-channel chrome for saved-login autofill, or sign in in Firefox.",
-    );
-    return [];
-  }
-  const list = options.listProfiles ?? commander.listBrowserProfiles;
-  const migrate = options.migrateProfile ?? commander.migrateProfile;
-  const browsers = (options.sources ?? importSources()).toSorted(
-    (a, b) =>
-      Number(b === options.defaultSource) - Number(a === options.defaultSource),
+  const installed = (options.sources ?? installedBrowsers()).map(sourceName);
+  (options.warn ?? console.error)(
+    `Use native AutoFill for ${domains.join(", ")} in ${installed.join(", ") || "installed browsers"}. Credential presence is unknown.`,
   );
-  const found = [];
-  const physical = new Set();
-  const installed = [];
-  for (const browser of browsers) {
-    const profiles = await list({ browser }).catch(() => []);
-    if (profiles.length) {
-      installed.push(sourceName(browser));
-    }
-    for (const profile of profiles) {
-      const location = profile.path
-        ? await realpath(profile.path).catch(() => path.resolve(profile.path))
-        : `${browser}:${profile.name}`;
-      if (physical.has(location)) {
-        continue;
-      }
-      physical.add(location);
-      const directory = await mkdtemp(
-        path.join(os.tmpdir(), "prm-login-probe-"),
-      );
-      try {
-        const report = await migrate({
-          from: { browser, profile: profile.name },
-          to: directory,
-          include: ["passwords", "passkeys"],
-          domains,
-          targetBrowser: options.targetBrowser ?? "chrome",
-        });
-        options.diagnostic?.({
-          browser,
-          profile: profile.name,
-          saved_passwords:
-            report.migrated.passwords > 0 ? "present" : "unknown",
-          passkey_presence:
-            report.migrated.passkeys > 0 ? "present" : "unknown",
-          provider_availability: "unknown",
-          passkey_export: "unsupported",
-          authentication: "not-yet-verified",
-        });
-        if (report.migrated.passwords > 0 || report.migrated.passkeys > 0) {
-          found.push({
-            browser,
-            profile: profile.name,
-            label: sourceName(browser),
-            domains,
-            savedLogins: true,
-          });
-        }
-      } catch {
-        options.diagnostic?.({
-          browser,
-          profile: profile.name,
-          saved_passwords: "unreadable",
-          passkey_presence: "unknown",
-          provider_availability: "unknown",
-          passkey_export: "unsupported",
-          authentication: "not-yet-verified",
-        });
-        if (options.verbose) {
-          console.error(
-            `saved-login import unavailable from ${sourceName(browser)}`,
-          );
-        }
-      } finally {
-        await rm(directory, { recursive: true, force: true });
-      }
-    }
-  }
-  if (!found.length) {
-    (options.warn ?? console.error)(
-      `Saved-login export did not produce a usable credential for ${domains.join(", ")} in ${installed.join(", ") || "installed browsers"}. Presence may be unknown or unreadable. Safari saved passwords require an export; passkey metadata presence, provider availability, export support and authentication success are separate. The installed Browser Commander cannot export passkeys. Sign in in the browser.`,
-    );
-  }
-  return found;
+  return [];
 }
 
 /** The source id of the system default browser, when it can be imported. */
@@ -511,7 +431,6 @@ export async function resolveImportChoice(choice, domains, options = {}) {
     ? {
         browser: found.browser,
         profile: found.profile,
-        ...(found.savedLogins ? { savedLogins: true } : {}),
       }
     : null;
 }
@@ -622,7 +541,6 @@ export async function offerSignInImport(session, domains, verifySession) {
         import: {
           browser: source.browser,
           profile: source.profile,
-          ...(source.savedLogins ? { savedLogins: true } : {}),
         },
       });
     } catch {

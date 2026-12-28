@@ -77,7 +77,7 @@ pub trait CookieStores {
     fn count(&self, browser: &str, profile: &str, domain: &str) -> Result<usize>;
     /// Report metadata only; never include cookie values, passwords or filesystem data.
     fn diagnostic(&self, _evidence: serde_json::Value) {}
-    /// Count usable saved passwords through a disposable, domain-scoped migration.
+    /// Optional metadata supplied by a provider without migrating credentials.
     fn saved_logins(&self, _browser: &str, _profile: &str, _domains: &[&str]) -> Result<usize> {
         Ok(0)
     }
@@ -102,25 +102,6 @@ impl CookieStores for InstalledBrowsers {
         options.cache = false;
         options.ignore_decryption_errors = true;
         Ok(read_browser_cookies(options)?.len())
-    }
-
-    fn saved_logins(&self, browser: &str, profile: &str, domains: &[&str]) -> Result<usize> {
-        use browser_commander::browser::migration::{
-            migrate_profile, MigrateProfileOptions, MigrationSource,
-        };
-        let temporary = tempfile::Builder::new()
-            .prefix("prm-login-probe-")
-            .tempdir()?;
-        let options = MigrateProfileOptions::new(
-            MigrationSource::new(browser).profile(profile),
-            temporary.path(),
-        )
-        .include(["passwords", "passkeys"])
-        .domains(domains.iter().copied());
-        let report = migrate_profile(options)?;
-        Ok(usize::try_from(
-            report.migrated.passwords + report.migrated.passkeys,
-        )?)
     }
 }
 
@@ -200,7 +181,7 @@ pub fn find_sign_in_sources(
                 .map(|domain| (*domain).to_owned())
                 .collect();
             if verbose {
-                stores.diagnostic(serde_json::json!({"browser":browser,"profile":profile.name,"cookies":if unreadable {"unreadable"} else if matched.is_empty() {"not-found"} else {"present"},"passkey_presence":"unknown","provider_availability":"unknown","passkey_export":"unsupported","authentication":"not-yet-verified"}));
+                stores.diagnostic(serde_json::json!({"browser":browser,"profile":"***","cookies":if unreadable {"unreadable"} else if matched.is_empty() {"not-found"} else {"present"},"passkey_presence":"unknown","provider_availability":"unknown","passkey_export":"unsupported","authentication":"not-yet-verified"}));
             }
             if matched.is_empty() {
                 continue;
@@ -251,7 +232,7 @@ pub fn find_saved_login_sources(
             }
             let saved = stores.saved_logins(browser, &profile.name, domains);
             if verbose {
-                stores.diagnostic(serde_json::json!({"browser":browser,"profile":profile.name,"saved_passwords":match &saved {Ok(count) if *count > 0 => "present", Ok(_) => "unknown", Err(_) => "unreadable"},"passkey_presence":"unknown","provider_availability":"unknown","passkey_export":"unsupported","authentication":"not-yet-verified"}));
+                stores.diagnostic(serde_json::json!({"browser":browser,"profile":"***","saved_passwords":match &saved {Ok(count) if *count > 0 => "present", Ok(_) => "unknown", Err(_) => "unreadable"},"passkey_presence":"unknown","provider_availability":"unknown","passkey_export":"unsupported","authentication":"not-yet-verified"}));
             }
             match saved {
                 Ok(count) if count > 0 => found.push(SignInSource {
@@ -269,7 +250,15 @@ pub fn find_saved_login_sources(
         }
     }
     if found.is_empty() {
-        eprintln!("Saved-login export did not produce a usable credential for {} in {}. Presence may be unknown or unreadable. Safari saved passwords require an export. Passkey metadata presence, provider availability, export support and authentication success are separate; the installed Browser Commander cannot export passkeys. Sign in in the browser.", domains.join(", "), if installed.is_empty() { "installed browsers".to_owned() } else { installed.join(", ") });
+        eprintln!(
+            "Use native AutoFill for {} in {}. Credential presence is unknown.",
+            domains.join(", "),
+            if installed.is_empty() {
+                "installed browsers".to_owned()
+            } else {
+                installed.join(", ")
+            }
+        );
     }
     found
 }

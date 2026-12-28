@@ -653,9 +653,11 @@ test("passive connections create only the requested background target and retain
     );
   await (await connect()).close();
   const page = await connect();
+  await page.selectOrigin("https://pypi.org/");
   await page.selectOrigin(destination);
   assert.deepEqual(created, []);
   await page.goto(destination);
+  await page.selectOrigin("https://pypi.org/");
   await page.selectOrigin(destination);
   await page.goto(destination);
   assert.equal(page.url(), "https://login.microsoftonline.com/common");

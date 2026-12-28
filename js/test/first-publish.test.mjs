@@ -254,13 +254,13 @@ test("no saved-login diagnostic names browsers before the form opens (#52)", asy
     await imports.findSavedLoginSources(["pypi.org"], {
       sources: ["chrome", "safari"],
       listProfiles: async () => [{ name: "Default" }],
-      migrateProfile: async () => ({ migrated: { passwords: 0, passkeys: 0 } }),
+      migrateProfile: async () => assert.fail("must not migrate"),
       warn: (message) => warnings.push(message),
     }),
     [],
   );
   assert.match(
     warnings.join("\n"),
-    /Saved-login export did not produce a usable credential.*pypi.org.*Chrome.*Safari/,
+    /Use native AutoFill.*pypi.org.*Chrome.*Safari/,
   );
 });

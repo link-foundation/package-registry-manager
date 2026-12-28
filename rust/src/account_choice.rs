@@ -6,7 +6,7 @@ pub fn github_actor() -> Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     if !args.iter().any(|arg| {
         matches!(
-            arg.to_str(),
+            arg.to_str().and_then(|value| value.split('=').next()),
             Some("--execute" | "--org" | "--user" | "--scan-checkpoint")
         )
     }) || args
@@ -18,6 +18,29 @@ pub fn github_actor() -> Result<()> {
                 .any(|key| std::env::var_os(key).is_some_and(|value| !value.is_empty())))
     {
         return Ok(());
+    }
+    // Single-account commands need no JavaScript runtime. Recheck the
+    // accounts in the chooser before using any selection.
+    if std::env::var_os("PRM_GITHUB_CHOICE").is_none() {
+        let accounts = Command::new("gh")
+            .args([
+                "auth",
+                "status",
+                "--json",
+                "hosts",
+                "--hostname",
+                "github.com",
+            ])
+            .output()
+            .ok()
+            .and_then(|out| serde_json::from_slice::<serde_json::Value>(&out.stdout).ok())
+            .unwrap_or_default();
+        if accounts["hosts"]["github.com"]
+            .as_array()
+            .is_none_or(|users| users.len() < 2)
+        {
+            return Ok(());
+        }
     }
     let script = concat!(
         include_str!("account-choice.mjs"),
