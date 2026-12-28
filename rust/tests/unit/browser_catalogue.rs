@@ -79,9 +79,11 @@ fn launches_and_snapshots_every_supported_channel_and_alias() {
             ..BrowserArgs::default()
         })
         .unwrap();
-        let launch = launch_options(&options, Path::new("/profile"), false, &[]);
+        let launch = launch_options(&options, Path::new("/profile"), false, &["npmjs.com"]);
         assert_eq!(launch.channel.as_deref(), Some(channel));
         assert_eq!(launch.migrate_from.unwrap().browser, "firefox");
+        assert_eq!(launch.migrate_domains, ["npmjs.com"]);
+        assert_eq!(launch.migrate_include.unwrap(), ["cookies"]);
         assert_eq!(
             snapshot_browser(channel),
             find_browser_source(channel).unwrap().id
