@@ -12,6 +12,9 @@ import { tmpdir } from "node:os";
 import { join, delimiter } from "node:path";
 import { fileURLToPath } from "node:url";
 
+const state = mkdtempSync(join(tmpdir(), "prm-choices-"));
+process.env.PRM_STATE_DIR = state;
+test.after(() => rmSync(state, { recursive: true, force: true }));
 test(
   "CLI pauses before mutations and resumes only the selected GitHub actor",
   { skip: process.platform === "win32" },

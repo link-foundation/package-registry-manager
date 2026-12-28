@@ -228,16 +228,15 @@ pub async fn verify_swift_consumer(
         .last()
         .and_then(|chain| chain.rsplit(" -> ").next())
         .map(str::to_owned);
-    let jobs = github
-        .rest(
-            &format!(
-                "repos/{slug}/actions/runs/{}/jobs?per_page=100",
-                run["id"].as_u64().unwrap_or_default()
-            ),
-            cwd,
-        )
-        .await?
-        .unwrap_or_default();
+    let jobs = crate::github::run_jobs(
+        github,
+        &format!(
+            "repos/{slug}/actions/runs/{}/jobs",
+            run["id"].as_u64().unwrap_or_default()
+        ),
+        cwd,
+    )
+    .await?;
     let pattern = Regex::new(CONSUMER_STEP)?;
     let check = jobs["jobs"]
         .as_array()

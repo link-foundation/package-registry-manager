@@ -17,6 +17,14 @@ use serde_json::{json, Value};
 use std::path::PathBuf;
 use time::{Duration as Days, OffsetDateTime};
 
+fn at_provider(url: &str, script: &str) -> String {
+    let guard = include_str!("../provider-outcome.js")
+        .split_once("export default ")
+        .expect("provider function")
+        .1;
+    format!("({guard})({},()=>{script})", json!(url))
+}
+
 struct TokenHost<'s, 'a> {
     session: &'s mut Session<'a>,
     settings: Value,
@@ -315,8 +323,33 @@ impl CiCredentialAdapter for TokenHost<'_, '_> {
             &(OffsetDateTime::now_utc() + Days::days(days))
                 .format(&time::format_description::well_known::Rfc3339)?,
         );
-        self.session.automated().await?.evaluate(&script).await?;
-        let value=self.session.wait_for_page(READ_TOKEN,|s|s["value"].as_str().is_some_and(|v|!v.is_empty()),&format!("Review scope ({}) and expiry, then create the token in this browser. Never paste credentials.",self.provider.scope),None).await?;
+        let entry = self.provider.url;
+        self.session
+            .automated()
+            .await?
+            .evaluate(&at_provider(entry, &script))
+            .await?;
+        let read = at_provider(entry, READ_TOKEN);
+        let mut retried = false;
+        let value = loop {
+            let state=self.session.wait_for_page(&read,|s|s["value"].as_str().is_some_and(|v|!v.is_empty()) || s["cancelled"]==true || s["throttled"]==true || s["rejected"]==true,&format!("Review scope ({}) and expiry, then create the token in this browser. Never paste credentials.",self.provider.scope),None).await?;
+            if state["cancelled"] == true || state["throttled"] == true {
+                bail!("Sign-in cancelled or throttled. No retry.");
+            }
+            if state["rejected"] != true {
+                break state;
+            }
+            if retried {
+                bail!("Provider rejected sign-in. No credential was stored.");
+            }
+            retried = true;
+            eprintln!("Sign-in rejected. Checking the registry once. Choose a different method if prompted.");
+            self.session
+                .automated()
+                .await?
+                .navigate(entry, true)
+                .await?;
+        };
         Ok(Credential {
             value: value["value"].as_str().unwrap_or_default().into(),
             id: value["id"].as_str().unwrap_or_default().into(),

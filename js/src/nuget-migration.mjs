@@ -101,6 +101,10 @@ export function convertNugetStep(step, packages, index) {
       "NuGet migration requires a package-specific publishing step; ambiguous multi-package globs need explicit review",
     );
   }
+  const captured = capturedPush(step, index);
+  if (captured) {
+    return captured;
+  }
   const guarded = guardedNugetPush(step);
   if (guarded) {
     return convertGuarded(step, packages, index, guarded);
@@ -272,4 +276,59 @@ function convertGuarded(step, packages, index, guarded) {
     `${prefix}    fi`,
   ];
   return [...lines, ...record];
+}
+
+// Captured pushes must keep the original exit status, diagnostic branches,
+// working directory, step identity and outputs. Change only key selection.
+function capturedPush(step, index) {
+  const text = step.join("\n").replace(/[ \t]*\\\n\s*/g, " ");
+  if (!text.includes("if ! OUT=$(dotnet nuget push ")) {
+    return null;
+  }
+  const body =
+    text
+      .split(/\n\s*run:\s*\|\s*\n/)[1]
+      ?.split("\n")
+      .map((s) => s.trim())
+      .filter(Boolean) ?? [];
+  const push =
+    /^if ! OUT=\$\(dotnet nuget push [\w./*-]+\.nupkg --api-key "\$NUGET_API_KEY" --source https:\/\/api\.nuget\.org\/v3\/index\.json --skip-duplicate 2>&1\); then$/;
+  if (
+    body.filter((l) => push.test(l)).length !== 1 ||
+    body.some(
+      (l) =>
+        !push.test(l) &&
+        !/^if \[ -z "\$NUGET_API_KEY" \]; then$|^echo "(?:[^"$`]*|\$OUT)"$|^if echo "\$OUT" \| grep -qiE '[^']+'; then$|^(?:exit 1|fi)$/.test(
+          l,
+        ),
+    )
+  ) {
+    throw prerequisite("Unrecognized captured push or credential preflight");
+  }
+  const prefix = " ".repeat(step[0].search(/\S/));
+  const guard = step
+    .find((l) => l.trim().startsWith("if:"))
+    ?.trim()
+    .slice(3)
+    .trim()
+    .replace(/^\$\{\{\s*|\s*\}\}$/g, "");
+  const id = `prm_nuget_login_${index}`;
+  const key = "NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}";
+  if (!step.some((l) => l.trim() === key)) {
+    throw prerequisite("Expected a step-local NuGet key");
+  }
+  return [
+    `${prefix}- uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841`,
+    `${prefix}  id: ${id}`,
+    `${prefix}  if: ${guard ? `(${guard}) && ` : ""}vars.NUGET_USER != ''`,
+    `${prefix}  continue-on-error: true`,
+    `${prefix}  with:`,
+    `${prefix}    user: \${{ vars.NUGET_USER }}`,
+    ...step.map((line) =>
+      line.replace(
+        key,
+        `NUGET_API_KEY: \${{ steps.${id}.outputs.NUGET_API_KEY || secrets.NUGET_API_KEY }}`,
+      ),
+    ),
+  ];
 }

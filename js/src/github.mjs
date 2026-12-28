@@ -1,3 +1,4 @@
+import { githubPages } from "./github-pages.mjs";
 import { delay, retryDelay } from "./request-policy.mjs";
 import { requestScan, scanResponse } from "./account-tree.mjs";
 import {
@@ -48,7 +49,30 @@ export function githubServices(options = {}) {
       return scanResponse(status, body);
     },
     repos: createRepoManager(context),
-    runs: createRunManager(context),
+    runs: {
+      ...createRunManager(context),
+      async jobs(target, id, { attempt, cache } = {}) {
+        const slug =
+          typeof target === "string"
+            ? target
+            : `${target.owner}/${target.name}`;
+        if (
+          !/^[\w.-]+\/[\w.-]+$/.test(slug) ||
+          !Number.isSafeInteger(id) ||
+          id <= 0 ||
+          (attempt !== undefined &&
+            (!Number.isSafeInteger(attempt) || attempt <= 0))
+        ) {
+          throw new Error("Invalid repository, run or attempt");
+        }
+        return githubPages(
+          (path) => rest.request(path),
+          `/repos/${slug}/actions/runs/${id}${attempt ? `/attempts/${attempt}` : ""}/jobs`,
+          "jobs",
+          cache,
+        );
+      },
+    },
     health: createSecretHealth(context),
     variables: (scope) => createVariableManager({ ...context, scope }),
     repair: createRepairVerifier(context),

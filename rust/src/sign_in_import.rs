@@ -361,8 +361,13 @@ pub fn default_unreadable() -> String {
 #[must_use]
 pub fn nuget_sign_in_domains(route: &str) -> &'static [&'static str] {
     match route {
-        "auto" => &["nuget.org", "login.microsoftonline.com", "login.live.com"],
-        "personal" => &["nuget.org", "login.live.com"],
+        "auto" => &[
+            "nuget.org",
+            "login.microsoftonline.com",
+            "login.live.com",
+            "login.microsoft.com",
+        ],
+        "personal" => &["nuget.org", "login.live.com", "login.microsoft.com"],
         "github" => &["nuget.org", "github.com"],
         _ => &["nuget.org", "login.microsoftonline.com"],
     }

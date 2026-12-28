@@ -149,6 +149,12 @@ pub fn convert_step(step: &[String], packages: &[Package], index: usize) -> Resu
     if packages.len() != 1 {
         bail!("NuGet migration requires a package-specific publishing step; ambiguous multi-package globs need explicit review");
     }
+    if step
+        .iter()
+        .any(|l| l.contains("if ! OUT=$(dotnet nuget push "))
+    {
+        return captured_push(step, index);
+    }
     if let Some(guarded) = guarded_nuget_push(step)? {
         return convert_guarded(step, packages[0], index, &guarded);
     }
@@ -396,4 +402,85 @@ fn convert_guarded(
         lines.push(format!("{prefix}{line}"));
     }
     Ok(lines)
+}
+
+fn captured_push(step: &[String], index: usize) -> Result<Vec<String>> {
+    let text = Regex::new(r"[ \t]*\\\n\s*")?
+        .replace_all(&step.join("\n"), " ")
+        .into_owned();
+    let body = Regex::new(r"\n\s*run:\s*\|\s*\n")?
+        .split(&text)
+        .nth(1)
+        .unwrap_or_default();
+    let push = Regex::new(
+        r#"^if ! OUT=\$\(dotnet nuget push [\w./*-]+\.nupkg --api-key "\$NUGET_API_KEY" --source https://api\.nuget\.org/v3/index\.json --skip-duplicate 2>&1\); then$"#,
+    )?;
+    let safe = Regex::new(
+        r#"^if \[ -z "\$NUGET_API_KEY" \]; then$|^echo "(?:[^"$`]*|\$OUT)"$|^if echo "\$OUT" \| grep -qiE '[^']+'; then$|^(?:exit 1|fi)$"#,
+    )?;
+    let lines = body.lines().map(str::trim).filter(|s| !s.is_empty());
+    let key = "NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}";
+    if lines.clone().filter(|l| push.is_match(l)).count() != 1
+        || lines
+            .into_iter()
+            .any(|l| !push.is_match(l) && !safe.is_match(l))
+        || !step.iter().any(|l| l.trim() == key)
+    {
+        return Err(prerequisite(
+            "Unrecognized captured push or credential preflight",
+        ));
+    }
+    let prefix = " ".repeat(step[0].len() - step[0].trim_start().len());
+    let guard = step
+        .iter()
+        .find_map(|l| l.trim().strip_prefix("if:"))
+        .map_or_else(String::new, |s| {
+            format!(
+                "({}) && ",
+                s.trim()
+                    .trim_start_matches("${{")
+                    .trim_end_matches("}}")
+                    .trim()
+            )
+        });
+    let id = format!("prm_nuget_login_{index}");
+    let mut result = vec![
+        format!("{prefix}- uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841"),
+        format!("{prefix}  id: {id}"),
+        format!("{prefix}  if: {guard}vars.NUGET_USER != ''"),
+        format!("{prefix}  continue-on-error: true"),
+        format!("{prefix}  with:"),
+        format!("{prefix}    user: ${{{{ vars.NUGET_USER }}}}"),
+    ];
+    let replacement = format!(
+        "NUGET_API_KEY: ${{{{ steps.{id}.outputs.NUGET_API_KEY || secrets.NUGET_API_KEY }}}}"
+    );
+    result.extend(step.iter().map(|l| l.replace(key, &replacement)));
+    Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn preserves_guarded_capture_and_refuses_unknown_shell() {
+        let mut step = [
+            "- name: Upload",
+            "  if: steps.check.outputs.should_publish == 'true'",
+            "  env:",
+            "    NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}",
+            "  run: |",
+            r#"    if ! OUT=$(dotnet nuget push packages/*.nupkg --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate 2>&1); then"#,
+            r#"      echo "$OUT""#,
+            "      exit 1",
+            "    fi",
+        ].map(str::to_owned).to_vec();
+        let result = super::captured_push(&step, 1).unwrap().join("\n");
+        assert!(result.contains("outputs.NUGET_API_KEY || secrets.NUGET_API_KEY"));
+        assert!(
+            result.contains("(steps.check.outputs.should_publish == 'true') && vars.NUGET_USER")
+        );
+        assert!(result.contains(&step[5]));
+        step.push("    eval arbitrary".into());
+        assert!(super::captured_push(&step, 1).is_err());
+    }
 }

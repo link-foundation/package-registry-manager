@@ -102,6 +102,11 @@ impl Session<'_> {
             }
         }
         .await;
+        if npm {
+            if let Some(browser) = self.browser.as_mut() {
+                browser.close_approvals().await;
+            }
+        }
         #[cfg(target_os = "macos")]
         if let Some(tab) = approval.tab {
             tab.close().await;

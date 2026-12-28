@@ -744,3 +744,15 @@ fn nuget_artifact_version_must_not_match_a_dotted_sibling() {
         assert_eq!(item.workflow.as_deref(), Some(file));
     }
 }
+
+#[test]
+fn binds_display_paths_to_the_reusable_publishing_job() {
+    let root = TempDir::new().unwrap();
+    let mut workflows = workflow(
+        "release.yml",
+        "on: push\njobs:\n  ship:\n    name: Deploy\n    uses: ./.github/workflows/publish.yml\n",
+    );
+    workflows.extend(workflow("publish.yml","on: workflow_call\njobs:\n  upload:\n    name: Publish\n    steps:\n      - run: npm publish\n"));
+    let publisher = detect_publisher(root.path(), &workflows, Registry::Npm);
+    assert_eq!(publisher.labels, ["Deploy / Publish"]);
+}

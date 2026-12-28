@@ -391,3 +391,56 @@ pub fn failure_patterns(registry: Option<crate::Registry>) -> Vec<String> {
         .filter_map(|item| item.as_str().map(str::to_owned))
         .collect()
 }
+
+/// Collect a complete run or attempt before making recovery decisions.
+#[allow(clippy::future_not_send)]
+pub async fn run_jobs(gateway: &impl GithubGateway, path: &str, cwd: &Path) -> Result<Value> {
+    let (mut size, mut offset) = (100usize, 0usize);
+    let mut jobs = Vec::new();
+    let mut ids = std::collections::BTreeSet::new();
+    let mut total = None;
+    for _ in 0..100 {
+        let mut endpoint = format!("{path}?per_page={size}");
+        if offset > 0 {
+            use std::fmt::Write as _;
+            write!(endpoint, "&page={}", offset / size + 1)?;
+        }
+        let doc = match gateway.rest(&endpoint, cwd).await {
+            Ok(Some(doc)) => doc,
+            Err(error)
+                if size > 10
+                    && ["502", "503", "504", "gateway"]
+                        .iter()
+                        .any(|word| error.to_string().contains(word)) =>
+            {
+                tokio::time::sleep(std::time::Duration::from_millis(if size == 100 {
+                    100
+                } else {
+                    200
+                }))
+                .await;
+                size = if size == 100 { 50 } else { 10 };
+                continue;
+            }
+            Err(error) => return Err(error),
+            Ok(None) => bail!("GitHub job evidence unavailable"),
+        };
+        let rows = doc["jobs"]
+            .as_array()
+            .context("GitHub job evidence unavailable")?;
+        total = doc["total_count"].as_u64().or(total);
+        for job in rows {
+            if job["id"].as_u64().is_none_or(|id| ids.insert(id)) {
+                jobs.push(job.clone());
+            }
+        }
+        offset += rows.len();
+        if total.map_or(rows.len() < size, |n| jobs.len() as u64 >= n) {
+            return Ok(serde_json::json!({"jobs":jobs,"total_count":jobs.len()}));
+        }
+        if rows.len() < size {
+            break;
+        }
+    }
+    bail!("Incomplete GitHub job evidence")
+}

@@ -41,7 +41,7 @@ test("prepack workers and wildcard assets must be present in the reviewed archiv
   await assert.rejects(artifactDigest(file, integrity), /SHA-512/);
 });
 test(
-  "installed CLI accepts help only for unsupported version and rejects link substitution",
+  "operational bins never execute by default and broken imports and links fail",
   { skip: process.platform === "win32" },
   async (t) => {
     const root = await temporary(t);
@@ -52,20 +52,45 @@ test(
     const manifest = JSON.stringify({
       name: "demo",
       version: "1.0.0",
-      bin: "cli.js",
+      bin: { demo: "cli.js", worker: "worker.js" },
     });
     for (const dir of [root, pkg]) {
       await writeFile(path.join(dir, "package.json"), manifest);
     }
     const cli = path.join(pkg, "cli.js");
     const link = path.join(modules, ".bin/demo");
+    await writeFile(cli, "#!/usr/bin/env node\nprocess.exit(1)", {
+      mode: 0o755,
+    });
+    const worker = path.join(pkg, "worker.js");
     await writeFile(
-      cli,
-      '#!/usr/bin/env node\nif(process.argv[2]==="--version"){console.error("Unexpected argument --version"); process.exit(1)} console.log("Usage")',
+      worker,
+      '#!/usr/bin/env node\nthrow new Error("no flags accepted")',
       { mode: 0o755 },
     );
+    await symlink(worker, path.join(modules, ".bin/worker"));
     await symlink(cli, link);
     await verifyBins(root, root, "demo", false);
+    await writeFile(
+      cli,
+      '#!/usr/bin/env node\nif(process.argv[2]!=="--help" || process.env.GITHUB_TOKEN) process.exit(1); console.log("usage")',
+    );
+    const previous = process.env.PRM_REVIEWED_BIN_SMOKE;
+    try {
+      process.env.PRM_REVIEWED_BIN_SMOKE = "demo:demo:--help";
+      await verifyBins(root, root, "demo", false);
+    } finally {
+      if (previous === undefined) {
+        delete process.env.PRM_REVIEWED_BIN_SMOKE;
+      } else {
+        process.env.PRM_REVIEWED_BIN_SMOKE = previous;
+      }
+    }
+    await writeFile(cli, '#!/usr/bin/env node\nimport "./missing.js"');
+    await assert.rejects(
+      verifyBins(root, root, "demo", false),
+      /Broken import/,
+    );
     await rm(link);
     await symlink(path.join(pkg, "package.json"), link);
     await assert.rejects(

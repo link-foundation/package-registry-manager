@@ -128,9 +128,31 @@ fn visit(
                         )
                 })
             });
-            found
-                .0
-                .insert(resolved_policy(&text, registry, grant, native));
+            let mut policy = resolved_policy(&text, registry, grant, native);
+            if grant && matches!(registry, Registry::NuGet | Registry::PyPi) {
+                for script in crate::publishers::script_references(&job.lines) {
+                    if text.split_once(&script).is_some_and(|(_, suffix)| {
+                        rx(r#"^["']?\s+(pypi|nuget)\b"#)
+                            .captures(suffix)
+                            .is_some_and(|m| m[1] == registry.to_string())
+                    }) && crate::publishers::read_inside(root, &[String::new()], &script)
+                        .is_some_and(|s| {
+                            s.contains("exchangeTrustedCredential")
+                                && s.contains("fallback")
+                                && s.contains("process.argv")
+                        })
+                    {
+                        policy = "oidc-with-token-fallback";
+                    }
+                }
+            }
+            if registry == Registry::PyPi {
+                found.1.push(AuthenticationFacts {
+                    path: Some(format!("{name}/{}: {policy}", job.name)),
+                    ..Default::default()
+                });
+            }
+            found.0.insert(policy);
         }
     }
 }
@@ -189,6 +211,12 @@ fn resolved_policy(
             "authentication-unverified"
         };
     }
+    if registry == Registry::PyPi
+        && oidc
+        && rx(r#"password:\s*["']?\$\{\{\s*secrets\.\w+\s*\}\}"#).is_match(text)
+    {
+        return "token-if-nonempty-otherwise-oidc";
+    }
     if grant && token && facts.gate.is_some() && facts.shell_fallback {
         return "variable-gated-oidc-with-token-fallback";
     }
@@ -207,6 +235,8 @@ pub use crate::model::AuthenticationGate;
 /// Actual credential-selection semantics of a publishing job.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AuthenticationFacts {
+    /// Job-scoped credential selection.
+    pub path: Option<String>,
     pub gate: Option<AuthenticationGate>,
     pub shell_fallback: bool,
     pub password_always_token: bool,
@@ -283,6 +313,16 @@ mod tests {
 
     #[test]
     fn script_and_grouped_publishing_policies() {
+        let action = "- uses: pypa/gh-action-pypi-publish@release/v1";
+        assert_eq!(policy(action, Registry::PyPi, true), "oidc-only");
+        assert_eq!(
+            policy(
+                &format!("{action}\n  password: ${{{{ secrets.PYPI_API_TOKEN }}}}"),
+                Registry::PyPi,
+                true
+            ),
+            "token-if-nonempty-otherwise-oidc"
+        );
         assert_eq!(
             policy("- run: bun scripts/publish-to-npm.mjs", Registry::Npm, true),
             "oidc-only"

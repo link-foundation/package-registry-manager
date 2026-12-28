@@ -1,14 +1,24 @@
-import { registryTarget, reapTargets } from "./registry-target.mjs";
+import {
+  registryLocation,
+  attachRegistryBrowser,
+  registryTarget,
+  reapTargets,
+} from "./registry-target.mjs";
 import os from "node:os";
-import { cp, mkdtemp, symlink, writeFile, rm } from "node:fs/promises";
+import {
+  readFile,
+  cp,
+  mkdtemp,
+  symlink,
+  writeFile,
+  rm,
+} from "node:fs/promises";
 import path from "node:path";
 
 import {
   attachViaExtension,
-  connectBrowser,
   EXTENSION_DIRECTORY,
   launchRealBrowser,
-  launchWebDriver,
   resolveLaunchExecutable,
   findBrowserSource,
 } from "browser-commander";
@@ -17,7 +27,6 @@ import { connectWebDriverAutomation } from "./webdriver-automation.mjs";
 import {
   configuredCdpPort,
   forgetEndpoint,
-  isNpmPage,
   rememberEndpoint,
   runningEndpoint,
 } from "./browser-cdp.mjs";
@@ -167,17 +176,6 @@ export async function closeExtraPages(page) {
   return closed;
 }
 
-async function reuseNpmPage(foreground) {
-  const pages = foreground.context().pages();
-  const npmPages = pages.filter((page) => isNpmPage(page.url()));
-  const working = npmPages.includes(foreground)
-    ? foreground
-    : (npmPages[0] ?? foreground);
-  // The caller closes the other tabs after choosing the one to keep.
-  await working.bringToFront?.().catch(() => {});
-  return working;
-}
-
 /**
  * Maximizes the visible Chromium window through CDP. A profile that saved a
  * small window placement ignores the launch switch, so set the bounds after
@@ -213,6 +211,7 @@ export async function connectAutomation(
     headless = false,
     passive = false,
     existingOnly = false,
+    startUrl,
   },
   dependencies = {},
 ) {
@@ -233,7 +232,7 @@ export async function connectAutomation(
     return;
   }
   if (browser.attach?.mode === "extension") {
-    return connectExtension();
+    return connectExtension(dependencies);
   }
   const source = findBrowserSource(browser.channel);
   if (source?.family === "safari") {
@@ -245,7 +244,7 @@ export async function connectAutomation(
     ) {
       throw new Error("Safari requires an isolated automation session");
     }
-    const connection = await (dependencies.launchWebDriver ?? launchWebDriver)({
+    const connection = await (dependencies.launchWebDriver ?? launchSafari)({
       browser: source.id,
       driverPath: browser.executable ?? undefined,
       headless: false,
@@ -276,11 +275,12 @@ export async function connectAutomation(
     ? `www.${domains[0]}`
     : domains[0];
   options.args = [
-    !headless && domains.length
-      ? startDomain === "www.nuget.org"
-        ? "https://www.nuget.org/account/TrustedPublishing"
-        : `https://${startDomain}/`
-      : "chrome://version/",
+    startUrl ??
+      (domains.length
+        ? startDomain === "www.nuget.org"
+          ? "https://www.nuget.org/account/TrustedPublishing"
+          : `https://${startDomain}/`
+        : "chrome://version/"),
   ];
   let endpoint;
   if (!browser.attach) {
@@ -296,30 +296,29 @@ export async function connectAutomation(
     return undefined;
   }
   const connection = endpoint
-    ? await (dependencies.connectBrowser ?? connectBrowser)({
+    ? await (dependencies.connectBrowser ?? attachRegistryBrowser)({
         engine: "playwright",
         wsEndpoint: endpoint,
+        destination: options.args[0],
         timeout: 10_000,
         verbose,
       })
-    : await launchWindow(options, passive, dependencies);
+    : await launchWindow(options, dependencies);
   let page = connection.page;
   const context = page.context();
-  async function selectRealPage() {
-    if (page.url?.() === "about:blank") {
-      const existing = context
-        .pages()
-        .find((tab) => tab.url() !== "about:blank");
-      page = existing ?? page;
-      if (!existing) {
-        await page.goto(options.args[0]);
-      }
-    }
-  }
+  const placeholder = (tab) => !tab.url?.() || /^about:blank/i.test(tab.url());
+  const approval = (url) =>
+    /^https:\/\/(?:www\.)?npmjs\.com\/(?:auth\/|login(?:[/?]|$)|settings\/)/.test(
+      url,
+    );
   let closing;
   const close = () =>
     (closing ??= (async () => {
-      for (const [tab, { forget }] of owned) {
+      for (const [tab, { forget, origin }] of owned) {
+        if (!registryLocation(tab.url(), origin)) {
+          await forget();
+          continue;
+        }
         if (!tab.isClosed?.()) {
           await tab.close().catch(() => {});
         }
@@ -328,9 +327,6 @@ export async function connectAutomation(
         }
       }
       if (endpoint || browser.keepOpen) {
-        if (!passive && page && !page.isClosed?.()) {
-          await closeExtraPages(page);
-        }
         return connection.detach({ page: page ?? undefined });
       }
       await connection.close();
@@ -339,24 +335,45 @@ export async function connectAutomation(
       }
     })());
   const owned = new Map();
+  if (!endpoint && startUrl && approval(startUrl)) {
+    owned.set(page, {
+      origin: new URL(startUrl).origin,
+      forget: async () => {},
+    });
+  }
   let selected;
+  if (connection.created) {
+    selected = new URL(options.args[0]).origin;
+    owned.set(page, { origin: selected, forget: connection.forget });
+  }
   async function selectOrigin(url) {
     const origin = new URL(url).origin;
-    if (selected === origin && page && !page.isClosed?.()) {
+    if (
+      selected === origin &&
+      page &&
+      !page.isClosed?.() &&
+      registryLocation(page.url(), origin)
+    ) {
       return;
     }
     const existing =
       Array.from(owned).find(
-        ([tab, entry]) => entry.origin === origin && !tab.isClosed?.(),
+        ([tab, entry]) =>
+          entry.origin === origin &&
+          !tab.isClosed?.() &&
+          registryLocation(tab.url(), origin),
       )?.[0] ??
       context
         .pages()
         .find(
-          (tab) => !tab.isClosed?.() && tab.url()?.startsWith(`${origin}/`),
+          (tab) =>
+            !tab.isClosed?.() &&
+            !approval(tab.url()) &&
+            tab.url()?.startsWith(`${origin}/`),
         );
     if (existing) {
       page = existing;
-    } else if (passive && endpoint) {
+    } else if (endpoint) {
       page = null;
     }
     selected = origin;
@@ -365,44 +382,30 @@ export async function connectAutomation(
     if (endpoint && !browser.attach) {
       await reapTargets(context, profile);
     }
-    if (passive) {
-      if (domains.length) {
-        await selectOrigin(`https://${startDomain}/`);
+    if (domains.length || startUrl) {
+      const initial = page;
+      await selectOrigin(options.args[0]);
+      if (!page && placeholder(initial)) {
+        page = initial;
       }
-    } else {
-      await selectRealPage();
+      if (page && placeholder(page)) {
+        await page.goto(options.args[0]);
+      }
     }
-    if (endpoint) {
-      if (!passive) {
-        page = await reuseNpmPage(page);
-        // A dedicated profile may keep tabs from an interrupted run; leave one.
-        await closeExtraPages(page);
-      }
-    } else {
-      if (!browser.attach) {
-        await rememberEndpoint(profile, connection.remoteDebuggingPort).catch(
-          (error) => {
-            if (verbose) {
-              console.error(
-                `Could not record browser endpoint: ${error.message}`,
-              );
-            }
-          },
-        );
-      }
-      if (!passive) {
-        await closeExtraPages(page);
-      }
+    if (!endpoint && !browser.attach) {
+      await rememberEndpoint(profile, connection.remoteDebuggingPort).catch(
+        (error) => {
+          if (verbose) {
+            console.error(
+              `Could not record browser endpoint: ${error.message}`,
+            );
+          }
+        },
+      );
     }
   } catch (error) {
-    if (!passive) {
-      await closeExtraPages(page).catch(() => {});
-    }
     await close();
     throw error;
-  }
-  if (!passive && !headless) {
-    await maximizeWindow(page).catch(() => {});
   }
   return {
     headless: headless && !endpoint,
@@ -416,8 +419,14 @@ export async function connectAutomation(
         throw new Error("A real target URL is required");
       }
       const origin = new URL(url).origin;
-      if (passive && selected !== origin) {
+      if (
+        (endpoint || passive) &&
+        (selected !== origin || !registryLocation(page?.url(), origin))
+      ) {
         await selectOrigin(url);
+      }
+      if (endpoint && approval(url) && page && !owned.has(page)) {
+        page = null;
       }
       if (!page || page.isClosed?.()) {
         const created = await registryTarget(
@@ -430,26 +439,42 @@ export async function connectAutomation(
         selected = origin;
         return;
       }
-      if (!refresh && passive && page.url() === url) {
+      if (!refresh && page.url() === url) {
         return;
       }
       if (
+        !refresh &&
         selected === origin &&
         (owned.has(page) || !endpoint) &&
-        origin === "https://www.nuget.org" &&
-        /^https:\/\/(?:login\.live\.com|login\.microsoftonline\.com|github\.com)\//.test(
-          page.url(),
-        )
+        ((origin === "https://central.sonatype.com" &&
+          /^(?:chrome-error:|https:\/\/(?:identity\.sonatype\.com|github\.com)\/)/.test(
+            page.url(),
+          )) ||
+          (origin === "https://www.nuget.org" &&
+            /^https:\/\/(?:login\.live\.com|login\.microsoft\.com|login\.microsoftonline\.com|github\.com)\//.test(
+              page.url(),
+            )))
       ) {
         return;
       }
       try {
-        return await page.goto(url);
-      } catch (error) {
+        const result = await page.goto(url);
+        if (approval(url) && !endpoint && !owned.has(page)) {
+          owned.set(page, { origin, forget: async () => {} });
+        }
+        return result;
+      } catch {
+        if (
+          owned.has(page) &&
+          origin === "https://central.sonatype.com" &&
+          page.url()?.startsWith("chrome-error:")
+        ) {
+          return;
+        }
         if (owned.has(page)) {
           await page.close().catch(() => {});
         }
-        throw error;
+        throw new Error("Registry navigation failed");
       }
     },
     click: (selector, options) => page.click(selector, options),
@@ -476,20 +501,31 @@ export async function connectAutomation(
         () => capturePageLinks(page, options),
       );
     },
+    async closeApproval() {
+      if (
+        page &&
+        owned.has(page) &&
+        ["https://www.npmjs.com", "https://npmjs.com"].includes(
+          owned.get(page).origin,
+        ) &&
+        (endpoint || context.pages().length > 1)
+      ) {
+        await this.closePage();
+      }
+    },
     async closePage() {
       const previous = page;
       if (!previous) {
         return;
       }
-      if (passive) {
-        if (owned.has(previous)) {
+      if (owned.has(previous)) {
+        if (registryLocation(previous.url(), owned.get(previous).origin)) {
           await previous.close();
         }
-        page = null;
-        return;
+        await owned.get(previous).forget();
+        owned.delete(previous);
       }
-      // Keep the dedicated slot alive until goto has a fresh target.
-      await closeExtraPages(page);
+      page = null;
     },
     close,
     async addCookies(cookies) {
@@ -509,27 +545,80 @@ export async function connectAutomation(
   };
 }
 
-async function connectExtension() {
-  const directory = relayExtensionDirectory();
+async function connectExtension(dependencies) {
+  const directory =
+    dependencies.extensionDirectory ?? relayExtensionDirectory();
   await cp(EXTENSION_DIRECTORY, directory, { recursive: true });
-  const relay = await attachViaExtension({
+  const handler = path.join(directory, "relay-handler.js");
+  const source = await readFile(handler, "utf8");
+  const background = source.replace(
+    "{ url: params.url }",
+    "{ url: params.url, active: false }",
+  );
+  if (background === source) {
+    throw new Error("Background extension tabs unsupported");
+  }
+  await writeFile(
+    handler,
+    `const prmCreated=new Set();\n${background.replace("return { tabId: tab.id };", "prmCreated.add(tab.id); return { tabId: tab.id };").replace("await chrome.debugger.attach({ tabId }, DEBUGGER_PROTOCOL_VERSION);", "try {await chrome.debugger.attach({ tabId }, DEBUGGER_PROTOCOL_VERSION);} catch {if(prmCreated.delete(tabId)) await chrome.tabs.remove(tabId); throw new Error('Cannot attach to registry tab');} prmCreated.delete(tabId);")}`,
+  );
+  const relay = await (dependencies.attachViaExtension ?? attachViaExtension)({
     timeoutMs: EXTENSION_TIMEOUT_MS,
     onListening: () => console.error(extensionInstructions(directory)),
   });
   let session = null;
-  let currentUrl = "";
+  let currentUrl = "",
+    ownedId,
+    origin,
+    borrowed = false;
   const api = {
-    async goto(url) {
+    async goto(url, { refresh = false } = {}) {
       if (/^about:blank/i.test(url)) {
         throw new Error("A real destination is required");
       }
-      currentUrl = url;
-      if (session) {
-        await session.send("Page.navigate", { url });
-      } else {
-        const { tabId } = await relay.newTab(url);
-        session = await relay.session(tabId);
+      const tabs = await relay.tabs();
+      const current = tabs.find((t) => t.tabId === ownedId);
+      currentUrl = current?.url ?? "";
+      if (!refresh && currentUrl === url && session) {
+        return;
       }
+      if (
+        (borrowed && currentUrl !== url) ||
+        (current && !registryLocation(currentUrl, origin))
+      ) {
+        await api.closePage();
+      }
+      if (!current) {
+        session = null;
+        ownedId = undefined;
+      }
+      try {
+        if (session) {
+          const result = await session.send("Page.navigate", { url });
+          if (result?.errorText) {
+            throw new Error();
+          }
+        } else {
+          const existing =
+            !refresh &&
+            !url.includes("?") &&
+            !url.includes("#") &&
+            !["npmjs.com", "www.npmjs.com"].includes(new URL(url).hostname) &&
+            tabs.find((t) => t.url === url);
+          borrowed = Boolean(existing);
+          ownedId = existing ? existing.tabId : (await relay.newTab(url)).tabId;
+          session = await relay.session(ownedId);
+        }
+        origin = new URL(url).origin;
+        currentUrl =
+          (await relay.tabs()).find((t) => t.tabId === ownedId)?.url ?? "";
+      } catch {
+        await api.closePage();
+        throw new Error("Extension navigation failed");
+      }
+    },
+    async focus() {
+      await session?.send("Page.bringToFront");
     },
     url: () => currentUrl,
     pages: () => [api],
@@ -563,14 +652,35 @@ async function connectExtension() {
           `the page script failed: ${exceptionDetails.exception?.description ?? exceptionDetails.text}`,
         );
       }
+      currentUrl =
+        (await relay.tabs()).find((t) => t.tabId === ownedId)?.url ?? "";
       return result.value;
+    },
+    async closeApproval() {
+      if (["https://www.npmjs.com", "https://npmjs.com"].includes(origin)) {
+        await api.closePage();
+      }
     },
     /** Closes only the working tab, keeping the relay for a fresh attempt. */
     async closePage() {
-      const tab = session;
+      const tab =
+        session ??
+        (ownedId === undefined
+          ? null
+          : await relay.session(ownedId).catch(() => null));
+      if (tab && !borrowed && origin) {
+        const active = await relay.tabs().catch(() => []);
+        const target = active.find((t) => t.tabId === ownedId);
+        borrowed = !target || !registryLocation(target.url, origin);
+      }
+      ownedId = undefined;
+      origin = undefined;
       session = null;
       currentUrl = "";
-      await tab?.send("Page.close").catch(() => {});
+      if (!borrowed) {
+        await tab?.send("Page.close").catch(() => {});
+      }
+      borrowed = false;
       await tab?.detach().catch(() => {});
     },
     async close() {
@@ -583,15 +693,14 @@ async function connectExtension() {
 
 // LaunchServices -g keeps a fresh Chrome behind the user's application.
 // A private symlink keeps paths out of the script and preserves browser argv.
-async function launchWindow(options, passive, dependencies) {
+async function launchWindow(options, dependencies) {
   const launch = dependencies.launchRealBrowser ?? launchRealBrowser;
-  if (passive && options.restrictions) {
+  if (options.restrictions) {
     options.restrictions = options.restrictions.filter(
       (flag) => flag !== "start-maximized",
     );
   }
   if (
-    !passive ||
     options.headless ||
     process.platform !== "darwin" ||
     dependencies.launchRealBrowser
@@ -616,4 +725,45 @@ async function launchWindow(options, passive, dependencies) {
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
+}
+
+// SafariDriver accepts a real first navigation. Avoid the generic adapter's
+// unconditional driver.get("about:blank") before handing the session back.
+async function launchSafari({ browser, driverPath }) {
+  const { default: safari } = await import("selenium-webdriver/safari.js");
+  const { By, Builder } = await import("selenium-webdriver");
+  const preview =
+    browser === "safari-tp" || browser === "safari-technology-preview";
+  const builder = new Builder()
+    .forBrowser("safari")
+    .setSafariOptions(new safari.Options().setTechnologyPreview(preview));
+  const service = driverPath
+    ? new safari.ServiceBuilder(driverPath).build()
+    : null;
+  let driver;
+  try {
+    if (service) {
+      builder.usingServer(await service.start());
+    }
+    driver = await builder.build();
+  } catch (error) {
+    await service?.kill();
+    throw error;
+  }
+  return {
+    page: {
+      goto: (url) => driver.get(url),
+      evaluate: (script) =>
+        driver.executeScript("return (0,eval)(arguments[0])", script),
+      click: async (selector) =>
+        (await driver.findElement(By.css(selector))).click(),
+    },
+    close: async () => {
+      try {
+        await driver.quit();
+      } finally {
+        await service?.kill();
+      }
+    },
+  };
 }

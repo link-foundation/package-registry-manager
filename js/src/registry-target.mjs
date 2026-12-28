@@ -10,7 +10,37 @@ async function target(context, tab) {
   }
 }
 
-// Journal only opaque target IDs inside PRM's dedicated profile. Never infer
+export function registryLocation(current, origin) {
+  if (!current || current.startsWith("chrome-error:")) {
+    return true;
+  }
+  if (!URL.canParse(current)) {
+    return false;
+  }
+  const actual = new URL(current).origin;
+  if (actual === origin) {
+    return true;
+  }
+  if (origin === "https://www.nuget.org") {
+    return [
+      "https://login.microsoftonline.com",
+      "https://login.live.com",
+      "https://login.microsoft.com",
+    ].includes(actual);
+  }
+  if (
+    origin === "https://central.sonatype.com" &&
+    actual === "https://identity.sonatype.com"
+  ) {
+    return true;
+  }
+  return (
+    actual === "https://github.com" &&
+    !["https://www.npmjs.com", "https://npmjs.com"].includes(origin)
+  );
+}
+
+// Journal only opaque target IDs and the initial public origin inside PRM's dedicated profile. Never infer
 // ownership from a URL, a restored page or the order of page events.
 export async function reapTargets(context, profile) {
   if (!profile || !context.newCDPSession) {
@@ -30,12 +60,16 @@ export async function reapTargets(context, profile) {
       }
     }
     const record = path.join(profile, file);
-    if ((await readFile(record, "utf8").catch(() => "")) !== match[2]) {
+    const [id, origin] = (await readFile(record, "utf8").catch(() => "")).split(
+      "\n",
+    );
+    if (id !== match[2]) {
       continue;
     }
     for (const tab of context.pages()) {
       if (
-        (await target(context, tab).catch(() => null))?.targetId === match[2]
+        (await target(context, tab).catch(() => null))?.targetId === match[2] &&
+        registryLocation(tab.url?.(), origin)
       ) {
         await tab.close();
       }
@@ -44,12 +78,14 @@ export async function reapTargets(context, profile) {
   }
 }
 
-export async function registryTarget(context, url, profile) {
+export async function registryTarget(context, url, profile, browser) {
   const source = context.pages().find((tab) => !tab.isClosed?.());
-  if (!source || !context.newCDPSession) {
+  if ((!source && !browser) || !context.newCDPSession) {
     throw new Error("Background browser targets are unavailable");
   }
-  const client = await context.newCDPSession(source);
+  const client = source
+    ? await context.newCDPSession(source)
+    : await browser.newBrowserCDPSession();
   let targetId, record;
   const forget = async () => {
     if (record) {
@@ -57,7 +93,9 @@ export async function registryTarget(context, url, profile) {
     }
   };
   try {
-    const { targetInfo } = await client.send("Target.getTargetInfo");
+    const targetInfo = source
+      ? (await client.send("Target.getTargetInfo")).targetInfo
+      : {};
     ({ targetId } = await client.send("Target.createTarget", {
       url,
       background: true,
@@ -68,7 +106,10 @@ export async function registryTarget(context, url, profile) {
     }
     if (profile && /^[a-f0-9]+$/i.test(targetId)) {
       record = path.join(profile, `.prm-target-${process.pid}-${targetId}`);
-      await writeFile(record, targetId, { mode: 0o600, flag: "wx" });
+      await writeFile(record, `${targetId}\n${new URL(url).origin}`, {
+        mode: 0o600,
+        flag: "wx",
+      });
     }
     const matches = async (tab) =>
       tab !== source &&
@@ -104,7 +145,10 @@ export async function registryTarget(context, url, profile) {
       throw new Error("Browser target was not attached");
     }
     await page.waitForLoadState?.("domcontentloaded", { timeout: 10000 });
-    if (page.url().startsWith("chrome-error:")) {
+    if (
+      page.url().startsWith("chrome-error:") &&
+      new URL(url).origin !== "https://central.sonatype.com"
+    ) {
       throw new Error("Registry navigation failed");
     }
     page.once?.("close", forget);
@@ -119,5 +163,34 @@ export async function registryTarget(context, url, profile) {
     throw error;
   } finally {
     await client.detach();
+  }
+}
+
+// Browser Commander's generic connector creates a blank page for empty contexts.
+// Connect directly so even the first target has a destination and an owner.
+export async function attachRegistryBrowser({ wsEndpoint, destination }) {
+  const { chromium } = await import("playwright");
+  const browser = await chromium.connectOverCDP(wsEndpoint, { timeout: 10000 });
+  const detach = () => browser.close();
+  try {
+    const context = browser.contexts()[0];
+    const existing =
+      context
+        .pages()
+        .find((tab) => tab.url() && !tab.url().startsWith("about:blank")) ??
+      context.pages()[0];
+    if (existing) {
+      return { page: existing, detach };
+    }
+    const created = await registryTarget(
+      context,
+      destination,
+      undefined,
+      browser,
+    );
+    return { ...created, created: true, detach };
+  } catch {
+    await detach().catch(() => {});
+    throw new Error("Could not attach registry browser");
   }
 }

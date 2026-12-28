@@ -133,6 +133,7 @@ struct Session<'a> {
     browser_detected: bool,
     /// Structured results of the generated Central/Packagist/SwiftPM steps.
     step_results: Vec<Value>,
+    central_pairs: std::collections::BTreeMap<(String, Vec<String>), Value>,
     packagist_results: Vec<Value>,
     /// Generated-step results without evidence; setup stays incomplete.
     incomplete: Vec<Value>,
@@ -171,6 +172,7 @@ impl<'a> Session<'a> {
             browser_name: None,
             browser_detected: false,
             step_results: Vec::new(),
+            central_pairs: std::collections::BTreeMap::new(),
             packagist_results: Vec::new(),
             incomplete: Vec::new(),
             stopped: false,
@@ -529,8 +531,28 @@ impl<'a> Session<'a> {
             "read-release-failure" => {
                 if result.code != 0 {
                     eprintln!("warning: could not read the failed release log");
-                } else if !crate::bootstrap_recovery::bootstrap_names(output).is_empty() {
-                    let names = crate::bootstrap_recovery::bootstrap_names(output);
+                } else if !crate::bootstrap_recovery::bootstrap_for(
+                    output,
+                    Some((
+                        &self.plan.package.name,
+                        self.plan
+                            .oidc_publisher
+                            .as_ref()
+                            .map_or("", |p| p.workflow.as_str()),
+                    )),
+                )
+                .is_empty()
+                {
+                    let names = crate::bootstrap_recovery::bootstrap_for(
+                        output,
+                        Some((
+                            &self.plan.package.name,
+                            self.plan
+                                .oidc_publisher
+                                .as_ref()
+                                .map_or("", |p| p.workflow.as_str()),
+                        )),
+                    );
                     println!("  Bootstrap preflight requires {}; fresh existence and publisher checks are required before retry.", names.join(", "));
                     self.values
                         .insert("bootstrap_names".into(), serde_json::to_string(&names)?);

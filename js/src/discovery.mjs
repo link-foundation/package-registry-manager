@@ -462,7 +462,12 @@ function withPublisher(item, workflows, publishers) {
         ]
       : []),
     ...secrets
-      .filter(() => !publisher.policy?.includes("oidc"))
+      .filter(
+        (s, i) =>
+          secrets.findIndex((a) => a.secret === s.secret) === i &&
+          !publisher.policy?.includes("oidc") &&
+          publisher.policy !== "mixed-authentication",
+      )
       .map((secret) => tokenSecretWarning(item.registry, secret)),
   ];
   if (warnings.length > 0) {

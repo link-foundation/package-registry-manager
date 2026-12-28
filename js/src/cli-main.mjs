@@ -535,6 +535,13 @@ async function runCommand(values, command, browserOptions, probeOptions) {
         renderStatusText(report, { verbose: values.verbose }),
       );
     }
+    if (
+      runId !== undefined &&
+      (!report.releases?.length ||
+        report.releases.some((r) => r.state === "unavailable" || !r.run))
+    ) {
+      throw new Error("Requested release evidence is unavailable");
+    }
     if (values["require-published"] && !report.summary.ok) {
       process.exitCode = 1;
     }

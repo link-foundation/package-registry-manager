@@ -44,7 +44,7 @@ export function catalogueName(id) {
     .replace("Duckduckgo", "DuckDuckGo");
 }
 
-/** Installed executables or existing profile roots; never reads cookie data. */
+/** Installed browser executables; never reads cookie data. */
 export function installedBrowsers(options = {}) {
   const exists = options.exists ?? existsSync;
   const platform = options.platform ?? process.platform;
@@ -64,8 +64,8 @@ export function installedBrowsers(options = {}) {
   };
   return browserSources()
     .filter((source) =>
-      installedCandidates(source, discovery).some((candidate) =>
-        exists(candidate),
+      installedCandidates(source, discovery).some(
+        (candidate) => !/safaridriver$/i.test(candidate) && exists(candidate),
       ),
     )
     .map((source) => source.id);
@@ -90,10 +90,7 @@ function installedCandidates(
     programFiles: environment.PROGRAMFILES,
     programFilesX86: environment["PROGRAMFILES(X86)"],
   };
-  const templates = [
-    ...(source.executables?.[platform] ?? []),
-    ...(source.roots?.[platform] ?? []),
-  ];
+  const templates = [...(source.executables?.[platform] ?? [])];
   const candidates = templates.flatMap((template) => {
     const match = /^\{(\w+)\}\/?(.*)$/.exec(template);
     if (!match) {
@@ -205,7 +202,7 @@ export function assertDedicatedProfile(profile, discovery = {}) {
     installedCandidates(
       {
         ...source,
-        executables: {},
+        executables: source.roots,
         executableNames: [],
       },
       discovery,

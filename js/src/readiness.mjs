@@ -133,6 +133,12 @@ export function readiness(item) {
   if (reason) {
     return result("excluded", reason);
   }
+  if (item.registry === "npm" && item.exists_on_registry === false) {
+    return result(
+      "missing",
+      "bootstrap the first npm publication, then configure the publisher",
+    );
+  }
   const check =
     checks[item.registry] ??
     `check ${item.registry} upload credentials and release settings`;

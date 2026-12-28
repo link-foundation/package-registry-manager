@@ -290,6 +290,23 @@ export async function triggerRelease(options, io) {
   let jobs = saved
     ? ["publish-nuget"]
     : releaseJobs(document, branch, event, options);
+  let inputs;
+  const publish = document.on?.workflow_dispatch?.inputs?.publish;
+  if (
+    !jobs.length &&
+    !saved &&
+    registry === "npm" &&
+    options.jobs?.length &&
+    publish?.type === "boolean" &&
+    publish.default === false
+  ) {
+    const enabledDocument = structuredClone(document);
+    enabledDocument.on.workflow_dispatch.inputs.publish.default = true;
+    jobs = releaseJobs(enabledDocument, branch, event, options);
+    if (jobs.length) {
+      inputs = { publish: true };
+    }
+  }
   if (!jobs.length) {
     event = "push";
     jobs = releaseJobs(document, branch, event, options);
@@ -370,6 +387,7 @@ export async function triggerRelease(options, io) {
     const response = await api(`${workflowPath}/dispatches`, "POST", {
       ref: branch,
       ...saved,
+      ...(inputs ? { inputs } : {}),
       return_run_details: true,
     });
     id = response?.workflow_run_id;
@@ -411,7 +429,9 @@ export async function triggerRelease(options, io) {
       run.conclusion === "success",
       `Run ${id} ended with ${run.conclusion}.`,
     );
-    const finished = (await api(`/actions/runs/${id}/jobs?per_page=100`)).jobs;
+    const finished = await (
+      io.pages ?? (await import("./github-pages.mjs")).githubPages
+    )(api, `/actions/runs/${id}/jobs`);
     const passed = finished.filter(
       (job) =>
         job.conclusion === "success" &&

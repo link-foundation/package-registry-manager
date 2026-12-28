@@ -108,9 +108,44 @@ impl Session<'_> {
         };
         let mut expected = json!({"namespace":namespace,"account":config["central"]["account"],"organization":config["central"]["organization"]});
         let url = "https://central.sonatype.com/publishing/namespaces";
+        let deadline = std::time::Instant::now() + self.options.wait_timeout;
         let page = self.visible_automated().await?;
         page.goto(url).await?;
-        let mut state = page.evaluate(&script(&expected, "read")).await?;
+        let mut state = page
+            .evaluate(&script(&expected, "read"))
+            .await
+            .unwrap_or_else(|_| json!({"status":"transport-unknown"}));
+        let mut strategy = crate::sign_in_strategy::SignIn::default();
+        let mut checked = false;
+        while matches!(
+            state["status"].as_str(),
+            Some("auth-required" | "transport-unknown")
+        ) && std::time::Instant::now() < deadline
+        {
+            let origin = page.evaluate("location.origin").await.unwrap_or_default();
+            match origin.as_str() {
+                Some("https://identity.sonatype.com") => {
+                    strategy
+                        .advance(page, crate::Registry::MavenCentral, "")
+                        .await;
+                }
+                Some("https://central.sonatype.com" | "null" | "chrome-error://chromewebdata") => {
+                    if !checked {
+                        checked = true;
+                        page.navigate("https://central.sonatype.com/usertoken", true)
+                            .await?;
+                    }
+                    if let Ok(value) = page.evaluate(&script(&expected, "read")).await {
+                        state = value;
+                        if state["reason"].is_string() {
+                            break;
+                        }
+                    }
+                }
+                _ => {}
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        }
         let file = cwd.join(".package-registry-manager/central-namespace-proof.json");
         let pending: Value = match std::fs::read(&file) {
             Ok(body) => serde_json::from_slice(&body)?,

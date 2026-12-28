@@ -20,7 +20,24 @@ export async function waitForCompletion(
   for (;;) {
     deadline += (await session.waitForScreenUnlock?.({ signal })) ?? 0;
     signal?.throwIfAborted();
-    const state = await read();
+    let state;
+    try {
+      state = await read();
+    } catch (error) {
+      if (
+        !/execution context was destroyed|cannot find context with specified id|frame was detached/i.test(
+          error.message,
+        )
+      ) {
+        throw error;
+      }
+      signal?.throwIfAborted();
+      if (Date.now() >= deadline) {
+        break;
+      }
+      await sleep(pollIntervalMs, undefined, { signal });
+      continue;
+    }
     signal?.throwIfAborted();
     if (complete(state)) {
       return state;
@@ -42,4 +59,5 @@ export async function waitForCompletion(
     }
     await sleep(pollIntervalMs, undefined, { signal });
   }
+  throw new Error("Browser navigation remains unverified");
 }

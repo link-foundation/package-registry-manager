@@ -1,3 +1,4 @@
+import { githubPages } from "./github-pages.mjs";
 import { repositorySlug } from "./repository-identity.mjs";
 
 export const RELEASE_RUN_FIELDS =
@@ -143,11 +144,12 @@ export async function selectReleaseRun(session) {
       break;
     }
     const rest = await session.options?.releaseGateway?.();
-    const detailsDoc =
-      rest &&
-      (await rest.request(
-        `/repos/${slug}/actions/runs/${run.databaseId}/jobs?per_page=100`,
-      ));
+    const detailsDoc = rest && {
+      jobs: await githubPages(
+        (path) => rest.request(path),
+        `/repos/${slug}/actions/runs/${run.databaseId}/jobs`,
+      ),
+    };
     const jobs =
       detailsDoc?.jobs?.map((j) => ({ ...j, databaseId: j.id })) ??
       (await loadJobs(run));

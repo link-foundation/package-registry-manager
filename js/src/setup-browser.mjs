@@ -198,7 +198,7 @@ export class SetupBrowserSession {
       }
       return;
     }
-    const page = await this.visiblePage();
+    const page = await this.visiblePage(url);
     try {
       if (this.options.publisherAudit || this.plan.registry === "npm") {
         if (!reuse) {
@@ -225,6 +225,7 @@ export class SetupBrowserSession {
     browser = this.options.browserOptions,
     quiet = false,
     headless = false,
+    startUrl,
   ) {
     quiet ||= this.options.quietBrowser;
     await this.waitForScreenUnlock();
@@ -245,6 +246,7 @@ export class SetupBrowserSession {
         headless,
         // Registry setup must never clean up unrelated restored tabs.
         passive: true,
+        startUrl,
         profile: this.options.browserProfile,
         verbose: quiet ? false : this.options.verbose,
         domains,
@@ -255,7 +257,7 @@ export class SetupBrowserSession {
   }
 
   /** Bring authentication and approval work into a visible browser. */
-  async visiblePage() {
+  async visiblePage(startUrl) {
     if (this.automation?.closed?.()) {
       await this.automation.close().catch(() => {});
       this.automation = null;
@@ -264,7 +266,7 @@ export class SetupBrowserSession {
       await this.automation.close();
       this.automation = null;
     }
-    return this.automatedPage();
+    return this.automatedPage(undefined, false, false, startUrl);
   }
 
   /** Relaunches the automated browser with other options, such as an import. */

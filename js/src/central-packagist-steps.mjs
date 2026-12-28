@@ -1,3 +1,5 @@
+import { readFile } from "node:fs/promises";
+import path from "node:path";
 import { waitForCompletion } from "./browser-completion.mjs";
 import {
   ensurePackagistPackage,
@@ -44,7 +46,7 @@ export async function runCentralPackagistStep(session, step) {
     "ensure-central-credential-pair": ensureCentralPair,
     "verify-namespace": verifyNamespace,
     "ensure-signing-key": ensureSigningKey,
-    "verify-central-publication": verifyCentralPublication,
+    "verify-central-publication": verifyRecoveredPublication,
     "ensure-packagist-package": ensurePackagistPackage,
     "verify-packagist-package": async (session) => {
       const retry = await retryPackagistJobs(session);
@@ -128,13 +130,20 @@ async function ensureCentralPair(session, step) {
     };
   }
   const { slug, present, missing } = await secretPresence(session, names);
-  if (!missing.length) {
+  const key = JSON.stringify([slug, ...names]);
+  if (
+    !missing.length &&
+    (process.env.PRM_REPLACE_CENTRAL_PAIR !== slug ||
+      session.options.centralPairs?.has(key))
+  ) {
+    const expiry = await centralExpiry(services(session), slug, names);
     return {
-      status: "present",
+      status: expiry.expired ? "expired" : "present",
+      ...(expiry.expired ? { stop: true } : {}),
       secrets: present,
-      reason:
-        "existing Central secrets kept; values are not readable and validity is not inferred from names",
-      expiry: await centralExpiry(services(session), slug, names),
+      retry: session.options.centralPairs?.get(key),
+      reason: `Existing Central secrets kept. Presence does not prove validity. Authorize matched replacement with PRM_REPLACE_CENTRAL_PAIR=${slug}`,
+      expiry,
     };
   }
   const { options } = session;
@@ -147,6 +156,23 @@ async function ensureCentralPair(session, step) {
       status: "manual-prerequisite",
       secrets: missing,
       reason: `generate a Central Portal user token at ${step.url} and store ${missing.join(" + ")} as encrypted secrets; automation needs a dedicated profile with domain-scoped sign-in import`,
+      stop: true,
+    };
+  }
+  if (
+    present.length &&
+    process.env.PRM_REPLACE_CENTRAL_PAIR === slug &&
+    !session.stepResults?.some(
+      (result) =>
+        result.step === "verify-namespace" &&
+        result.status === "verified" &&
+        result.account,
+    )
+  ) {
+    return {
+      status: "unverified",
+      reason:
+        "Verify the signed-in Central account and namespace before replacing the pair",
       stop: true,
     };
   }
@@ -209,7 +235,12 @@ async function ensureCentralPair(session, step) {
   for (const [index, name] of names.entries()) {
     await github
       .secrets({ repo: slug })
-      .set(name, values[index], { expiresAt: pair.expires_at ?? undefined });
+      .set(name, values[index], { expiresAt: pair.expires_at ?? undefined })
+      .catch(() => {
+        throw new Error(
+          `Central pair write incomplete (${index}/2 confirmed). Replace both fields with PRM_REPLACE_CENTRAL_PAIR=${slug} before retrying CI`,
+        );
+      });
   }
   const check = await secretPresence(session, names);
   if (check.missing.length) {
@@ -230,6 +261,8 @@ async function ensureCentralPair(session, step) {
       }),
     );
   }
+  const retry = await retryCausalJobs(session, slug, names);
+  session.options.centralPairs?.set(key, retry);
   session.conditions.add("central-pair-stored");
   return {
     status: "configured",
@@ -239,7 +272,7 @@ async function ensureCentralPair(session, step) {
       expires_at: pair.expires_at ?? null,
       token_name: pair.token_name ?? null,
     },
-    retry: await retryCausalJobs(session, slug, names),
+    retry,
   };
 }
 
@@ -259,10 +292,8 @@ async function retryCausalJobs(session, slug, names) {
     branch: repo.default_branch,
     limit: 20,
   });
-  const failed = runs
-    .filter((run) => run.conclusion === "failure")
-    .sort((a, b) => b.id - a.id)[0];
-  if (!failed) {
+  const failed = runs.slice().sort((a, b) => b.id - a.id)[0];
+  if (failed?.conclusion !== "failure") {
     return { status: "not-needed", reason: "no failed main run" };
   }
   const auth = new RegExp(
@@ -305,7 +336,75 @@ async function retryCausalJobs(session, slug, names) {
     status: result.status,
     run: result.runUrl ?? failed.html_url,
     jobs: causal,
+    head_sha: failed.head_sha,
   };
+}
+
+async function verifyRecoveredPublication(session, step) {
+  const result = await verifyCentralPublication(session, step);
+  const retry = session.stepResults?.find(
+    (s) => s.step === "ensure-central-credential-pair",
+  )?.retry;
+  if (!retry?.jobs?.length || result.status !== "verified") {
+    return result;
+  }
+  const item = session.plan.package;
+  const { group, artifact, version } = step.coordinates;
+  if (!item.gradle?.multiplatform) {
+    const jar = `https://repo1.maven.org/maven2/${group.replaceAll(".", "/")}/${artifact}/${version}/${artifact}-${version}.jar`;
+    const res = await (session.options.fetch ?? globalThis.fetch)(jar, {
+      method: "HEAD",
+      signal: AbortSignal.timeout(session.options.timeoutMs ?? 10000),
+    }).catch(() => null);
+    if (res?.status !== 200) {
+      return {
+        ...result,
+        status: "partial",
+        reason: "Exact Central JAR unavailable",
+      };
+    }
+    result.evidence.artifacts = "jar-available";
+  }
+  const language = item.manifest?.split("/")[0];
+  const file = `publish-${language}.yml`;
+  const incomplete = {
+    ...result,
+    status: "unverified",
+    reason: "Cannot verify the declared release at the recovered commit",
+  };
+  if (
+    !["java", "kotlin"].includes(language) ||
+    !retry.head_sha ||
+    !item.workflow_callees?.some((c) => c.split(" -> ").includes(file))
+  ) {
+    return incomplete;
+  }
+  const source = await readFile(
+    path.join(session.options.repository, ".github/workflows", file),
+    "utf8",
+  ).catch(() => "");
+  if (
+    !source.includes(`TAG="${language}_\${PACKAGE_VERSION}"`) ||
+    !source.includes('gh release create "$TAG"')
+  ) {
+    return incomplete;
+  }
+  const tag = `${language}_${version}`;
+  const base = `/repos/${repositorySlug(session.plan.repository)}`;
+  const { rest } = services(session);
+  const doc = await rest
+    .request(`${base}/releases/tags/${tag}`)
+    .catch(() => null);
+  const commit = await rest.request(`${base}/commits/${tag}`).catch(() => null);
+  if (
+    doc?.tag_name !== tag ||
+    doc.draft !== false ||
+    commit?.sha !== retry.head_sha
+  ) {
+    return incomplete;
+  }
+  result.evidence.release = { tag, commit: commit.sha };
+  return result;
 }
 
 /** Reads both displayed fields of the Central token dialog; never logged. */

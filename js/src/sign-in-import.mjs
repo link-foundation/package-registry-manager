@@ -62,7 +62,15 @@ export function importSources() {
 /** The sign-in domains of a registry, or none. */
 export function signInDomains(registry, route = "work") {
   if (registry === "nuget" && route === "auto") {
-    return ["nuget.org", "login.microsoftonline.com", "login.live.com"];
+    return [
+      "nuget.org",
+      "login.microsoftonline.com",
+      "login.live.com",
+      "login.microsoft.com",
+    ];
+  }
+  if (registry === "nuget" && route === "personal") {
+    return ["nuget.org", "login.live.com", "login.microsoft.com"];
   }
   if (registry === "nuget") {
     return [

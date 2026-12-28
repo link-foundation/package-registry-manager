@@ -86,6 +86,7 @@ impl Prompt {
 }
 
 trait ApprovalPage {
+    async fn raise_tab(&self);
     async fn focus_prompt(&self) -> bool;
     async fn state(&self) -> State;
     async fn click(&self, selector: &str) -> Result<()>;
@@ -93,6 +94,9 @@ trait ApprovalPage {
 }
 
 impl ApprovalPage for Automation {
+    async fn raise_tab(&self) {
+        self.focus().await;
+    }
     async fn focus_prompt(&self) -> bool {
         focus_native_prompt().await
     }
@@ -127,6 +131,7 @@ async fn watch_page(
 ) -> String {
     let mut deadline = Instant::now() + timeout;
     let mut requested_key = false;
+    let mut raised = false;
     let mut prompt = Prompt::default();
 
     let mut strategy = SignIn::default();
@@ -136,6 +141,10 @@ async fn watch_page(
         strategy.pause(paused);
         let started = Instant::now();
         let state = page.state().await;
+        if !raised && (state.key || state.challenge) {
+            raised = true;
+            page.raise_tab().await;
+        }
         if state.challenge {
             sleep(interval).await;
             let spent = started.elapsed();
@@ -182,6 +191,7 @@ mod tests {
     #[derive(Default)]
     struct Page {
         challenges: Cell<u8>,
+        raises: Cell<usize>,
         box_clicks: Cell<usize>,
         after_key: Cell<usize>,
         probes: RefCell<Vec<usize>>,
@@ -189,6 +199,11 @@ mod tests {
     }
 
     impl ApprovalPage for Page {
+        fn raise_tab(&self) -> impl Future<Output = ()> {
+            self.raises.set(self.raises.get() + 1);
+            ready(())
+        }
+
         fn focus_prompt(&self) -> impl Future<Output = bool> {
             self.probes.borrow_mut().push(self.after_key.get());
             ready(self.after_key.get() == 2)
@@ -259,6 +274,7 @@ mod tests {
         )
         .await;
         assert_eq!(failure, "Something went wrong");
+        assert_eq!(page.raises.get(), 1);
         assert_eq!(*page.clicks.borrow(), [COOLDOWN, COOLDOWN, KEY]);
         // No probes before the click or after the second probe finds the dialog.
         assert_eq!(*page.probes.borrow(), [1, 2]);

@@ -67,6 +67,7 @@ export async function watchNpmApproval(
   let deadline = Date.now() + timeoutMs;
   const request = new KeyRequest();
   let sawChallenge = false;
+  let raised = false;
 
   const captured = new Set();
   // One text snapshot per reason per attempt; it is the readable record of a
@@ -97,6 +98,11 @@ export async function watchNpmApproval(
     if (state?.failure) {
       await capture("failure");
       return state.failure;
+    }
+    // CDP may report visible even while background animation frames are suspended.
+    if (!raised && (state?.key || state?.challenge)) {
+      raised = true;
+      await page.focus?.();
     }
     if (state?.challenge) {
       if (!sawChallenge) {

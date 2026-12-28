@@ -73,6 +73,13 @@ export async function runProcess(session, step, mirror, extra) {
       : run());
     return result.trustStored ? { ...result, code: 0 } : result;
   } finally {
+    if (npm && session.approvalPage) {
+      const page = session.approvalPage;
+      session.approvalPage = undefined;
+      await page.closeApproval?.().catch(() => {
+        console.error("Could not release the npm approval tab");
+      });
+    }
     if (session.nativeTab) {
       await closeNativeTab(session.nativeTab, {
         app: session.options.openWith || session.browserName,

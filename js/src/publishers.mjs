@@ -1,3 +1,5 @@
+import { scriptReferences, checksScript } from "./script-references.mjs";
+export { scriptReferences };
 import { permissionAliases, RELEASE_EVIDENCE } from "./workflow-evidence.mjs";
 import { authenticationFacts, publishingPolicy } from "./publishing-state.mjs";
 import { readFile, realpath, stat } from "node:fs/promises";
@@ -109,8 +111,6 @@ const TRUSTED_PUBLISHING_HINTS = new Map([
   ],
 ]);
 
-const SCRIPT_REFERENCE =
-  /^(?:\.{1,2}\/)?[\w@.-]+(?:\/[\w@.-]+)*\.(?:mjs|cjs|js|mts|cts|ts|rs|sh|bash|py)$/;
 const RUN_SCRIPT =
   /\bnpm\s+run(?:-script)?\s+([\w:.-]+)|\b(?:pnpm|yarn|bun)\s+(?:run\s+)?([\w:.-]+)/g;
 // `changesets/action` runs its `publish` (v1) or `publish-script` (v2) input.
@@ -176,13 +176,16 @@ export async function detectPublisher(root, workflows, registry) {
     ["crates-io", "npm", "pypi", "nuget"].includes(registry) &&
     (result.workflow || result.candidates.length)
   ) {
-    const { policy, gates, operations } = await publishingPolicies(
+    const { policy, gates, operations, paths } = await publishingPolicies(
       root,
       workflows,
       registry,
       result.workflow,
     );
     result.policy = policy;
+    if (paths.some((p) => p.includes("token-if-nonempty"))) {
+      result.warnings.push(`Secret availability unknown. ${paths.join(", ")}`);
+    }
     if (operations.size) {
       result.operation = operations.size === 1 ? "stage" : "direct-and-stage";
     }
@@ -232,6 +235,7 @@ async function publishingPolicies(root, workflows, registry, selected) {
     ]),
   );
   const policies = [];
+  const paths = [];
   const operations = new Set();
   const gates = [];
   const visit = async (name, callerGrant, seen = new Set()) => {
@@ -294,7 +298,34 @@ async function publishingPolicies(root, workflows, registry, selected) {
         if (facts.gate) {
           gates.push(facts);
         }
-        policies.push(publishingPolicy([text], registry, grant, native));
+        let policy = publishingPolicy([text], registry, grant, native);
+        if (grant && ["nuget", "pypi"].includes(registry)) {
+          for (const script of scriptReferences(job.lines)) {
+            if (!text.includes(script)) {
+              continue;
+            }
+            const suffix = text.split(script)[1];
+            if (
+              !/^["']?\s+(pypi|nuget)\b/.test(suffix) ||
+              !suffix
+                .trim()
+                .replace(/^["']?\s*/, "")
+                .startsWith(registry)
+            ) {
+              continue;
+            }
+            const source = await readInside(root, [""], script);
+            if (
+              source?.includes("exchangeTrustedCredential") &&
+              source.includes("fallback") &&
+              source.includes("process.argv")
+            ) {
+              policy = "oidc-with-token-fallback";
+            }
+          }
+        }
+        paths.push(`${name}/${job.name}: ${policy}`);
+        policies.push(policy);
       }
     }
   };
@@ -316,7 +347,7 @@ async function publishingPolicies(root, workflows, registry, selected) {
   if (!operations.has("stage")) {
     operations.clear();
   }
-  return { policy, gates, operations };
+  return { policy, gates, operations, paths };
 }
 
 async function detectPublisherDetails(root, workflows, registry) {
@@ -637,7 +668,7 @@ async function commandsPublish(
         if (
           contents === null ||
           line.includes("--dry-run") ||
-          checksScript(line, script, contents)
+          checksScript(line, script, contents, registry)
         ) {
           continue;
         }
@@ -670,7 +701,9 @@ async function commandsPublish(
   }
   // A package script may run from the job, its changesets command, or a
   // script, as in `$\`npm run changeset:publish\``.
-  for (const line of [...executable, ...scripts]) {
+  const visited = new Set();
+  const queue = [...executable, ...scripts];
+  for (const line of queue) {
     if (line.includes("--dry-run")) {
       continue;
     }
@@ -678,11 +711,19 @@ async function commandsPublish(
       if (!commandPosition(line.slice(0, match.index))) {
         continue;
       }
+      const key = match[1] ?? match[2];
+      if (visited.has(key)) {
+        continue;
+      }
+      visited.add(key);
       const manifest = await readInside(root, directories, "package.json");
       const command =
         manifest === null
           ? null
           : packageScript(manifest, match[1] ?? match[2]);
+      if (command) {
+        queue.push(command);
+      }
       if (
         command &&
         (publishingLine([command], pattern) ||
@@ -834,36 +875,6 @@ function packageScript(contents, name) {
   } catch {
     return null;
   }
-}
-
-/** Lists repository script paths that a job's lines run, such as `node x.mjs`. */
-export function scriptReferences(lines) {
-  const references = new Set();
-  for (const line of lines) {
-    // A release can run a copy of a script under a runtime directory.
-    // Only the literal suffix can be resolved against the checkout.
-    const text = line.replace(
-      /\$\{\{\s*github\.workspace\s*\}\}/g,
-      "$GITHUB_WORKSPACE",
-    );
-    for (const token of text.split(/[\s"'=;()|&]+/)) {
-      const reference = token.replace(/^\$(?:\{\w+\}|\w+)\//, "");
-      if (SCRIPT_REFERENCE.test(reference)) {
-        references.add(reference);
-      }
-    }
-  }
-  return [...references];
-}
-
-function checksScript(line, script, contents) {
-  // A script with an argv-based release dispatcher also serves preflight and
-  // verification steps. Those explicit subcommands do not publish.
-  if (!/\bprocess\.argv\b/.test(contents)) {
-    return false;
-  }
-  const suffix = line.slice(line.indexOf(script) + script.length);
-  return /^["']?\s+["']?(?:check|verify|preflight)(?:["'\s;&|]|$)/.test(suffix);
 }
 
 function workingDirectories(lines) {

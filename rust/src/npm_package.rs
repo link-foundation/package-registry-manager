@@ -1,13 +1,12 @@
 //! Checks of the packed npm tarball and of `npm trust` answers.
 //!
 //! Before the first publish: npm's pack warnings, the packed bin entries, and
-//! each installed bin run with `--version`, which must print the version.
+//! static checks of installed bins with optional reviewed smoke tests.
 
-use std::io::{self, Write};
 use std::path::Path;
 
 use anyhow::{bail, Context, Result};
-use command_stream::StreamingRunner;
+
 use regex::Regex;
 use serde_json::Value;
 
@@ -171,8 +170,8 @@ fn read_manifest(file: &Path) -> Result<Value> {
 }
 
 /// Compares the bin entries of the packed package.json, installed under
-/// `prefix`, with the source package.json in `source`, then runs each
-/// installed bin with `--version`.
+/// `prefix`, with the source package.json in `source`, then checks each
+/// installed bin without executing unreviewed tools.
 ///
 /// # Errors
 /// Fails when npm removed a bin while packing, or a bin exits with an error.
@@ -183,7 +182,8 @@ pub async fn verify_bins(source: &Path, prefix: &Path, name: &str, verbose: bool
         .fold(prefix.join("node_modules"), |path, part| path.join(part));
     // npm extracts the tarball's package/package.json unchanged.
     let installed = read_manifest(&root.join("package.json"))?;
-    if installed["name"] != name
+    if source["name"] != name
+        || installed["name"] != name
         || installed["version"] != source["version"]
         || !installed["version"].is_string()
     {
@@ -204,9 +204,6 @@ pub async fn verify_bins(source: &Path, prefix: &Path, name: &str, verbose: bool
     if packed.is_empty() {
         println!("  The package has no bin entries.");
     }
-    let unsupported = Regex::new(
-        r"(?i)(unexpected|unknown|unsupported|unrecognized|invalid) (argument|option|flag)[^\n]*--version",
-    )?;
     for (bin, file) in &packed {
         let target = root.join(file).canonicalize()?;
         let link = prefix.join("node_modules").join(".bin").join(bin);
@@ -222,74 +219,36 @@ pub async fn verify_bins(source: &Path, prefix: &Path, name: &str, verbose: bool
         {
             bail!("Incorrect installed bin link for {bin}");
         }
-        for flag in ["--version", "--help"] {
-            // Windows links bins as .cmd shims, which cannot run without a shell.
-            let (program, args) = if cfg!(windows) {
-                (
-                    "node".into(),
-                    vec![root.join(file).into_os_string(), flag.into()],
-                )
-            } else {
-                (
-                    prefix
-                        .join("node_modules")
-                        .join(".bin")
-                        .join(bin)
-                        .into_os_string(),
-                    vec![flag.into()],
-                )
-            };
-            if verbose {
-                eprintln!(
-                    "+ (cd {} && {} {flag})",
-                    prefix.display(),
-                    Path::new(&program).display()
-                );
-            }
-            // A bin that cannot be started reports 127, as a shell would.
-            let (code, stdout, stderr) = match StreamingRunner::from_argv(program, args)
-                .cwd(prefix)
-                .collect()
-                .await
-            {
-                Ok(result) => (
-                    result.code,
-                    result.stdout.to_string(),
-                    result.stderr.to_string(),
-                ),
-                Err(error) => (127, String::new(), format!("{error}\n")),
-            };
-            if code != 0
-                && flag == "--version"
-                && unsupported.is_match(&format!("{stdout}\n{stderr}"))
-            {
-                continue;
-            }
-            if verbose || code != 0 {
-                io::stdout().write_all(stdout.as_bytes())?;
-                io::stderr().write_all(stderr.as_bytes())?;
-            }
-            if code != 0 {
-                bail!(
-                "bin {bin} ({file}) exited with status {code} when run with {flag} from the installed tarball"
-            );
-            }
-            // A bin whose entry point never runs exits 0 without output.
-            let output = match stdout.trim() {
-                "" => stderr.trim(),
-                text => text,
-            };
-            if output.is_empty() {
-                bail!(
-                "bin {bin} ({file}) printed nothing when run with {flag} from the installed tarball; make sure it runs when started through the node_modules/.bin symlink"
-            );
-            }
-            println!(
-                "  {bin} {flag}: {}",
-                output.lines().next().unwrap_or_default()
-            );
-            break;
+        if verbose {
+            eprintln!("Checking installed bin {bin}");
         }
+        let mut command = tokio::process::Command::new("node");
+        command
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default());
+        if let Some(smoke) = std::env::var_os("PRM_REVIEWED_BIN_SMOKE") {
+            command.env("PRM_REVIEWED_BIN_SMOKE", smoke);
+        }
+        let output = command
+            .args([
+                "--experimental-import-meta-resolve",
+                "--input-type=module",
+                "--eval",
+                include_str!("bin-check.mjs"),
+                "--",
+            ])
+            .arg(target)
+            .args([bin.as_str(), file, name])
+            .arg(prefix)
+            .output()
+            .await?;
+        if !output.status.success() {
+            bail!(
+                "Bin check failed: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+        print!("{}", String::from_utf8_lossy(&output.stdout));
     }
     Ok(())
 }

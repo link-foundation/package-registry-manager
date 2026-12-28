@@ -30,22 +30,10 @@ impl PublisherPage for crate::automation::Automation {
 /// Script that checks the saved publisher row and server-side validation errors.
 pub fn confirmation_script(config: &TrustedPublisherPrefill, pending: bool) -> Result<String> {
     let config = serde_json::to_string(config)?;
-    Ok(format!(
-        r"(() => {{
-      const config = {config};
-      const pending = {pending};
-      const errors = Array.from(document.querySelectorAll('#pending-github-publisher-form .form-errors, #pending-github-publisher-form .form-group__error, #github-publisher-form .form-errors, #github-publisher-form .form-group__error, .error-message, .notification-bar--danger')).map(node => node.textContent.trim()).filter(Boolean);
-      const rows = Array.from(document.querySelectorAll('tr, .publisher, .card'));
-      const confirmed = rows.some(row => {{
-      const repository = Array.from(row.querySelectorAll('a[href]')).some(link => {{
-        try {{ const url = new URL(link.href); return url.hostname === 'github.com' && (url.pathname === '/' + config.organization + '/' + config.repository || url.pathname.startsWith('/' + config.organization + '/' + config.repository + '/')); }} catch {{ return false; }}
-      }});
-      return repository && row.querySelector('td')?.textContent.trim() === (pending ? config.project : 'GitHub')
-        && [config.workflow, config.environment].filter(Boolean).every(value => row.innerText.split(/\s+/).includes(value));
-    }});
-      return {{ confirmed, error: errors.join('; ') }};
-    }})()"
-    ))
+    let dom = include_str!("publisher-readback-dom.js")
+        .trim()
+        .trim_end_matches(';');
+    Ok(format!("({dom})({config},{pending})"))
 }
 
 /// Wait for all required controls, including the project for a pending publisher.
@@ -72,6 +60,9 @@ pub(crate) async fn wait_for_form_with_sign_in(
     let mut deadline = Instant::now() + timeout;
     let script = npm_prefill_script(config, false)?;
     let mut lock = ConsoleLock::default();
+    let mut announced = false;
+    let mut rejected = false;
+    let mut resumed = false;
     let mut sign_in = SignIn::default();
     println!("  Finish sign-in and 2FA in the browser; waiting for the trusted-publisher form.");
     loop {
@@ -95,7 +86,52 @@ pub(crate) async fn wait_for_form_with_sign_in(
             }
         }
         if let Some((browser, registry)) = browser {
-            sign_in.advance(browser, registry, "").await;
+            let challenge = if registry == Registry::PyPi {
+                browser
+                    .evaluate(include_str!("authenticator-dom.js"))
+                    .await
+                    .unwrap_or_default()
+            } else {
+                Value::Null
+            };
+            if challenge.is_object() {
+                if !announced {
+                    announced = true;
+                    println!("Enter the authentication code directly in PyPI and click Verify.");
+                    browser.focus().await;
+                    let state = browser
+                        .evaluate(include_str!("authenticator-dom.js"))
+                        .await
+                        .unwrap_or_default();
+                    if ["visible", "focused", "painted", "viewport"]
+                        .iter()
+                        .any(|key| state[*key] != true)
+                    {
+                        println!(
+                            "Could not verify focus and rendering. Select the existing PyPI tab."
+                        );
+                    }
+                }
+                if challenge["rejected"] == true && !rejected {
+                    println!("PyPI rejected the code. Try a fresh code directly in PyPI.");
+                }
+                rejected = challenge["rejected"] == true;
+            } else if announced && !resumed {
+                let url = if pending {
+                    "/manage/account/publishing/".to_owned()
+                } else {
+                    let project = config.project.as_deref().unwrap_or_default();
+                    format!(
+                        "/manage/project/{}/settings/publishing/",
+                        crate::registry_state::encode_uri_component(project)
+                    )
+                };
+                let resume = format!("location.origin === 'https://pypi.org' && ['/', '/account/'].includes(location.pathname) && (location.assign({}), true)",serde_json::to_string(&url)?);
+                resumed = browser.evaluate(&resume).await.is_ok_and(|v| v == true);
+            }
+            if !challenge.is_object() {
+                sign_in.advance(browser, registry, "").await;
+            }
             if sign_in.cancelled {
                 bail!("Sign-in cancelled");
             }
@@ -120,6 +156,17 @@ pub async fn submit_form(
     timeout: Duration,
 ) -> Result<()> {
     page.pause().await;
+    if pypi {
+        if page
+            .evaluate(&confirmation_script(config, pending)?)
+            .await
+            .is_ok_and(|state| state["confirmed"] == true)
+        {
+            return Ok(());
+        }
+        page.evaluate("document.documentElement.setAttribute('data-prm-submitting','1')")
+            .await?;
+    }
     if page.evaluate(&npm_prefill_script(config, true)?).await?["submitted"] != true {
         bail!("the form was not submitted; review the visible browser");
     }
@@ -132,14 +179,20 @@ pub async fn submit_form(
         deadline += page.pause().await;
         if let Ok(state) = page.evaluate(&script).await {
             if let Some(error) = state["error"].as_str().filter(|error| !error.is_empty()) {
-                bail!("PyPI refused the pending publisher: {error}");
+                bail!(
+                    "PyPI refused the {}publisher: {error}",
+                    if pending { "pending " } else { "" }
+                );
             }
             if state["confirmed"] == true {
                 return Ok(());
             }
         }
         if Instant::now() >= deadline {
-            bail!("timed out verifying the PyPI pending publisher; release not started");
+            bail!(
+                "timed out verifying the PyPI {}publisher; release not started",
+                if pending { "pending " } else { "" }
+            );
         }
         tokio::time::sleep(interval).await;
     }

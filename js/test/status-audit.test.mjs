@@ -685,12 +685,34 @@ for (const attached of [false, true]) {
   test(`npm navigation reuses a passive ${attached ? "attached" : "fresh"} browser without focus`, async (t) => {
     const profile = await temporary(t);
     const events = [];
+    const pages = [];
+    const context = {
+      pages: () => pages,
+      newCDPSession: async (tab) => ({
+        detach: async () => {},
+        send: async (method, params) => {
+          if (method === "Target.getTargetInfo") {
+            return { targetInfo: { targetId: tab.id } };
+          }
+          assert.equal(method, "Target.createTarget");
+          assert.equal(params.background, true);
+          events.push(params.url);
+          pages.push({ ...page, id: "owned", url: () => params.url });
+          return { targetId: "owned" };
+        },
+      }),
+    };
     const page = {
+      id: "source",
       url: () => "https://www.npmjs.com/",
-      context: () => ({ pages: () => [page] }),
+      context: () => context,
       bringToFront: () => events.push("focus"),
       goto: async (url) => events.push(url),
+      async close() {
+        events.push(["close", this.id]);
+      },
     };
+    pages.push(page);
     const session = new SetupSession(
       { registry: "npm", package: npm },
       {
@@ -726,6 +748,7 @@ for (const attached of [false, true]) {
     } finally {
       session.unregisterCleanup?.();
       await session.automation?.close();
+      assert.deepEqual(events.at(-1), ["close", attached ? "owned" : "source"]);
     }
   });
 }
@@ -768,6 +791,19 @@ test("an attachment timeout closes only the returned target ID and startup reaps
   context.pages = () => [source, { id, close: async () => closed.push(id) }];
   await reapTargets(context, profile);
   assert.deepEqual(closed, [id, id]);
+  await writeFile(
+    path.join(profile, `.prm-target-2147483647-${id}`),
+    `${id}\nhttps://www.npmjs.com`,
+  );
+  context.pages = () => [
+    source,
+    {
+      id,
+      url: () => "https://github.com/",
+      close: () => assert.fail("repurposed tab"),
+    },
+  ];
+  await reapTargets(context, profile);
 });
 
 test("direct registry setup leaves unrelated tabs untouched", async (t) => {

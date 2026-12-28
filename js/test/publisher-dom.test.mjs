@@ -12,10 +12,17 @@ import {
 import { signInStrategyScript } from "../src/sign-in-strategy.mjs";
 
 // setContent alone keeps about:blank, which the sign-in flow closes.
-async function openFixture(page) {
-  const url = "https://pypi.example/fixture";
-  await page.route(url, (route) =>
-    route.fulfill({ contentType: "text/html", body: "<main></main>" }),
+async function openFixture(page, pending = true) {
+  const url = pending
+    ? "https://pypi.org/manage/account/publishing/"
+    : "https://pypi.org/manage/project/prm-example/settings/publishing/";
+  await page.route(url, async (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: route.request().isNavigationRequest()
+        ? "<main></main>"
+        : await page.content(),
+    }),
   );
   await page.goto(url);
 }
@@ -30,12 +37,14 @@ test(
   },
   async () => {
     const browser = await chromium.launch({
-      channel: "chrome",
+      ...(process.env.PRM_TEST_CHROME
+        ? { executablePath: process.env.PRM_TEST_CHROME }
+        : { channel: "chrome" }),
       headless: true,
     });
     try {
       const page = await browser.newPage();
-      await openFixture(page);
+      await openFixture(page, false);
       const html = (
         await readFile(
           new URL("../../experiments/issue-54/publisher.html", import.meta.url),
@@ -77,6 +86,34 @@ test(
         "GitHub",
       );
       assert.ok(!session.conditions.has("trust-missing"));
+      const isPending = (await page.locator("#project_name").count()) > 0;
+      const check = async (fields) =>
+        (
+          await page.evaluate(
+            publisherConfirmationScript({ ...config, ...fields }, isPending),
+          )
+        ).confirmed;
+      assert.equal(await check({ environment: "production" }), false);
+      await page
+        .locator("#publishers small b")
+        .last()
+        .evaluate((b) => {
+          b.nextSibling.textContent = "production";
+        });
+      assert.equal(await check({ environment: "" }), false);
+      assert.equal(
+        await check({ environment: "release.yml", workflow: "production" }),
+        false,
+      );
+      assert.equal(await check({ environment: "production" }), true);
+      await page
+        .locator("#publishers small b")
+        .last()
+        .evaluate((b) => {
+          b.nextSibling.textContent = "(Any)";
+        });
+      await session.prefill();
+      assert.equal(await page.locator("#publishers tr").count(), 1);
     } finally {
       await browser.close();
     }
@@ -93,7 +130,9 @@ test(
   },
   async () => {
     const browser = await chromium.launch({
-      channel: "chrome",
+      ...(process.env.PRM_TEST_CHROME
+        ? { executablePath: process.env.PRM_TEST_CHROME }
+        : { channel: "chrome" }),
       headless: true,
     });
     try {
@@ -134,6 +173,34 @@ test(
       assert.equal(await page.locator("#google_project").inputValue(), "");
       assert.equal(await page.locator("#publishers tr").count(), 1);
       assert.ok(!session.conditions.has("trust-missing"));
+      const isPending = (await page.locator("#project_name").count()) > 0;
+      const check = async (fields) =>
+        (
+          await page.evaluate(
+            publisherConfirmationScript({ ...config, ...fields }, isPending),
+          )
+        ).confirmed;
+      assert.equal(await check({ environment: "production" }), false);
+      await page
+        .locator("#publishers small b")
+        .last()
+        .evaluate((b) => {
+          b.nextSibling.textContent = "production";
+        });
+      assert.equal(await check({ environment: "" }), false);
+      assert.equal(
+        await check({ environment: "release.yml", workflow: "production" }),
+        false,
+      );
+      assert.equal(await check({ environment: "production" }), true);
+      await page
+        .locator("#publishers small b")
+        .last()
+        .evaluate((b) => {
+          b.nextSibling.textContent = "(Any)";
+        });
+      await session.prefill();
+      assert.equal(await page.locator("#publishers tr").count(), 1);
       assert.equal(
         (
           await page.evaluate(
@@ -171,7 +238,9 @@ test(
   },
   async () => {
     const browser = await chromium.launch({
-      channel: "chrome",
+      ...(process.env.PRM_TEST_CHROME
+        ? { executablePath: process.env.PRM_TEST_CHROME }
+        : { channel: "chrome" }),
       headless: true,
     });
     const form = (withValues) => `<!doctype html>
@@ -250,7 +319,9 @@ test(
   },
   async () => {
     const browser = await chromium.launch({
-      channel: "chrome",
+      ...(process.env.PRM_TEST_CHROME
+        ? { executablePath: process.env.PRM_TEST_CHROME }
+        : { channel: "chrome" }),
       headless: true,
     });
     try {
@@ -307,7 +378,9 @@ test(
   },
   async () => {
     const browser = await chromium.launch({
-      channel: "chrome",
+      ...(process.env.PRM_TEST_CHROME
+        ? { executablePath: process.env.PRM_TEST_CHROME }
+        : { channel: "chrome" }),
       headless: true,
     });
     try {
@@ -347,6 +420,63 @@ test(
       await prepareLoginDevice(page, { state });
       assert.equal(state.confirmed, true);
       assert.equal(confirmation.isClosed(), true);
+    } finally {
+      await browser.close();
+    }
+  },
+);
+
+test(
+  "PyPI recognizes only visible authenticator controls and errors without reading the code (#259)",
+  {
+    skip:
+      process.env.PRM_BROWSER_SMOKE !== "1" &&
+      "set PRM_BROWSER_SMOKE=1 with Chrome installed",
+    timeout: 30_000,
+  },
+  async () => {
+    const browser = await chromium.launch({
+      ...(process.env.PRM_TEST_CHROME
+        ? { executablePath: process.env.PRM_TEST_CHROME }
+        : { channel: "chrome" }),
+      headless: true,
+    });
+    try {
+      const page = await browser.newPage();
+      const probe = await readFile(
+        new URL("../src/authenticator-dom.js", import.meta.url),
+        "utf8",
+      );
+      const url = "https://pypi.org/account/two-factor/";
+      await page.route(url, (route) =>
+        route.fulfill({
+          contentType: "text/html",
+          body: '<form><a href="/help/">Lost security key?</a><input name="totp_value" style="visibility:hidden"><button>Verify</button><div class="form-errors"></div></form>',
+        }),
+      );
+      await page.goto(url);
+      await page.locator("input").evaluate((field) => {
+        Object.defineProperty(field, "value", {
+          get() {
+            throw Error("unexpected code access");
+          },
+        });
+      });
+      assert.equal(await page.evaluate(probe), null);
+      await page.locator("input").evaluate((field) => {
+        field.style.visibility = "visible";
+      });
+      const status = await page.evaluate(probe);
+      assert.equal(status.rejected, false);
+      assert.equal(status.viewport, true);
+      await page.locator(".form-errors").evaluate((div) => {
+        div.textContent = "Try again";
+      });
+      assert.equal((await page.evaluate(probe)).rejected, true);
+      await page.locator("button").evaluate((button) => {
+        button.disabled = true;
+      });
+      assert.equal(await page.evaluate(probe), null);
     } finally {
       await browser.close();
     }

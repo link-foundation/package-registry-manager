@@ -5,9 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use anyhow::{bail, Result};
-use browser_commander::{
-    browser_sources, find_browser_source, resolve_browser_roots, BrowserSource, Environment,
-};
+use browser_commander::{browser_sources, find_browser_source, BrowserSource, Environment};
 
 static NAMES: LazyLock<HashMap<&'static str, String>> = LazyLock::new(|| {
     browser_sources()
@@ -103,10 +101,7 @@ pub fn installed_browsers_with(
         .filter(|source| {
             executable_candidates(source, platform, home, environment)
                 .into_iter()
-                .chain(
-                    resolve_browser_roots(&source.id, platform, home, environment)
-                        .unwrap_or_default(),
-                )
+                .filter(|candidate| !candidate.ends_with("safaridriver"))
                 .any(|candidate| exists(&candidate))
         })
         .map(|source| source.id.as_str())

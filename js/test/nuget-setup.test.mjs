@@ -244,16 +244,36 @@ for (const renamed of [false, true]) {
           }),
         },
       };
+      const transitions = renamed
+        ? [
+            { username: null },
+            new Error("Execution context was destroyed"),
+            { mfa: true },
+            { rejected: true, error: "Sign-in rejected" },
+            { username: null },
+          ]
+        : [];
       const page = {
-        goto: async () => {
+        goto: async (url) => {
+          assert.equal(url, "https://www.nuget.org/account/TrustedPublishing");
           reloads++;
         },
-        evaluate: (script) => vm.runInNewContext(script, context),
+        evaluate: async (script) => {
+          if (!script.includes("function nugetPage")) {
+            return null;
+          }
+          const state = transitions.shift();
+          if (state instanceof Error) {
+            throw state;
+          }
+          return state ?? vm.runInNewContext(script, context);
+        },
       };
       const session = {
         options: {
           repository,
           pollIntervalMs: 1,
+          waitTimeoutMs: 3000,
           yes: true,
           github: {
             rest: { request: async () => ({ id: 34, owner: { id: 12 } }) },
@@ -308,7 +328,8 @@ for (const renamed of [false, true]) {
         assert.equal(session.nugetEvidence.policy.verified, true);
         assert.equal(current.PendingWorkflowFile, "publish-csharp.yml");
         assert.equal(current.UnlistScopeChecked, false);
-        assert.ok(reloads >= 2);
+        assert.equal(reloads, renamed ? 3 : 2);
+        assert.equal(transitions.length, 0);
         await configureNuget(session);
         assert.equal(creations, renamed ? 0 : 1);
         assert.equal(edits, renamed ? 1 : 0);

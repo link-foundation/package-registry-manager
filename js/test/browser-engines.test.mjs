@@ -121,7 +121,7 @@ test("BiDi launcher fills pages, imports sign-in cookies and clears only registr
     );
     assert.equal(deleted.length, 1);
     assert.equal(deleted[0][1].filter.domain, ".npmjs.com");
-    assert.ok(calls.some(([method]) => method === "maximize"));
+    assert.ok(!calls.some(([method]) => method === "maximize"));
     assert.ok(
       calls.some(
         ([method, value]) => method === "evaluate" && value === script,
@@ -192,7 +192,7 @@ test("CDP uses the public close function and keeps page context cookie cleanup",
   }
 });
 
-test("CDP reuses a working npm tab and closes duplicate npm tabs", async () => {
+test("CDP preserves unrelated tabs and pending approvals on Central attach", async () => {
   const profile = await mkdtemp(path.join(os.tmpdir(), "prm-reuse-"));
   const calls = [];
   const tab = (url) => ({
@@ -205,12 +205,19 @@ test("CDP reuses a working npm tab and closes duplicate npm tabs", async () => {
     context: () => ({ pages: () => pages }),
   });
   const npm = "https://www.npmjs.com/auth/cli/old";
-  const [foreground, working] = [tab("https://example.com"), tab(npm)];
+  const [foreground, working] = [
+    tab("https://central.sonatype.com/"),
+    tab(npm),
+  ];
   const pages = [foreground, working, tab(npm)];
   const endpoint = "ws://127.0.0.1:51068/devtools/browser/test";
   try {
     const page = await connectAutomation(
-      { browser: parseBrowserOptions(), profile },
+      {
+        browser: parseBrowserOptions(),
+        profile,
+        domains: ["central.sonatype.com"],
+      },
       {
         runningEndpoint: async () => endpoint,
         connectBrowser: async (options) => {
@@ -223,14 +230,9 @@ test("CDP reuses a working npm tab and closes duplicate npm tabs", async () => {
         launchRealBrowser: async () => assert.fail("browser already running"),
       },
     );
-    await page.goto("https://www.npmjs.com/auth/cli/fresh");
+    assert.equal(page.url(), "https://central.sonatype.com/");
     await page.close();
-    assert.deepEqual(calls, [
-      ["close", "https://example.com"],
-      ["close", npm],
-      ["navigate", npm, "https://www.npmjs.com/auth/cli/fresh"],
-      ["detach"],
-    ]);
+    assert.deepEqual(calls, [["detach"]]);
   } finally {
     await rm(profile, { recursive: true, force: true });
   }

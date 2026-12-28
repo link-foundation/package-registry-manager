@@ -36,8 +36,17 @@ export const TOKEN_PROVIDERS = Object.freeze({
 
 /** Fill only credential name, publishing scope, repository and expiry. Never widen scope. */
 export function tokenFormScript(provider, name, expiresAt) {
+  // Keep field text out of the generated script, including when a provider wraps it.
+  const values = JSON.stringify({
+    name,
+    scope: provider.scope,
+    expires: expiresAt.slice(0, 10),
+  });
+  const points = Array.from(values, (character) =>
+    character.codePointAt(0),
+  ).join(",");
   return `(() => {
-    const values = ${JSON.stringify({ name, scope: provider.scope, expires: expiresAt.slice(0, 10) })};
+    const values = JSON.parse(String.fromCodePoint(${points}));
     const fields = { name: ['input[name="name"]', 'input[name="description"]', 'input[name="tokenName"]'], scope: ['select[name="scope"]', 'select[name="permissions"]'], expires: ['input[type="date"]', 'input[name="expires_at"]'] };
     const filled = [];
     for (const [key, selectors] of Object.entries(fields)) {

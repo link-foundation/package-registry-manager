@@ -228,13 +228,41 @@ fn background_target(url: &str) -> CreateTargetParams {
 
 pub(super) const DEFAULT_START: &str = "chrome://version/";
 
+fn npm_approval(url: &str) -> bool {
+    Url::parse(url).is_ok_and(|u| {
+        matches!(u.host_str(), Some("npmjs.com" | "www.npmjs.com"))
+            && (u.path().starts_with("/auth/")
+                || u.path() == "/login"
+                || u.path().starts_with("/login/"))
+    })
+}
+
 fn matches_start(url: &str, start: &str) -> bool {
     if start == DEFAULT_START {
         // A connection without a registry should resume the running page.
-        url != "about:blank"
+        !url.is_empty() && !url.starts_with("about:blank")
     } else {
         same_origin(url, start)
     }
+}
+
+pub(super) fn registry_location(current: &str, start: &str) -> bool {
+    current.is_empty()
+        || current.starts_with("chrome-error:")
+        || same_origin(current, start)
+        || (same_origin(start, "https://www.nuget.org")
+            && [
+                "https://login.live.com",
+                "https://login.microsoft.com",
+                "https://login.microsoftonline.com",
+            ]
+            .iter()
+            .any(|allowed| same_origin(current, allowed)))
+        || (same_origin(start, "https://central.sonatype.com")
+            && same_origin(current, "https://identity.sonatype.com"))
+        || (same_origin(current, "https://github.com")
+            && !same_origin(start, "https://www.npmjs.com")
+            && !same_origin(start, "https://npmjs.com"))
 }
 
 fn same_origin(url: &str, start: &str) -> bool {
@@ -256,7 +284,12 @@ impl AttachedBrowser {
         let record = self.record(&id);
         let attached = async {
             let mut file = std::fs::File::create_new(&record)?;
-            file.write_all(id.inner().as_bytes())?;
+            write!(
+                file,
+                "{}\n{}",
+                id.inner(),
+                Url::parse(start)?.origin().ascii_serialization()
+            )?;
             loop {
                 match self.browser.get_page(id.clone()).await {
                     Ok(page) => return Ok::<_, anyhow::Error>(page),
@@ -286,8 +319,24 @@ impl AttachedBrowser {
             .join(format!(".prm-target-{}-{}", std::process::id(), id.inner()))
     }
 
+    pub(super) async fn close_approvals(&mut self) {
+        let pending = std::mem::take(&mut self.owned);
+        let (approvals, other) = pending.into_iter().partition(|(url, _)| npm_approval(url));
+        self.owned = approvals;
+        self.close_owned().await;
+        self.owned = other;
+    }
+
     pub(super) async fn close_owned(&mut self) {
-        for (_, id) in std::mem::take(&mut self.owned) {
+        for (start, id) in std::mem::take(&mut self.owned) {
+            if let Ok(page) = self.browser.get_page(id.clone()).await {
+                if let Ok(Some(current)) = page.url().await {
+                    if !registry_location(&current, &start) {
+                        let _ = std::fs::remove_file(self.record(&id));
+                        continue;
+                    }
+                }
+            }
             if self
                 .browser
                 .execute(CloseTargetParams::new(id.clone()))
@@ -312,8 +361,16 @@ impl AttachedBrowser {
             if pid.parse::<u32>().is_err()
                 || id.len() != 32
                 || !id.bytes().all(|b| b.is_ascii_hexdigit())
-                || !std::fs::read_to_string(entry.path()).is_ok_and(|s| s == id)
             {
+                continue;
+            }
+            let Ok(record) = std::fs::read_to_string(entry.path()) else {
+                continue;
+            };
+            let Some((stored, origin)) = record.split_once('\n') else {
+                continue;
+            };
+            if stored != id {
                 continue;
             }
             let dead = if cfg!(windows) {
@@ -327,12 +384,23 @@ impl AttachedBrowser {
                     .output()
                     .is_ok_and(|output| output.status.code() == Some(1))
             };
-            if dead
-                && self
-                    .browser
-                    .execute(CloseTargetParams::new(TargetId::new(id)))
-                    .await
-                    .is_ok()
+            if !dead {
+                continue;
+            }
+            if let Ok(page) = self.browser.get_page(TargetId::new(id)).await {
+                let Ok(Some(current)) = page.url().await else {
+                    continue;
+                };
+                if !registry_location(&current, origin) {
+                    let _ = std::fs::remove_file(entry.path());
+                    continue;
+                }
+            }
+            if self
+                .browser
+                .execute(CloseTargetParams::new(TargetId::new(id)))
+                .await
+                .is_ok()
             {
                 let _ = std::fs::remove_file(entry.path());
             }
@@ -350,14 +418,17 @@ impl AttachedBrowser {
             if same_origin(url, start) {
                 if let Ok(page) = self.browser.get_page(id.clone()).await {
                     let current = page.url().await?.unwrap_or_default();
+                    if !registry_location(&current, start) {
+                        continue;
+                    }
                     self.page = page;
-                    return Ok((!refresh && current == start) || !same_origin(&current, start));
+                    return Ok(!refresh && (current == start || !same_origin(&current, start)));
                 }
             }
         }
         for page in self.browser.pages().await? {
             let current = page.url().await.ok().flatten().unwrap_or_default();
-            if same_origin(&current, start) {
+            if same_origin(&current, start) && !npm_approval(&current) && !npm_approval(start) {
                 self.page = page;
                 return Ok(!refresh && current == start);
             }
@@ -401,10 +472,9 @@ pub(super) async fn clean_launched(
     let selected = page.target_id().await?;
     if let Some(selected) = selected {
         let tabs = page_tabs(&client, port).await?;
-        if tabs
-            .iter()
-            .any(|tab| tab.id == selected && tab.url == "about:blank")
-        {
+        if tabs.iter().any(|tab| {
+            tab.id == selected && (tab.url.is_empty() || tab.url.starts_with("about:blank"))
+        }) {
             page.goto(start).await?;
         }
     }
@@ -542,8 +612,21 @@ mod tests {
     fn generic_reconnect_keeps_the_running_page() {
         let page = "data:text/html,<main>approval smoke</main>";
         assert!(matches_start(page, DEFAULT_START));
-        assert!(!matches_start("about:blank", DEFAULT_START));
+        for url in ["", "about:blank", "about:blank#prm-old"] {
+            assert!(!matches_start(url, DEFAULT_START));
+        }
         assert!(!matches_start(page, "https://crates.io/"));
+    }
+
+    #[test]
+    fn private_targets_preserve_repurposed_tabs() {
+        let start = "https://www.npmjs.com/auth/cli/example";
+        assert!(super::registry_location(
+            "https://www.npmjs.com/login",
+            start
+        ));
+        assert!(!super::registry_location("https://github.com/", start));
+        assert!(!super::registry_location("http://example.org/", start));
     }
 
     #[test]

@@ -23,7 +23,7 @@ export function signInOriginGuard(registry, route) {
     ...signInDomains(registry, route),
     ...identityProviderDomains(registry),
   ];
-  return `location.protocol==="https:" && ${JSON.stringify(domains)}.some(d=>location.hostname===d||location.hostname.endsWith("."+d))`;
+  return `location.protocol==="https:" && !location.port && ${JSON.stringify(domains)}.some(d=>location.hostname===d||(!d.startsWith("login.")&&location.hostname.endsWith("."+d)))`;
 }
 export function signInStrategyScript({
   github = true,
@@ -110,7 +110,10 @@ export async function activateSignInStrategy(
     state.strategy = undefined;
   }
   const strategy =
-    snapshot.passkey && !snapshot.unavailable && !state.clickFailed
+    snapshot.passkey &&
+    !state.skipPasskey &&
+    !snapshot.unavailable &&
+    !state.clickFailed
       ? "passkey"
       : microsoft && snapshot.microsoft
         ? "microsoft"

@@ -67,15 +67,9 @@ export async function connectWebDriverAutomation(
     userDataDir: profile,
     headless,
     bidi: true,
+    restoreTabs: true,
     verbose,
   });
-  if (!headless) {
-    await connection.driver
-      ?.manage()
-      .window()
-      .maximize()
-      .catch(() => {});
-  }
   try {
     await connection.page.bidiCommand("storage.getCookies", {});
     if (browser.import && !IMPORT_CHOICES.includes(browser.import.browser)) {

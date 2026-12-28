@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -58,10 +58,8 @@ export function selectAccount(
     return candidates[0];
   }
   const dir = join(
-    homedir(),
-    ".local",
-    "state",
-    "package-registry-manager",
+    process.env.PRM_STATE_DIR ||
+      join(homedir(), ".local", "state", "package-registry-manager"),
     "choices",
   );
   const binding = hash([
@@ -81,41 +79,63 @@ export function selectAccount(
       );
     }
   }
-  if (!failed && ref && /^[a-f0-9-]{36}$/.test(ref)) {
-    try {
-      const record = JSON.parse(readFileSync(join(dir, ref), "utf8"));
-      if (
-        record.binding === binding &&
-        record.expires > Date.now() &&
-        distinct.has(record.id)
-      ) {
-        return distinct.get(record.id);
-      }
-    } catch {
-      /* Missing or locked checkpoints require a fresh choice. */
+  let choices;
+  try {
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const stat = lstatSync(dir);
+    if (
+      !stat.isDirectory() ||
+      (process.platform !== "win32" &&
+        ((stat.mode & 0o777) !== 0o700 || stat.uid !== process.getuid()))
+    ) {
+      throw new Error("unsafe state");
     }
+    if (!failed && ref && /^[a-f0-9-]{36}$/.test(ref)) {
+      try {
+        const record = JSON.parse(readFileSync(join(dir, ref), "utf8"));
+        if (
+          record.binding === binding &&
+          record.expires > Date.now() &&
+          distinct.has(record.id)
+        ) {
+          return distinct.get(record.id);
+        }
+      } catch {
+        /* Missing or locked checkpoints require a fresh choice. */
+      }
+    }
+    choices = Array.from(distinct, ([id, c], i) => {
+      const reference = randomUUID();
+      writeFileSync(
+        join(dir, reference),
+        JSON.stringify({ binding, id, expires: Date.now() + 300000 }),
+        { mode: 0o600, flag: "wx" },
+      );
+      const mask = (s) =>
+        s ? `${String(s).slice(0, 1)}***${String(s).slice(-1)}` : "unknown";
+      return {
+        number: i + 1,
+        registry,
+        account: mask(c.login),
+        method: kind === "github" ? "gh" : (c.method ?? "browser session"),
+        provider: kind === "github" ? "github.com" : (c.provider ?? registry),
+        browser: c.browser,
+        profile: mask(c.profile),
+        reference,
+      };
+    });
+  } catch {
+    const reason =
+      "Secure account storage unavailable. Set PRM_STATE_DIR to a private writable directory and retry.";
+    throw Object.assign(new Error(reason), {
+      selection: {
+        status: "selection_required",
+        error: "storage_unavailable",
+        reason,
+        choices: [],
+      },
+    });
   }
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const choices = Array.from(distinct, ([id, c], i) => {
-    const reference = randomUUID();
-    writeFileSync(
-      join(dir, reference),
-      JSON.stringify({ binding, id, expires: Date.now() + 300000 }),
-      { mode: 0o600, flag: "wx" },
-    );
-    const mask = (s) =>
-      s ? `${String(s).slice(0, 1)}***${String(s).slice(-1)}` : "unknown";
-    return {
-      number: i + 1,
-      registry,
-      account: mask(c.login),
-      method: kind === "github" ? "gh" : (c.method ?? "browser session"),
-      provider: kind === "github" ? "github.com" : (c.provider ?? registry),
-      browser: c.browser,
-      profile: mask(c.profile),
-      reference,
-    };
-  });
   const result = {
     status: "selection_required",
     reason: failed

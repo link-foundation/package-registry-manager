@@ -271,6 +271,7 @@ pub async fn execute_plans_with_output(
     let mut browser_headless = false;
     let mut crates_verified = false;
     let mut secrets = std::collections::BTreeMap::new();
+    let mut central_pairs = std::collections::BTreeMap::new();
     let mut sessions = Vec::new();
     let mut outcomes = Vec::new();
     let mut failure = None;
@@ -340,6 +341,7 @@ pub async fn execute_plans_with_output(
         }
         let mut session = Session::new(plan, options);
         session.secret_list = secrets.remove(options.repository);
+        session.central_pairs = central_pairs;
         session.toggle("crates-verified", crates_verified && browser.is_some());
         session.browser = browser.take();
         session.browser_headless = browser_headless;
@@ -351,6 +353,7 @@ pub async fn execute_plans_with_output(
         if let Some(list) = session.secret_list.take() {
             secrets.insert(options.repository.to_owned(), list);
         }
+        central_pairs = std::mem::take(&mut session.central_pairs);
         crates_verified = session.holds("crates-verified");
         browser = session.browser.take();
         browser_headless = session.browser_headless;

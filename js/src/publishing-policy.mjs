@@ -36,6 +36,8 @@ export const AUTH_FAILURE_PATTERNS = Object.freeze({
   "maven-central": [
     "401.*Unauthorized",
     "403.*Forbidden",
+    "Invalid request[.] Status: 401 Response body:",
+    "Upload failed[\\s\\S]{0,4096}Invalid token",
     "Invalid user token",
   ],
   "vscode-marketplace": ["Invalid.*(?:PAT|token)", "TF400813", "VSCE_PAT"],

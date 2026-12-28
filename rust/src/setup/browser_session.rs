@@ -16,24 +16,67 @@ impl Session<'_> {
         message: &str,
         route: Option<&str>,
     ) -> Result<serde_json::Value> {
+        self.observe_page(script, ready, message, route, false)
+            .await
+    }
+
+    pub(super) async fn observe_page(
+        &mut self,
+        script: &str,
+        ready: impl Fn(&serde_json::Value) -> bool,
+        message: &str,
+        route: Option<&str>,
+        alternate: bool,
+    ) -> Result<serde_json::Value> {
         let mut lock = crate::session_lock::ConsoleLock::default();
         let mut login = crate::sign_in_strategy::SignIn::new(
             self.options.verbose,
             &self.options.browser_options.channel,
         );
+        login.skip_passkey = alternate;
         let registry = self.plan.registry;
         let interval = self.options.poll_interval;
         let mut deadline = tokio::time::Instant::now() + self.options.wait_timeout;
         let verbose = self.options.verbose;
         let page = self.automated().await?;
         let mut focused = false;
+        let mut mfa = false;
+        let mut persistence = false;
         loop {
             let paused = lock.wait(page.focus()).await;
             deadline += paused;
             login.pause(paused);
-            let state = page.evaluate(script).await?;
+            let state = match page.evaluate(script).await {
+                Ok(value) => value,
+                Err(error) => {
+                    let message = error.to_string().to_ascii_lowercase();
+                    if ![
+                        "execution context was destroyed",
+                        "cannot find context with specified id",
+                        "frame was detached",
+                    ]
+                    .iter()
+                    .any(|marker| message.contains(marker))
+                    {
+                        return Err(error);
+                    }
+                    if tokio::time::Instant::now() >= deadline {
+                        bail!("Browser navigation remains unverified");
+                    }
+                    tokio::time::sleep(interval).await;
+                    continue;
+                }
+            };
+            if state["persistence"] == true && !persistence {
+                persistence = true;
+                eprintln!("Choose No to avoid extending Microsoft sign-in.");
+            }
+            if state["mfa"] == true && !mfa {
+                mfa = true;
+                eprintln!("Complete verification in the browser. Do not send codes to the CLI.");
+            }
             if ready(&state) {
-                if verbose && route.is_some() {
+                if verbose && route.is_some() && state["error"].is_null() {
                     eprintln!(
                         "{}",
                         serde_json::json!({"native_sign_in":{"state":"signed-in"}})
@@ -51,7 +94,9 @@ impl Session<'_> {
                 }
                 focused = true;
             }
-            if let Some(route) = route {
+            if let Some(route) =
+                route.filter(|_| state["mfa"] != true && state["persistence"] != true)
+            {
                 login.advance(page, registry, route).await;
                 if login.cancelled {
                     bail!("Sign-in cancelled");

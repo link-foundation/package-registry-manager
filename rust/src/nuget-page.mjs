@@ -1,11 +1,97 @@
-/* global document */
+/* global document,Event */
 /** Runs in the official NuGet Gallery page; never reads API keys or cookies. */
-export default function nugetPage(expected, create = false) {
+export default function nugetPage(
+  expected,
+  create = false,
+  selectedAccount = "",
+) {
   if (
     globalThis.location &&
     globalThis.location.origin !== "https://www.nuget.org"
   ) {
-    return { username: null, ready: false, policies: [] };
+    const pending = { username: null, ready: false, policies: [] };
+    if (
+      ![
+        "https://login.microsoft.com",
+        "https://login.microsoftonline.com",
+        "https://login.live.com",
+      ].includes(globalThis.location.origin)
+    ) {
+      return pending;
+    }
+    const status =
+      globalThis.performance?.getEntriesByType?.("navigation")[0]
+        ?.responseStatus;
+    const message = document.body?.innerText ?? "";
+    if (status === 429 || /too many requests|try again later/i.test(message)) {
+      return {
+        ...pending,
+        error: "Sign-in throttled. Wait before trying again.",
+      };
+    }
+    if (
+      status === 400 &&
+      document.readyState === "complete" &&
+      !document.querySelector("form,[role=alert]") &&
+      /different device or (?:authentication|sign.in) method/i.test(message)
+    ) {
+      return {
+        ...pending,
+        error: "Sign-in rejected. Choose a different authentication method.",
+        rejected: true,
+      };
+    }
+    if (
+      /approve sign.in request|verify your identity|enter (?:the )?code/i.test(
+        message,
+      )
+    ) {
+      return { ...pending, mfa: true };
+    }
+    if (/stay signed in/i.test(message)) {
+      return { ...pending, persistence: true };
+    }
+    if (selectedAccount && !create && status === 200) {
+      const tiles = [
+        ...document.querySelectorAll(
+          "[data-test-id=accountTile], [role=option]",
+        ),
+      ].filter(
+        (tile) =>
+          tile.getClientRects().length &&
+          tile.innerText
+            .split(/\s+/)
+            .some(
+              (word) => word.toLowerCase() === selectedAccount.toLowerCase(),
+            ),
+      );
+      if (tiles.length === 1 && !tiles[0].hasAttribute("data-prm-selected")) {
+        tiles[0].setAttribute("data-prm-selected", "1");
+        tiles[0].click();
+      } else if (!tiles.length) {
+        const input = document.querySelector("input[name=loginfmt]");
+        const next = document.querySelector(
+          "input[type=submit],button[type=submit]",
+        );
+        if (
+          input?.getClientRects().length &&
+          !input.value &&
+          next?.getClientRects().length &&
+          !next.disabled &&
+          /^next$/i.test(next.innerText || next.value) &&
+          !document.querySelector(
+            'input[type=password],input[autocomplete="one-time-code"]',
+          ) &&
+          !input.hasAttribute("data-prm-selected")
+        ) {
+          input.setAttribute("data-prm-selected", "1");
+          input.value = selectedAccount;
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+          next.click();
+        }
+      }
+    }
+    return pending;
   }
   const username =
     document.querySelector("#account-dropdown b span")?.textContent.trim() ??

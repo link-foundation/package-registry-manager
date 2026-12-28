@@ -414,3 +414,18 @@ for (const target of ["cpp", "csharp"]) {
     );
   });
 }
+
+test("npm dispatch explicitly opts into publishing only when the selected release requires it", async () => {
+  const io = mock();
+  io.document.on.workflow_dispatch.inputs = {
+    publish: { type: "boolean", default: false },
+  };
+  io.document.jobs.release.if =
+    "!cancelled() && github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.publish) && needs.preflight.result == 'success'";
+  assert.deepEqual(
+    releaseJobs(io.document, "main", "workflow_dispatch", options),
+    [],
+  );
+  assert.equal(await triggerRelease(options, io), 11);
+  assert.deepEqual(io.writes[0].body.inputs, { publish: true });
+});

@@ -71,6 +71,7 @@ export async function branchAudit({
   slug,
   branch,
   root,
+  pages,
   selected = [],
   failed = [],
   send,
@@ -241,7 +242,22 @@ export async function branchAudit({
         .map((run) => run.id);
     }
     for (const id of new Set(failed.filter(Number.isSafeInteger))) {
-      const jobs = await get(`${base}/actions/runs/${id}/jobs?per_page=100`);
+      const collect = pages ?? (await import("./github-pages.mjs")).githubPages;
+      const read = async (path) => {
+        const { status, body } = await send(path);
+        if (status !== 200) {
+          throw new Error(String(status));
+        }
+        return body;
+      };
+      const list = async (path, key) =>
+        collect(read, path, key).catch(() => {
+          unavailable.push(path);
+          return null;
+        });
+      const jobs = {
+        jobs: await list(`${base}/actions/runs/${id}/jobs`, "jobs"),
+      };
       for (const job of jobs?.jobs ?? []) {
         if (
           job.conclusion !== "failure" ||
@@ -256,7 +272,7 @@ export async function branchAudit({
         }
         const check = job.check_run_url?.match(/check-runs\/(\d+)$/)?.[1];
         const notes = check
-          ? await get(`${base}/check-runs/${check}/annotations?per_page=100`)
+          ? await list(`${base}/check-runs/${check}/annotations`, null)
           : null;
         annotations.push({
           job: job.name,

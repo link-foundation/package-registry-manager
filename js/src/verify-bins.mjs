@@ -1,10 +1,9 @@
 import { realpath, readFile } from "node:fs/promises";
 import path from "node:path";
-import { stdout } from "node:process";
-import { exec } from "./exec.mjs";
+import { spawnSync } from "node:child_process";
 import { binEntries, readManifest } from "./pack-review.mjs";
 
-/** Smoke-test every executable from the installed tarball. */
+/** Statically check each executable from the installed tarball. */
 export async function verifyBins(cwd, destination, name, verbose) {
   const source = await readManifest(path.join(cwd, "package.json"));
   const prefix = path.join(destination, "install");
@@ -13,6 +12,7 @@ export async function verifyBins(cwd, destination, name, verbose) {
   const packed = await readManifest(path.join(root, "package.json"));
   if (
     packed.name !== name ||
+    source.name !== name ||
     packed.version !== source.version ||
     !packed.version
   ) {
@@ -44,53 +44,31 @@ export async function verifyBins(cwd, destination, name, verbose) {
     ) {
       throw new Error(`Incorrect installed bin link for ${name}`);
     }
-    // Windows links bins as .cmd shims, which cannot run without a shell.
-    const command =
-      process.platform === "win32"
-        ? { program: "node", args: [path.join(root, file), "--version"] }
-        : {
-            program: path.join(prefix, "node_modules", ".bin", name),
-            args: ["--version"],
-          };
     if (verbose) {
-      console.error(
-        `+ (cd ${prefix} && ${[command.program, ...command.args].join(" ")})`,
-      );
+      console.error(`Checking installed bin ${name}`);
     }
-    const run = () =>
-      exec(command.program, command.args, {
-        cwd: prefix,
-        capture: true,
-        mirror: verbose,
-        stdin: "ignore",
-      });
-    let result = await run();
-    if (
-      result.code !== 0 &&
-      /(?:unexpected|unknown|unsupported|unrecognized|invalid) (?:argument|option|flag)[^\n]*--version/i.test(
-        `${result.stdout}\n${result.stderr}`,
-      )
-    ) {
-      command.args[command.args.length - 1] = "--help";
-      result = await run();
+    const result = spawnSync(
+      process.execPath,
+      [
+        "--experimental-import-meta-resolve",
+        "--input-type=module",
+        "--eval",
+        await readFile(new URL("./bin-check.mjs", import.meta.url), "utf8"),
+        "--",
+        target,
+        name,
+        file,
+        packed.name,
+        prefix,
+      ],
+      {
+        encoding: "utf8",
+        env: { PRM_REVIEWED_BIN_SMOKE: process.env.PRM_REVIEWED_BIN_SMOKE },
+      },
+    );
+    if (result.status !== 0) {
+      throw new Error(result.stderr || "Bin check failed");
     }
-    if (result.code !== 0) {
-      if (!verbose) {
-        stdout.write(String(result.stdout ?? ""));
-        process.stderr.write(String(result.stderr ?? ""));
-      }
-      throw new Error(
-        `bin ${name} (${file}) exited with status ${result.code} when run with ${command.args.at(-1)} from the installed tarball`,
-      );
-    }
-    // A bin whose entry point never runs exits 0 without output.
-    const output =
-      String(result.stdout ?? "").trim() || String(result.stderr ?? "").trim();
-    if (!output) {
-      throw new Error(
-        `bin ${name} (${file}) printed nothing when run with ${command.args.at(-1)} from the installed tarball; make sure it runs when started through the node_modules/.bin symlink`,
-      );
-    }
-    console.log(`  ${name} ${command.args.at(-1)}: ${output.split("\n")[0]}`);
+    console.log(result.stdout.trimEnd());
   }
 }

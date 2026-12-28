@@ -56,6 +56,13 @@ export function publishingPolicy(contents, registry, grantOverride, native) {
     // '' is falsy in GitHub expressions, so the flag never selects OIDC.
     return token ? "token-only" : "authentication-unverified";
   }
+  if (
+    registry === "pypi" &&
+    oidc &&
+    /password:\s*["']?\$\{\{\s*secrets\.\w+\s*\}\}/.test(text)
+  ) {
+    return "token-if-nonempty-otherwise-oidc";
+  }
   if (grant && token && facts.gate && facts.shellFallback) {
     return "variable-gated-oidc-with-token-fallback";
   }

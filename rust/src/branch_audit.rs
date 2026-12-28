@@ -13,12 +13,13 @@ use tokio::{
 };
 
 const ENGINE: &str = concat!(
+    include_str!("github-pages.mjs"),
     include_str!("branch-audit.mjs"),
     r"
 import {createInterface} from 'node:readline';
 const lines=createInterface({input:process.stdin})[Symbol.asyncIterator]();
 const read=async()=>JSON.parse((await lines.next()).value);
-const result=await branchAudit({...await read(),send:async(endpoint,query)=>{
+const result=await branchAudit({pages:githubPages,...await read(),send:async(endpoint,query)=>{
  console.log(JSON.stringify({endpoint,query}));
  return read();
 }});

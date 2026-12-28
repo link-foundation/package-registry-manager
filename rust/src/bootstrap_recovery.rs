@@ -26,11 +26,19 @@ pub fn publication_lines(source: &str, names: &[String]) -> Vec<(String, String)
 /// Extract all exact missing names from the npm owner-setup diagnostic.
 #[must_use]
 pub fn bootstrap_names(log: &str) -> Vec<String> {
+    bootstrap_for(log, None)
+}
+/// Bind first-publish diagnostics to the selected package and workflow.
+#[must_use]
+pub fn bootstrap_for(log: &str, expected: Option<(&str, &str)>) -> Vec<String> {
     let diagnostic =
         Regex::new(r"(?i)npm owner setup required for ([^:\n]+):|npm has no package (\S+) yet\b")
             .expect("regex");
     let valid = Regex::new(r"^(?:@[a-z0-9._-]+/)?[a-z0-9][a-z0-9._-]*$").expect("regex");
     let mut names = Vec::new();
+    for m in Regex::new(r"Publish ((?:@[a-z0-9._-]+/)?[a-z0-9][a-z0-9._-]*) manually once, then configure npm trusted publishing for ([\w.-]+\.ya?ml)\b").expect("regex").captures_iter(log){
+        if expected.is_none_or(|(name,file)|name==&m[1]&&file==&m[2])&&!names.iter().any(|n|n==&m[1]){names.push(m[1].to_owned());}
+    }
     for capture in diagnostic.captures_iter(log) {
         for name in capture
             .get(1)
@@ -81,5 +89,17 @@ mod tests {
         );
         assert_eq!(versions["root"], "2.0.0");
         assert_eq!(versions["@org/alias"], "2.0.1");
+    }
+}
+
+#[cfg(test)]
+mod first_publication {
+    #[test]
+    fn diagnostic_requires_both_identifiers() {
+        let log = "Publish git-hosting-sync manually once, then configure npm trusted publishing for test.yml";
+        let names = |name, workflow| super::bootstrap_for(log, Some((name, workflow)));
+        assert_eq!(names("git-hosting-sync", "test.yml"), ["git-hosting-sync"]);
+        assert_eq!(names("git-hosting-sync", "other.yml"), Vec::<String>::new());
+        assert_eq!(names("other", "test.yml"), Vec::<String>::new());
     }
 }

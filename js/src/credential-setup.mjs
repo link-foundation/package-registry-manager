@@ -1,3 +1,4 @@
+import providerOutcome from "./provider-outcome.js";
 import { waitForCompletion } from "./browser-completion.mjs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -22,6 +23,8 @@ import {
   revokeDockerHubTokens,
 } from "./docker-hub-token.mjs";
 
+const atProvider = (url, script) =>
+  `(${providerOutcome})(${JSON.stringify(url)},()=>${script})`;
 /** Provision only when GitHub CI reports a missing or broken credential. */
 export async function setupCredential(session) {
   const { plan, options } = session;
@@ -193,19 +196,43 @@ export async function setupCredential(session) {
         return credential;
       }
       await page.evaluate(
-        tokenFormScript(
-          provider,
-          name,
-          new Date(Date.now() + days * 86_400_000).toISOString(),
+        atProvider(
+          provider.url,
+          tokenFormScript(
+            provider,
+            name,
+            new Date(Date.now() + days * 86_400_000).toISOString(),
+          ),
         ),
       );
       await session.submitPrefilledSignIn?.({ formGraceMs: 5_000 });
-      return waitForCompletion(
-        session,
-        () => page.evaluate(READ_TOKEN),
-        (token) => token?.value,
-        `Review scope (${provider.scope}) and expiry, then create the token in this browser. Never paste credentials.`,
-      );
+      const read = atProvider(provider.url, READ_TOKEN);
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const result = await waitForCompletion(
+          session,
+          () => page.evaluate(read),
+          (token) =>
+            token?.value ||
+            token?.rejected ||
+            token?.cancelled ||
+            token?.throttled,
+          `Review scope (${provider.scope}) and expiry, then create the token in this browser. Never paste credentials.`,
+        );
+        if (result.value) {
+          return result;
+        }
+        if (result.cancelled || result.throttled) {
+          throw new Error("Sign-in cancelled or throttled. No retry.");
+        }
+        if (!attempt) {
+          options.signal?.throwIfAborted();
+          console.error(
+            "Sign-in rejected. Checking the registry once. Choose a different method if prompted.",
+          );
+          await page.goto(provider.url, { refresh: true });
+        }
+      }
+      throw new Error("Provider rejected sign-in. No credential was stored.");
     },
     ensure: async (credential, health) => {
       const repos = targets;

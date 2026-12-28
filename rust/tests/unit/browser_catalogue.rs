@@ -143,13 +143,13 @@ fn discovers_executables_and_profile_roots_on_each_platform() {
             ]
             .contains(&candidate)
         }),
-        ["vivaldi", "yandex"]
+        ["yandex"]
     );
     assert_eq!(
         installed_browsers_with("macos", "/users/test", &HashMap::new(), |candidate| {
             candidate == Path::new("/users/test/Library/Containers/com.apple.Safari/Data/Library")
         }),
-        ["safari"]
+        Vec::<&str>::new()
     );
     assert_eq!(
         installed_browsers_with(
@@ -158,7 +158,7 @@ fn discovers_executables_and_profile_roots_on_each_platform() {
             &HashMap::from([("APPDATA".to_owned(), r"D:\Roaming".to_owned()),]),
             |candidate| { candidate == Path::new(r"D:\Roaming\Opera Software\Opera GX Stable") }
         ),
-        ["opera-gx"]
+        Vec::<&str>::new()
     );
     assert_eq!(
         installed_browsers_with("linux", "/users/test", &environment, |_| false),
