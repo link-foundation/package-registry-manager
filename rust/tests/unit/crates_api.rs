@@ -20,7 +20,8 @@ use package_registry_manager::flows::{crates_flow, FlowContext};
 use package_registry_manager::model::TrustedPublisherPrefill;
 use package_registry_manager::registry_state::Endpoints;
 use package_registry_manager::sign_in_import::{
-    choose_sign_in_source, find_sign_in_sources, sign_in_domains, CookieStores, SignInSource,
+    choose_sign_in_source, default_profiles, find_sign_in_sources, sign_in_domains, CookieStores,
+    SignInSource,
 };
 use package_registry_manager::tokens::TokenState;
 use package_registry_manager::Registry;
@@ -474,6 +475,10 @@ fn offers_only_the_registry_sign_in_cookies_the_default_browser_first() {
     );
     assert_eq!(sign_in_domains(Registry::Npm), ["npmjs.com"]);
     assert_eq!(sign_in_domains(Registry::PyPi), ["pypi.org", "github.com"]);
+    let profiles = default_profiles(&FakeStores, Some("chrome"), &["crates.io"]).unwrap();
+    assert_eq!(profiles.len(), 1);
+    assert_eq!(profiles[0].profile.as_deref(), Some("Default"));
+    assert!(default_profiles(&FakeStores, None, &["crates.io"]).is_err());
     let sources = find_sign_in_sources(
         &FakeStores,
         &["crates.io", "github.com"],

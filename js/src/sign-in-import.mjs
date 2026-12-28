@@ -414,7 +414,7 @@ export async function chooseSignInSource(
 
 /**
  * Resolves `--browser-import default|auto` to an installed source browser:
- * the system default browser, or for `auto` the first browser with a
+ * the system default browser, or for `auto` a selected browser with a
  * sign-in for `domains`. Throws when `default` names a browser Browser
  * Commander cannot identify.
  */
@@ -427,7 +427,15 @@ export async function resolveImportChoice(choice, domains, options = {}) {
           `${importSources().join(", ")})`,
       );
     }
-    return { browser: preferred, profile: null };
+    const list = options.listProfiles ?? commander.listBrowserProfiles;
+    const profiles = await list({ browser: preferred });
+    return (
+      selectAccount(
+        profiles.map(({ name }) => ({ browser: preferred, profile: name })),
+        domains.join(","),
+        "profile",
+      ) ?? null
+    );
   }
   const discovery = {
     ...options,
@@ -506,15 +514,16 @@ export async function offerSignInImport(session, domains, verifySession) {
     defaultSource: preferred,
   });
   const attempt = async (candidates) => {
-    const selected = choice
-      ? selectAccount(candidates, domains.join(","), "profile")
-      : await chooseSignInSource(
-          candidates,
-          domains,
-          (message) => session.prompt(message),
-          Boolean(choice),
-          session.options.log ?? console.log,
-        );
+    const selected =
+      choice || process.env.PRM_SIGN_IN_CHOICE
+        ? selectAccount(candidates, domains.join(","), "profile")
+        : await chooseSignInSource(
+            candidates,
+            domains,
+            (message) => session.prompt(message),
+            Boolean(choice),
+            session.options.log ?? console.log,
+          );
     if (!selected) {
       if (candidates.length) {
         throw new Error(
@@ -526,6 +535,14 @@ export async function offerSignInImport(session, domains, verifySession) {
       return false;
     }
     const source = selected;
+    const failed = () =>
+      selectAccount(
+        candidates,
+        domains.join(","),
+        "profile",
+        undefined,
+        source,
+      );
     if (browser.keepOpen || session.automation?.reused) {
       const { imported } = await importSignInCookies(
         session.automation,
@@ -535,12 +552,9 @@ export async function offerSignInImport(session, domains, verifySession) {
       if (imported && (!verifySession || (await verifySession()))) {
         return true;
       }
-      throw new Error(
-        "Selected session could not be verified. Choose another source explicitly.",
-      );
+      return failed();
     }
-    // Browser Commander #189: password import replaces Login Data. Never import
-    // into a successful or caller-selected target; each attempt gets a fresh one.
+    // Isolate attempts so a previous profile cannot supply another account.
     const profile = await mkdtemp(path.join(os.tmpdir(), "prm-signin-"));
     (session.importProfiles ??= []).push(profile);
     session.options.browserProfile = profile;
@@ -553,14 +567,10 @@ export async function offerSignInImport(session, domains, verifySession) {
         },
       });
     } catch {
-      throw new Error(
-        "Selected browser profile unavailable. Choose another source explicitly.",
-      );
+      return failed();
     }
     if (verifySession && !(await verifySession())) {
-      throw new Error(
-        "Selected session could not be verified. Choose another source explicitly.",
-      );
+      return failed();
     }
     return true;
   };

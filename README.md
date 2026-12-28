@@ -1049,7 +1049,9 @@ with `PRM_GITHUB_CHOICE=<reference>` for GitHub or
 if both choices are needed. Cancel by stopping. Neither `--yes` nor
 `--browser-import auto` selects among accounts. References expire in five
 minutes and are bound to the command, repository and available choices.
-Unlock unavailable providers before repeating discovery.
+Browser profile references also depend on the selected GitHub actor.
+If a selected session fails verification, choose explicitly from any remaining
+profiles. Unlock unavailable providers before repeating discovery.
 
 An explicit GitHub token already selects an actor. Otherwise PRM verifies the
 chosen actor through gh for this process without switching the global account.

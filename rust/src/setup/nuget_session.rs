@@ -106,14 +106,13 @@ impl Session<'_> {
         let account = expected["username"].as_str().unwrap_or_default();
         if snapshot["username"].is_null() && self.options.browser_options.import.is_some() {
             let domains = self.domains.clone();
-            if self.offer_sign_in_import(&domains).await? {
+            if let Some(attempt) = self.offer_sign_in_import(&domains).await? {
                 snapshot = self.inspect_nuget(&expected, true).await?;
-                if !suggest
-                    && !snapshot["username"]
-                        .as_str()
-                        .is_some_and(|v| v.eq_ignore_ascii_case(account))
+                if !snapshot["username"]
+                    .as_str()
+                    .is_some_and(|v| !v.is_empty() && (suggest || v.eq_ignore_ascii_case(account)))
                 {
-                    bail!("Selected NuGet session could not be verified. Choose another source explicitly.");
+                    return Err(attempt.failure(&domains));
                 }
             }
         }

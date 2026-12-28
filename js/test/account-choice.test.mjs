@@ -129,6 +129,9 @@ test("different credentials for one identity require a scoped, expiring choice",
   assert.equal(choose([second, first]), second);
   assert.throws(() => choose([first]), /selection_required/);
   assert.throws(() => choose([second, first], "npm"), /selection_required/);
+  process.env.PRM_SELECTED_GITHUB_ACTOR = "different";
+  assert.throws(() => choose([second, first]), /selection_required/);
+  delete process.env.PRM_SELECTED_GITHUB_ACTOR;
   t.mock.method(Date, "now", () => Number.MAX_SAFE_INTEGER);
   assert.throws(() => choose([second, first]), /selection_required/);
 });

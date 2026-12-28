@@ -271,6 +271,27 @@ pub fn default_sources(preferred: Option<&str>, domains: &[&str]) -> Vec<SignInS
         .collect()
 }
 
+/// Enumerate only profile metadata before choosing a default-browser import.
+pub fn default_profiles(
+    stores: &impl CookieStores,
+    preferred: Option<&str>,
+    domains: &[&str],
+) -> Result<Vec<SignInSource>> {
+    let browser = preferred.ok_or_else(|| anyhow::anyhow!(default_unreadable()))?;
+    let profiles = stores
+        .profiles(browser)
+        .map_err(|_| anyhow::anyhow!(default_unreadable()))?;
+    Ok(profiles
+        .into_iter()
+        .map(|profile| SignInSource {
+            browser: browser.to_owned(),
+            profile: Some(profile.name),
+            label: source_name(browser).to_owned(),
+            domains: domains.iter().map(|domain| (*domain).to_owned()).collect(),
+        })
+        .collect())
+}
+
 /// Asks once which installed browser's sign-in to import, the default browser
 /// first; `auto` takes it without asking. Returns the chosen source, if any.
 pub fn choose_sign_in_source(
@@ -357,19 +378,57 @@ impl std::fmt::Display for SelectionRequired {
 }
 impl std::error::Error for SelectionRequired {}
 
+pub(crate) struct ProfileAttempt {
+    pub source: crate::browser_options::ImportSource,
+    candidates: Vec<SignInSource>,
+}
+
+impl ProfileAttempt {
+    pub const fn named(source: crate::browser_options::ImportSource) -> Self {
+        Self {
+            source,
+            candidates: Vec::new(),
+        }
+    }
+
+    pub fn failure(&self, domains: &[&str]) -> anyhow::Error {
+        if self.candidates.len() > 1 {
+            if let Err(error) = profile_index(&self.candidates, domains, true) {
+                return error;
+            }
+        }
+        anyhow::anyhow!("Selected session could not be verified. Choose another source explicitly.")
+    }
+}
+
 pub(crate) fn select_profile(
     mut sources: Vec<SignInSource>,
     domains: &[&str],
-) -> Result<Option<SignInSource>> {
-    if sources.len() < 2 && std::env::var_os("PRM_SIGN_IN_CHOICE").is_none() {
-        return Ok(sources.pop());
+) -> Result<Option<ProfileAttempt>> {
+    if sources.len() > 1 || std::env::var_os("PRM_SIGN_IN_CHOICE").is_some() {
+        let index = profile_index(&sources, domains, false)?;
+        // Keep the selected profile first for failure reporting only.
+        sources.swap(0, index);
     }
+    let Some(selected) = sources.first() else {
+        return Ok(None);
+    };
+    Ok(Some(ProfileAttempt {
+        source: crate::browser_options::ImportSource {
+            browser: selected.browser.clone(),
+            profile: selected.profile.clone(),
+        },
+        candidates: sources,
+    }))
+}
+
+fn profile_index(sources: &[SignInSource], domains: &[&str], failed: bool) -> Result<usize> {
     let script = concat!(
         include_str!("account-choice.mjs"),
         r"
-const [raw,registry,...args]=process.argv.slice(1);
-const sources=JSON.parse(raw);
-try { console.log(sources.indexOf(selectAccount(sources,registry,'profile',args))); }
+const [failed,registry,...args]=process.argv.slice(1);
+const sources=JSON.parse(process.env.PRM_CHOICE_PROFILES);
+try { console.log(sources.indexOf(selectAccount(sources,registry,'profile',args,failed==='true'?sources[0]:undefined))); }
 catch(error){
  if(!error.selection)throw error;
  console.log(JSON.stringify(error.selection));
@@ -382,12 +441,13 @@ catch(error){
         .map(|source| serde_json::json!({"browser":source.browser,"profile":source.profile}))
         .collect();
     let result = std::process::Command::new("node")
+        .env("PRM_CHOICE_PROFILES", serde_json::to_string(&profiles)?)
         .args([
             "--input-type=module",
             "-e",
             script,
             "--",
-            &serde_json::to_string(&profiles)?,
+            &failed.to_string(),
             &domains.join(","),
         ])
         .args(std::env::args_os().skip(1))
@@ -399,5 +459,5 @@ catch(error){
     anyhow::ensure!(result.status.success(), "Cannot revalidate browser profile");
     let index = output.trim().parse::<usize>()?;
     anyhow::ensure!(index < sources.len(), "Browser profile missing");
-    Ok(Some(sources.swap_remove(index)))
+    Ok(index)
 }

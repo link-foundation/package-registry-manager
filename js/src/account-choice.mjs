@@ -47,16 +47,14 @@ export function selectAccount(
   registry,
   kind,
   args = process.argv.slice(2),
+  failed,
 ) {
   const env = kind === "github" ? "PRM_GITHUB_CHOICE" : "PRM_SIGN_IN_CHOICE";
   const ref = process.env[env];
-  const distinct = new Map(
-    candidates.map((c) => [
-      hash([c.browser, c.profile, c.login, c.provider, c.method, c.credential]),
-      c,
-    ]),
-  );
-  if (!ref && distinct.size < 2) {
+  const identity = (c) =>
+    hash([c.browser, c.profile, c.login, c.provider, c.method, c.credential]);
+  const distinct = new Map(candidates.map((c) => [identity(c), c]));
+  if (!failed && !ref && distinct.size < 2) {
     return candidates[0];
   }
   const dir = join(
@@ -70,9 +68,20 @@ export function selectAccount(
     kind,
     registry,
     scope(args),
+    kind === "profile" ? process.env.PRM_SELECTED_GITHUB_ACTOR : undefined,
     Array.from(distinct.keys()).sort(),
   ]);
-  if (ref && /^[a-f0-9-]{36}$/.test(ref)) {
+  // Omit the failed source from the menu only. Resume still revalidates
+  // the entire discovery set, including that source, before any import.
+  if (failed) {
+    distinct.delete(identity(failed));
+    if (!distinct.size) {
+      throw new Error(
+        "Selected session could not be verified. Choose another source explicitly.",
+      );
+    }
+  }
+  if (!failed && ref && /^[a-f0-9-]{36}$/.test(ref)) {
     try {
       const record = JSON.parse(readFileSync(join(dir, ref), "utf8"));
       if (
@@ -109,7 +118,11 @@ export function selectAccount(
   });
   const result = {
     status: "selection_required",
-    reason: ref ? "stale or unavailable" : "multiple accounts",
+    reason: failed
+      ? "Selected session could not be verified. Choose a remaining profile explicitly."
+      : ref
+        ? "stale or unavailable"
+        : "multiple accounts",
     choices,
     resume: `${env}=<reference> followed by the same command`,
   };
@@ -175,7 +188,11 @@ export function githubActor(args) {
     "--user",
     actor.login,
   ]);
-  const selected = { GH_TOKEN: token, GH_MANAGER_TOKEN: token };
+  const selected = {
+    GH_TOKEN: token,
+    GH_MANAGER_TOKEN: token,
+    PRM_SELECTED_GITHUB_ACTOR: hash(actor.login),
+  };
   if (
     !token ||
     gh(["api", "user", "--jq", ".login"], {
