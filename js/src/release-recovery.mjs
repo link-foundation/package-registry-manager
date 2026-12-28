@@ -28,6 +28,7 @@ export async function recoverRelease(plan, options, version, authorize) {
       name: item.name,
       jobs: item.workflow_jobs ?? [],
       publisherId: publisher?.id,
+      nugetReady: options.nugetReady,
     },
     {
       request: rest.request,
@@ -62,7 +63,7 @@ export async function recoverRelease(plan, options, version, authorize) {
     },
   );
   console.log(
-    `  ${version ? `Verified ${item.name}@${version} in` : "Following"} https://github.com/${slug}/actions/runs/${id}`,
+    `  ${version && item.registry !== "nuget" ? `Verified ${item.name}@${version} in` : "Following"} https://github.com/${slug}/actions/runs/${id}`,
   );
   return id;
 }
@@ -115,7 +116,7 @@ export function planRecovery(plan, version, authorize) {
     }
   }
   if (["packagist", "nuget"].includes(plan.registry)) {
-    plan.package = { ...plan.package, version };
+    plan.package = { ...plan.package, version, expected_version: version };
   }
   plan.steps.splice(index < 0 ? plan.steps.length : index, 0, step);
 }

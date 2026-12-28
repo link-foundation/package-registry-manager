@@ -188,7 +188,7 @@ impl Session<'_> {
             "--value".into(),
             account.into(),
             "--repo".into(),
-            slug,
+            slug.clone(),
         ];
         if let Some(environment) = publisher.environment.as_deref() {
             args.extend(["--env".into(), environment.into()]);
@@ -203,6 +203,28 @@ impl Session<'_> {
         }
         if policy_changed || variable["changed"] == true {
             self.values.insert("recovery_changed".into(), "true".into());
+        }
+        if slug.eq_ignore_ascii_case("linksplatform/memory") && publisher.environment.is_none() {
+            let mut ready = true;
+            for (workflow, id) in [
+                ("csharp.yml", "Platform.Memory"),
+                ("deploy-cpp.yml", "Platform.Memory.TemplateLibrary"),
+            ] {
+                let mut check = expected.clone();
+                check["workflow"] = json!(workflow);
+                check["package_ids"] = json!([id]);
+                let evidence = crate::nuget_policy::state(
+                    snapshot["policies"]
+                        .as_array()
+                        .context("Missing policies")?,
+                    &check,
+                    account,
+                )?;
+                ready &= evidence["ready_for_publish"] == true;
+            }
+            if ready {
+                self.values.insert("memory_ready".into(), "true".into());
+            }
         }
         self.conditions.remove("trust-missing");
         self.values.insert(

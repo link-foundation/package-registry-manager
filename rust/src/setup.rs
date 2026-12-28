@@ -295,6 +295,7 @@ impl<'a> Session<'a> {
                 self.plan,
                 step,
                 self.options,
+                self.values.contains_key("memory_ready"),
             ))
             .await?;
             self.values.insert("run_id".into(), id.to_string());

@@ -175,6 +175,21 @@ export async function configureNuget(session) {
   ) {
     throw new Error("effective NUGET_USER readback did not verify the profile");
   }
+  if (scope.repo.toLowerCase() === "linksplatform/memory") {
+    session.options.nugetReady =
+      !expected.environment &&
+      [
+        ["csharp.yml", "Platform.Memory"],
+        ["deploy-cpp.yml", "Platform.Memory.TemplateLibrary"],
+      ].every(
+        ([workflow, id]) =>
+          nugetPolicyState(
+            snapshot.policies,
+            { ...expected, workflow, package_ids: [id] },
+            snapshot.username,
+          ).ready_for_publish,
+      );
+  }
   session.nugetEvidence = {
     policy: state,
     variable,

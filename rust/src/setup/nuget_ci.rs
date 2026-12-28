@@ -30,18 +30,7 @@ pub fn required_jobs(package: &crate::model::Package) -> Vec<String> {
 /// and unchanged-component jobs legitimately skip on a push to main.
 #[must_use]
 pub fn unmet_jobs(jobs: &[Value], required: &[String]) -> Vec<Value> {
-    let matches = |job: &Value, name: &str| {
-        let actual = job["name"].as_str().unwrap_or_default();
-        actual.eq_ignore_ascii_case(name)
-            || actual.split(" / ").any(|segment| {
-                segment
-                    .split(" (")
-                    .next()
-                    .unwrap_or_default()
-                    .trim()
-                    .eq_ignore_ascii_case(name)
-            })
-    };
+    let matches = matches_job;
     let mut unmet: Vec<_> = jobs
         .iter()
         .filter(|job| {
@@ -131,7 +120,9 @@ impl Session<'_> {
         let runs = crate::release_runs::eligible_release_runs(runs, branch);
         let current = runs.iter().find(|run| run["headSha"] == sha);
         let failed = runs.iter().find(|run| run["conclusion"] == "failure");
-        let id = if let Some(failed) = failed.filter(|_| {
+        let id = if let Some(run) = self.values.get("run_id") {
+            Some(run.clone())
+        } else if let Some(failed) = failed.filter(|_| {
             self.values.contains_key("verified_recovery_change")
                 && current.is_none_or(|run| run["conclusion"] != "success")
         }) {
@@ -174,7 +165,7 @@ impl Session<'_> {
                 vec![serde_json::json!({"kind":"setting","changed":true,"verified":true})];
             let mut request = serde_json::json!({"repo":slug,"workflow":workflow,"runId":failed["databaseId"],"jobIds":causal,"timeout":self.options.wait_timeout.as_millis()});
             if failed["headSha"] != sha {
-                let current = current.context("NuGet code repair has no run at current main; merge the reviewed workflow and follow its push run")?;
+                let current = current.context("No current run. Verify both saved-release policies and use setup --execute --recover-release VERSION for the selected workflow.")?;
                 changes.push(serde_json::json!({"kind":"workflow","changed":true,"verified":true}));
                 request["revision"] = serde_json::json!({"ref":branch,"sha":sha});
                 request["newRunId"] = current["databaseId"].clone();
@@ -242,11 +233,28 @@ impl Session<'_> {
             tokio::time::sleep(self.options.poll_interval).await;
         };
         let jobs = run["jobs"].as_array().context("CI jobs are unavailable")?;
+        let mut required = required_jobs(&self.plan.package);
+        if !self.plan.package.workflow_jobs.is_empty() && !workflow.contains(['/', '\\']) {
+            let file = self
+                .options
+                .repository
+                .join(".github/workflows")
+                .join(workflow);
+            let doc: Value = serde_saphyr::from_str(&std::fs::read_to_string(file)?)?;
+            for key in required
+                .iter_mut()
+                .take(self.plan.package.workflow_jobs.len())
+            {
+                if let Some(label) = doc["jobs"][key.as_str()]["name"].as_str() {
+                    label.clone_into(key);
+                }
+            }
+        }
         if run["headSha"] != sha
             || run["status"] != "completed"
             || run["conclusion"] != "success"
             || jobs.is_empty()
-            || !unmet_jobs(jobs, &required_jobs(&self.plan.package)).is_empty()
+            || !unmet_jobs(jobs, &required).is_empty()
         {
             bail!(
                 "NuGet current-main pipeline has incomplete gates: {}",
@@ -256,10 +264,14 @@ impl Session<'_> {
         let mut methods = Vec::new();
         let pkg = &self.plan.package;
         let expected = pkg.version.as_deref();
-        for job in jobs
-            .iter()
-            .filter(|job| job["conclusion"] == "success" && relevant_job(job, false))
-        {
+        for job in jobs.iter().filter(|job| {
+            job["conclusion"] == "success"
+                && if required.is_empty() {
+                    relevant_job(job, false)
+                } else {
+                    required.iter().any(|key| matches_job(job, key))
+                }
+        }) {
             let source = self
                 .release_query(&[
                     "run",
@@ -276,7 +288,7 @@ impl Session<'_> {
                 let log = source.to_lowercase();
                 let marker =
                     format!("pushing {}.{version}.nupkg to 'https://", pkg.name).to_lowercase();
-                if log.contains("nuget/login@")
+                if log.contains("run nuget/login@")
                     && log.contains("dotnet nuget push")
                     && log
                         .lines()
@@ -398,10 +410,23 @@ impl Session<'_> {
         }
         println!(
             "{}",
-            serde_json::json!({"status":"verified","url":run["url"],"ci":{"run_id":id,"attempt":run["attempt"],"sha":sha,"jobs":jobs,"authentication":methods},"public_version":version,"consumer":"passed"})
+            serde_json::json!({"status":"verified","url":run["url"],"ci":{"run_id":id,"attempt":run["attempt"],"sha":sha,"jobs":jobs,"authentication":methods},"public_version":version,"consumer":if self.plan.package.manifest.to_lowercase().ends_with(".nuspec"){"native-archive-verified"}else{"passed"}})
         );
         self.values
             .insert("nuget_release_verified".into(), "true".into());
         Ok(())
     }
+}
+
+fn matches_job(job: &Value, name: &str) -> bool {
+    let actual = job["name"].as_str().unwrap_or_default();
+    actual.eq_ignore_ascii_case(name)
+        || actual.split(" / ").any(|segment| {
+            segment
+                .split(" (")
+                .next()
+                .unwrap_or_default()
+                .trim()
+                .eq_ignore_ascii_case(name)
+        })
 }

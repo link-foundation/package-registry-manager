@@ -193,6 +193,75 @@ function requireEvidence(ok, message) {
   }
 }
 
+// Memory's release.py retries the latest first-parent release for the target.
+// A workflow_dispatch can otherwise publish newly queued fragments.
+async function savedRelease(options, document, branch, parent, api) {
+  const { slug, workflow, name, version, nugetReady } = options;
+  if (
+    options.registry !== "nuget" ||
+    slug.toLowerCase() !== "linksplatform/memory"
+  ) {
+    return null;
+  }
+  const cpp = workflow === "deploy-cpp.yml";
+  const target = cpp ? "cpp" : "csharp";
+  const prepare = document.jobs?.["prepare-release"];
+  const publish = document.jobs?.["publish-nuget"];
+  const dispatch = document.on?.workflow_dispatch;
+  const inputs = dispatch?.inputs ?? {};
+  requireEvidence(
+    nugetReady === true,
+    "Verify both Memory NuGet policies and effective NUGET_USER before saved-release recovery.",
+  );
+  requireEvidence(
+    branch === "main" &&
+      (cpp || workflow === "csharp.yml") &&
+      name === (cpp ? "Platform.Memory.TemplateLibrary" : "Platform.Memory") &&
+      /^\d+\.\d+\.\d+$/.test(version) &&
+      dispatch !== undefined &&
+      Object.keys(inputs).length === (cpp ? 1 : 0) &&
+      (!cpp || inputs.publish?.type === "boolean") &&
+      prepare?.with?.target === target &&
+      prepare.permissions?.["id-token"] === "write" &&
+      [
+        "./.github/workflows/prepare-release.yml",
+        "$/.github/workflows/prepare-release.yml",
+      ].includes(prepare.uses) &&
+      publish?.steps?.some(
+        (s) =>
+          [
+            "./.github/actions/publish-nuget",
+            "$/.github/actions/publish-nuget",
+          ].includes(s.uses) &&
+          s.with?.["nuget-user"] === "${{ vars.NUGET_USER }}",
+      ),
+    "Saved release workflow, package or dispatch inputs do not match the reviewed target.",
+  );
+  const commits = await api(`/commits?sha=${parent}&per_page=100`);
+  let sha = parent;
+  const prefix = `Memory-Release: ${target}/`;
+  for (let depth = 0; sha && depth < 100; depth++) {
+    const commit = commits.find((c) => c.sha === sha);
+    if (!commit) {
+      break;
+    }
+    const marker = commit.commit.message
+      .split("\n")
+      .find((line) => line.startsWith(prefix));
+    if (marker) {
+      requireEvidence(
+        marker === prefix + version,
+        "Latest saved release differs from the requested version.",
+      );
+      return cpp ? { inputs: { publish: true } } : {};
+    }
+    sha = commit.parents?.[0]?.sha;
+  }
+  throw new Error(
+    "Cannot establish the saved release on the current first-parent history.",
+  );
+}
+
 export async function triggerRelease(options, io) {
   const { slug, workflow, version, authorize, registry, name } = options;
   const { request, parse, probe, sleep } = io;
@@ -217,7 +286,10 @@ export async function triggerRelease(options, io) {
     Buffer.from(source.content, "base64").toString("utf8"),
   );
   let event = "workflow_dispatch";
-  let jobs = releaseJobs(document, branch, event, options);
+  const saved = await savedRelease(options, document, branch, parent, api);
+  let jobs = saved
+    ? ["publish-nuget"]
+    : releaseJobs(document, branch, event, options);
   if (!jobs.length) {
     event = "push";
     jobs = releaseJobs(document, branch, event, options);
@@ -297,6 +369,7 @@ export async function triggerRelease(options, io) {
     await guard();
     const response = await api(`${workflowPath}/dispatches`, "POST", {
       ref: branch,
+      ...saved,
       return_run_details: true,
     });
     id = response?.workflow_run_id;
@@ -328,7 +401,7 @@ export async function triggerRelease(options, io) {
         run.path === file,
       "Run does not match the trigger, workflow or head.",
     );
-    if (!version) {
+    if (!version || saved) {
       return id;
     }
     if (run.status !== "completed") {

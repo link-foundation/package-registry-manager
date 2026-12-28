@@ -170,3 +170,17 @@ test("reusable NuGet authentication rejection blocks retry before push", async (
   assert.equal(row.release_evidence.job_state, "failed");
   assert.match(row.action, /NUGET_USER/);
 });
+
+test("NuGet/login requires one real push to NuGet.org in the selected job", async () => {
+  const f = fixture();
+  f.session.plan.package.workflow_jobs = ["publish"];
+  f.jobs.push({ id: 32, name: "Publish docs", conclusion: "success" });
+  let suffix = "";
+  f.session.options.github.runs.jobLog = async (_, id) => {
+    assert.equal(id, 30);
+    return `Run NuGet/login@v1\nRun dotnet nuget push\nPushing A.Lib.1.0.0.nupkg to 'https://api.nuget.org/v3/index.json'\nYour package was pushed.${suffix}`;
+  };
+  await verifyNugetRelease(f.session);
+  suffix = " already exists";
+  await assert.rejects(verifyNugetRelease(f.session), /unverified/);
+});

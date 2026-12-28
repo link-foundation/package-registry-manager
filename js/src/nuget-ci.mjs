@@ -1,3 +1,6 @@
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+import { parse } from "yaml";
 import { githubServices } from "./github.mjs";
 import { repositorySlug } from "./repository-identity.mjs";
 import { AUTH_FAILURE_PATTERNS } from "./publishing-policy.mjs";
@@ -19,19 +22,7 @@ export function requiredJobs(pkg = {}) {
  * and unchanged-component jobs legitimately skip on a push to main.
  */
 export function unmetJobs(jobs, required) {
-  const matches = (job, name) =>
-    job.name
-      .split(" / ")
-      .map((segment) =>
-        segment
-          .trim()
-          .toLowerCase()
-          .replace(/ \(.*\)$/, ""),
-      )
-      .join(" / ")
-      .split(" / ")
-      .some((segment) => segment === name.toLowerCase()) ||
-    job.name.toLowerCase() === name.toLowerCase();
+  const matches = matchesJob;
   const unmet = jobs.filter(
     (job) =>
       job.conclusion !== "success" &&
@@ -86,7 +77,12 @@ export async function verifyNugetRelease(session) {
   const changes =
     session.options.recoveryChanges?.get(`${slug}:${publisher.workflow}`) ?? [];
   let result;
-  if (failed && changes.length && current?.conclusion !== "success") {
+  if (
+    !session.values?.run_id &&
+    failed &&
+    changes.length &&
+    current?.conclusion !== "success"
+  ) {
     const jobs = await github.runs.jobs(slug, failed.id);
     const causal = [];
     const auth = new RegExp(AUTH_FAILURE_PATTERNS.nuget.join("|"), "i");
@@ -109,7 +105,7 @@ export async function verifyNugetRelease(session) {
     }
     if (failed.head_sha !== revision.sha && !current) {
       throw new Error(
-        "NuGet code repair has no run at current main; merge the reviewed workflow and follow its push run",
+        "No current run. Verify both saved-release policies and use setup --execute --recover-release VERSION for the selected workflow.",
       );
     }
     result = await github.repair.verify({
@@ -141,7 +137,7 @@ export async function verifyNugetRelease(session) {
       );
     }
   }
-  const id = result?.runId ?? current?.id;
+  const id = Number(session.values?.run_id) || (result?.runId ?? current?.id);
   if (!id) {
     throw new Error(
       "NuGet current-main release has not executed; PR checks and settings readback do not verify publication",
@@ -164,22 +160,43 @@ export async function verifyNugetRelease(session) {
     );
   }
   const jobs = await github.runs.jobs(slug, id);
+  const pkg = session.plan.package;
+  let required = requiredJobs(pkg);
+  if (
+    session.options.repository &&
+    pkg.workflow_jobs?.length &&
+    /^[\w.-]+\.ya?ml$/.test(publisher.workflow)
+  ) {
+    const file = path.join(
+      session.options.repository,
+      ".github/workflows",
+      publisher.workflow,
+    );
+    const doc = parse(await readFile(file, "utf8"));
+    required = requiredJobs({
+      ...pkg,
+      workflow_job_names: pkg.workflow_jobs.map((key) => doc.jobs?.[key]?.name),
+    });
+  }
   if (
     run.head_sha !== revision.sha ||
     run.status !== "completed" ||
     run.conclusion !== "success" ||
     !jobs.length ||
-    unmetJobs(jobs, requiredJobs(session.plan.package)).length
+    unmetJobs(jobs, required).length
   ) {
     throw new Error(
       `NuGet current-main pipeline has incomplete gates: ${run.html_url}`,
     );
   }
   const methods = [];
-  const pkg = session.plan.package;
   const expected = pkg.expected_version ?? pkg.version;
   for (const job of jobs.filter(
-    (job) => job.conclusion === "success" && relevantJob(job),
+    (job) =>
+      job.conclusion === "success" &&
+      (required.length
+        ? required.some((name) => matchesJob(job, name))
+        : relevantJob(job)),
   )) {
     const source = await github.runs.jobLog(slug, job.id);
     if (typeof source !== "string") {
@@ -187,7 +204,7 @@ export async function verifyNugetRelease(session) {
     }
     if (
       expected &&
-      /NuGet\/login@/i.test(source) &&
+      /Run NuGet\/login@/i.test(source) &&
       /dotnet nuget push/i.test(source) &&
       !/already exists|Conflict|skipping duplicate|login failed/i.test(source)
     ) {
@@ -299,7 +316,23 @@ export async function verifyNugetRelease(session) {
       authentication: methods,
     },
     public_version: released.version,
-    consumer: "passed",
+    consumer: /\.nuspec$/i.test(pkg.manifest)
+      ? "native-archive-verified"
+      : "passed",
   };
   console.log(JSON.stringify(session.outcome));
 }
+
+const matchesJob = (job, name) =>
+  job.name
+    .split(" / ")
+    .map((segment) =>
+      segment
+        .trim()
+        .toLowerCase()
+        .replace(/ \(.*\)$/, ""),
+    )
+    .join(" / ")
+    .split(" / ")
+    .some((segment) => segment === name.toLowerCase()) ||
+  job.name.toLowerCase() === name.toLowerCase();
