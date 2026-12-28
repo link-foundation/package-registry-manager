@@ -30,33 +30,53 @@ pub fn required_jobs(package: &crate::model::Package) -> Vec<String> {
 /// and unchanged-component jobs legitimately skip on a push to main.
 #[must_use]
 pub fn unmet_jobs(jobs: &[Value], required: &[String]) -> Vec<Value> {
-    let is_required = |job: &Value| {
-        required.is_empty()
-            || job["name"]
-                .as_str()
-                .unwrap_or_default()
-                .split(" / ")
-                .any(|segment| required.iter().any(|name| name == segment.trim()))
-    };
-    let mut unmet: Vec<Value> = jobs
+    let matches = matches_job;
+    let mut unmet: Vec<_> = jobs
         .iter()
         .filter(|job| {
-            !(job["conclusion"] == "success" || job["conclusion"] == "skipped")
-                || (job["conclusion"] == "skipped" && is_required(job))
+            job["conclusion"] != "success"
+                && (job["conclusion"] != "skipped"
+                    || required.is_empty()
+                    || required.iter().any(|name| matches(job, name)))
         })
         .cloned()
         .collect();
-    if !required.is_empty()
-        && !jobs
-            .iter()
-            .any(|job| is_required(job) && job["conclusion"] == "success")
-    {
-        unmet.push(serde_json::json!({"name": required.join(", "), "conclusion": "missing"}));
+    let mut seen = std::collections::BTreeSet::new();
+    for name in required.iter().filter(|name| seen.insert(*name)) {
+        if !jobs.iter().any(|job| matches(job, name)) {
+            unmet.push(serde_json::json!({"name":name,"conclusion":"missing"}));
+        }
     }
     unmet
 }
 
+fn relevant_job(job: &Value, auth: bool) -> bool {
+    std::iter::once(job)
+        .chain(job["steps"].as_array().into_iter().flatten())
+        .any(|step| {
+            let name = step["name"].as_str().unwrap_or_default().to_lowercase();
+            name.split(" / ").any(|segment| {
+                segment == "publish"
+                    || segment.starts_with("publish (")
+                    || segment.contains("publish") && segment.contains("nuget")
+            }) || [
+                "publish package",
+                "pushnuget",
+                "pushtonuget",
+                "push package",
+                "nuget push",
+            ]
+            .iter()
+            .any(|s| name.contains(s))
+                || auth
+                    && ["authenticate", "api key authentication", "nuget/login"]
+                        .iter()
+                        .any(|s| name.contains(s))
+        })
+}
+
 impl Session<'_> {
+    #[allow(clippy::future_not_send)] // Refresh activation through the session-local CDP transport.
     pub(super) async fn verify_nuget_release(&mut self) -> Result<()> {
         let slug =
             repository_slug(&self.plan.repository).context("GitHub repository is missing")?;
@@ -104,7 +124,9 @@ impl Session<'_> {
         let runs = crate::release_runs::eligible_release_runs(runs, branch);
         let current = runs.iter().find(|run| run["headSha"] == sha);
         let failed = runs.iter().find(|run| run["conclusion"] == "failure");
-        let id = if let Some(failed) = failed.filter(|_| {
+        let id = if let Some(run) = self.values.get("run_id") {
+            Some(run.clone())
+        } else if let Some(failed) = failed.filter(|_| {
             self.values.contains_key("verified_recovery_change")
                 && current.is_none_or(|run| run["conclusion"] != "success")
         }) {
@@ -122,7 +144,7 @@ impl Session<'_> {
                 .as_array()
                 .context("jobs are unavailable")?
                 .iter()
-                .filter(|job| job["conclusion"] == "failure")
+                .filter(|job| job["conclusion"] == "failure" && relevant_job(job, true))
             {
                 let source = self
                     .release_query(&[
@@ -147,7 +169,7 @@ impl Session<'_> {
                 vec![serde_json::json!({"kind":"setting","changed":true,"verified":true})];
             let mut request = serde_json::json!({"repo":slug,"workflow":workflow,"runId":failed["databaseId"],"jobIds":causal,"timeout":self.options.wait_timeout.as_millis()});
             if failed["headSha"] != sha {
-                let current = current.context("NuGet code repair has no run at current main; merge the reviewed workflow and follow its push run")?;
+                let current = current.context("No current run. Verify both saved-release policies and use setup --execute --recover-release VERSION for the selected workflow.")?;
                 changes.push(serde_json::json!({"kind":"workflow","changed":true,"verified":true}));
                 request["revision"] = serde_json::json!({"ref":branch,"sha":sha});
                 request["newRunId"] = current["databaseId"].clone();
@@ -215,11 +237,20 @@ impl Session<'_> {
             tokio::time::sleep(self.options.poll_interval).await;
         };
         let jobs = run["jobs"].as_array().context("CI jobs are unavailable")?;
+        let mut required = required_jobs(&self.plan.package);
+        if !self.plan.package.workflow_jobs.is_empty() && !workflow.contains(['/', '\\']) {
+            resolve_labels(
+                self.options.repository,
+                workflow,
+                &self.plan.package,
+                &mut required,
+            )?;
+        }
         if run["headSha"] != sha
             || run["status"] != "completed"
             || run["conclusion"] != "success"
             || jobs.is_empty()
-            || !unmet_jobs(jobs, &required_jobs(&self.plan.package)).is_empty()
+            || !unmet_jobs(jobs, &required).is_empty()
         {
             bail!(
                 "NuGet current-main pipeline has incomplete gates: {}",
@@ -227,7 +258,30 @@ impl Session<'_> {
             );
         }
         let mut methods = Vec::new();
-        for job in jobs {
+        let pkg = &self.plan.package;
+        let expected = pkg.version.as_deref();
+        let publishing = if pkg.workflow_callees.is_empty() {
+            &required[..]
+        } else {
+            required.get(pkg.workflow_jobs.len()..).unwrap_or_default()
+        };
+        for job in jobs.iter().filter(|job| {
+            job["conclusion"] == "success"
+                && if required.is_empty() {
+                    relevant_job(job, false)
+                } else {
+                    let actual = job["name"].as_str().unwrap_or_default();
+                    let leaf = actual.rsplit(" / ").next().unwrap_or_default();
+                    publishing
+                        .iter()
+                        .any(|key| actual.eq_ignore_ascii_case(key) || matches_segment(leaf, key))
+                        && (pkg.workflow_jobs.is_empty()
+                            || required
+                                .iter()
+                                .take(pkg.workflow_jobs.len())
+                                .any(|key| matches_job(job, key)))
+                }
+        }) {
             let source = self
                 .release_query(&[
                     "run",
@@ -240,15 +294,45 @@ impl Session<'_> {
                     "--log",
                 ])
                 .await?;
+            if let Some(version) = expected {
+                let log = source.to_lowercase();
+                let marker =
+                    format!("pushing {}.{version}.nupkg to 'https://", pkg.name).to_lowercase();
+                if log.contains("run nuget/login@")
+                    && log.contains("dotnet nuget push")
+                    && log
+                        .lines()
+                        .filter(|s| s.contains("pushing ") && s.contains(".nupkg"))
+                        .count()
+                        == 1
+                    && log.lines().any(|s| {
+                        ["api.nuget.org/", "www.nuget.org/"]
+                            .iter()
+                            .any(|host| s.contains(&format!("{marker}{host}")))
+                    })
+                    && log.contains("your package was pushed.")
+                    && ![
+                        "already exists",
+                        "conflict",
+                        "skipping duplicate",
+                        "login failed",
+                    ]
+                    .iter()
+                    .any(|s| log.contains(s))
+                {
+                    methods.push(serde_json::json!({"job":job["name"],"evidence":{"selected_method":"trusted-publishing","package_id":pkg.name,"version":version,"publication":"accepted"}}));
+                }
+            }
             for line in source.lines() {
-                if let Some(start) = line.find("{\"selected_method\"") {
+                if let Some(start) = line.find('{') {
                     if let Ok(evidence) = serde_json::from_str::<Value>(&line[start..]) {
                         if evidence["publication"] == "accepted"
                             && evidence["package_id"].as_str().is_some_and(|name| {
                                 name.eq_ignore_ascii_case(&self.plan.package.name)
                             })
                             && evidence["version"].as_str().is_some_and(|version| {
-                                !version.is_empty()
+                                expected.is_none_or(|v| v == version)
+                                    && version.as_bytes().first().is_some_and(u8::is_ascii_digit)
                                     && version
                                         .bytes()
                                         .all(|c| c.is_ascii_alphanumeric() || b".+-".contains(&c))
@@ -259,7 +343,7 @@ impl Session<'_> {
                             )
                         {
                             methods
-                                .push(serde_json::json!({"job":job["name"],"evidence":evidence}));
+                                .push(serde_json::json!({"job":job["name"],"evidence":{"selected_method":evidence["selected_method"],"package_id":pkg.name,"version":evidence["version"],"publication":"accepted"}}));
                         }
                     }
                 }
@@ -304,7 +388,11 @@ impl Session<'_> {
                     "python3",
                     &[
                         &file.to_string_lossy(),
-                        "--verify-public",
+                        if pkg.manifest.to_lowercase().ends_with(".nuspec") {
+                            "--verify-native"
+                        } else {
+                            "--verify-public"
+                        },
                         &self.plan.package.name,
                         version,
                     ],
@@ -315,12 +403,96 @@ impl Session<'_> {
         if result.code != 0 {
             bail!("exact NuGet public download and consumer restore/build remain unverified");
         }
+        if let Some(policy) = self.values.get("temporary_nuget") {
+            let expected: Value = serde_json::from_str(policy)?;
+            let fresh = self.inspect_nuget(&expected, true).await?;
+            let activation = crate::nuget_policy::state(
+                fresh["policies"]
+                    .as_array()
+                    .context("missing policy readback")?,
+                &expected,
+                fresh["username"].as_str().unwrap_or_default(),
+            )?;
+            println!("{}", serde_json::json!({"nuget_policy":activation}));
+            if activation["verified"] != true {
+                bail!("NuGet permanent activation remains unverified after publication");
+            }
+        }
         println!(
             "{}",
-            serde_json::json!({"status":"verified","url":run["url"],"ci":{"run_id":id,"attempt":run["attempt"],"sha":sha,"jobs":jobs,"authentication":methods},"public_version":version,"consumer":"passed"})
+            serde_json::json!({"status":"verified","url":run["url"],"ci":{"run_id":id,"attempt":run["attempt"],"sha":sha,"jobs":jobs,"authentication":methods},"public_version":version,"consumer":if self.plan.package.manifest.to_lowercase().ends_with(".nuspec"){"native-archive-verified"}else{"passed"}})
         );
         self.values
             .insert("nuget_release_verified".into(), "true".into());
         Ok(())
     }
+}
+
+fn resolve_labels(
+    root: &std::path::Path,
+    workflow: &str,
+    pkg: &crate::model::Package,
+    required: &mut [String],
+) -> Result<()> {
+    let mut docs = std::collections::BTreeMap::<&str, Value>::new();
+    for (index, key) in required.iter_mut().enumerate() {
+        let file = index
+            .checked_sub(pkg.workflow_jobs.len())
+            .and_then(|i| pkg.workflow_callees.get(i))
+            .and_then(|chain| chain.rsplit(" -> ").nth(1))
+            .unwrap_or(workflow);
+        if file.contains(['/', '\\'])
+            || !matches!(
+                std::path::Path::new(file)
+                    .extension()
+                    .and_then(std::ffi::OsStr::to_str),
+                Some("yml" | "yaml")
+            )
+        {
+            bail!("Invalid publishing workflow");
+        }
+        let doc = match docs.entry(file) {
+            std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
+            std::collections::btree_map::Entry::Vacant(entry) => {
+                let path = root.join(".github/workflows").join(file);
+                entry.insert(serde_saphyr::from_str(&std::fs::read_to_string(path)?)?)
+            }
+        };
+        if let Some(label) = doc["jobs"][key.as_str()]["name"]
+            .as_str()
+            .filter(|s| !s.trim().is_empty())
+        {
+            label.clone_into(key);
+        }
+    }
+    Ok(())
+}
+
+fn matches_segment(segment: &str, name: &str) -> bool {
+    static MATRIX: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
+        Regex::new(r"\$\{\{\s*matrix\.[\w.-]+\s*\}\}").expect("matrix expression")
+    });
+    let segment = segment.trim();
+    if segment.eq_ignore_ascii_case(name)
+        || segment
+            .split(" (")
+            .next()
+            .unwrap_or_default()
+            .eq_ignore_ascii_case(name)
+    {
+        return true;
+    }
+    let parts: Vec<_> = MATRIX.split(name).map(regex::escape).collect();
+    if parts.len() < 2 || parts.iter().all(|part| part.trim().is_empty()) {
+        return false;
+    }
+    Regex::new(&format!("(?i)^{}$", parts.join(".+"))).is_ok_and(|re| re.is_match(segment))
+}
+
+fn matches_job(job: &Value, name: &str) -> bool {
+    let actual = job["name"].as_str().unwrap_or_default();
+    actual.eq_ignore_ascii_case(name)
+        || actual
+            .split(" / ")
+            .any(|segment| matches_segment(segment, name))
 }

@@ -37,7 +37,7 @@ pub enum ImportScope {
     /// Only the cookies of the registry's sign-in domains.
     #[default]
     Domains,
-    /// Internal automatic fallback: registry cookies, saved passwords and supported passkeys.
+    /// Legacy scoped import. Passwords and passkeys stay with the native provider.
     SavedLogins,
     /// The whole profile.
     Full,
@@ -190,6 +190,12 @@ pub fn parse_browser_options(args: &BrowserArgs) -> Result<BrowserOptions> {
         bail!(
             "--browser-attach extension cannot be combined with --browser-executable, --browser-pref, or --browser-restriction"
         );
+    }
+    if options.attach != Some(AttachMode::Extension)
+        && browser_commander::browser::safari::is_safari_channel(&options.channel)
+        && (options.import.is_some() || args.profile_given)
+    {
+        bail!("Safari uses an isolated automation session without profile or import options");
     }
     validate_engine_options(&options)?;
     Ok(options)

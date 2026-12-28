@@ -344,7 +344,8 @@ test("signs in with GitHub, then requires a verified email", async () => {
     page.calls.some((call) => call.click),
     "clicked Log in with GitHub",
   );
-  assert.match(text, /Signed in to crates.io as maintainer/);
+  assert.match(text, /Signed in to crates.io/);
+  assert.doesNotMatch(text, /maintainer/);
   const unverified = await captured(() =>
     signIn(stubPage({ "GET /api/v1/me": signedIn(false) })),
   );
@@ -441,7 +442,7 @@ test("offers only the registry's sign-in cookies, the default browser first", as
   const { lines } = await captured(async () => {
     assert.equal(
       await chooseSignInSource(sources, ["crates.io"], ask(""), false),
-      sources[0],
+      undefined,
     );
     assert.equal(
       await chooseSignInSource(sources, ["crates.io"], ask("2"), false),
@@ -453,13 +454,13 @@ test("offers only the registry's sign-in cookies, the default browser first", as
     );
     assert.equal(
       await chooseSignInSource(sources, ["crates.io"], ask("y"), true),
-      sources[0],
+      undefined,
     );
   });
   assert.equal(asked.length, 3, "auto does not ask");
   assert.equal(
     asked[0],
-    "Import your crates.io sign-in from Firefox into the automated profile? [Y/n/1-2] ",
+    "Import your crates.io sign-in from Firefox into the automated profile? [cancel/1-2] ",
   );
   assert.ok(lines.includes("  2. Google Chrome (crates.io)"));
   assert.ok(!lines.join("\n").includes("secret-cookie"));

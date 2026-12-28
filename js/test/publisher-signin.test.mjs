@@ -106,9 +106,9 @@ test("fills an empty form from the saved login instead of waiting for autofill",
   const filled = [];
   const page = {
     evaluate: async (script) => {
-      if (script.includes("HTMLInputElement.prototype")) {
+      if (script.includes("user.focus()")) {
         filled.push(script);
-        return "filled";
+        return "picker";
       }
       if (script.includes("your login has been confirmed")) {
         return {
@@ -127,16 +127,17 @@ test("fills an empty form from the saved login instead of waiting for autofill",
     timeoutMs: 1000,
     pollIntervalMs: 1,
     twoFactorGraceMs: 1,
-    savedLogin: { username: "konard", password: "saved-secret" },
+    savedLogin: {
+      origin: "https://pypi.org",
+      username: "konard",
+      password: "saved-secret",
+    },
     log: (message) => messages.push(message),
   });
   assert.equal(result.submitted, true);
   assert.equal(filled.length, 1);
   assert.match(filled[0], /konard/);
-  assert.match(
-    messages.join("\n"),
-    /Filled the saved sign-in from your browser/,
-  );
+  assert.doesNotMatch(filled[0], /saved-secret/);
   assert.doesNotMatch(messages.join("\n"), /saved-secret/);
 });
 

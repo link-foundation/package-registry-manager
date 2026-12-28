@@ -265,3 +265,21 @@ test("PackageVerify HTTP 400 and derived keys preserve uncertainty with redactio
     /original policy package scope is unproven/,
   );
 });
+
+test("only bound temporary policies are ready for the first publication", () => {
+  const temporary = { ...policy, activation: "temporarily-active" };
+  assert.equal(
+    nugetPolicyState([temporary], policy, "profile").ready_for_publish,
+    true,
+  );
+  for (const change of [
+    { owner_id: "" },
+    { repository_id: "99" },
+    { activation: "inactive" },
+  ]) {
+    assert.ok(
+      !nugetPolicyState([{ ...temporary, ...change }], policy, "profile")
+        .ready_for_publish,
+    );
+  }
+});

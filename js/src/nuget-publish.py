@@ -35,7 +35,7 @@ def normalized_version(version):
     return ".".join(parts) + (separator + prerelease if separator else "")
 
 
-def exact_version_exists(package_id, version):
+def exact_version_exists(package_id, version, native=False):
     version = normalized_version(version)
     url = ("https://api.nuget.org/v3-flatcontainer/"
            f"{package_id.lower()}/{version.lower()}/"
@@ -46,6 +46,10 @@ def exact_version_exists(package_id, version):
         with tempfile.TemporaryDirectory() as directory:
             file = Path(directory) / "public.nupkg"
             file.write_bytes(data)
+            if native:
+                with zipfile.ZipFile(file) as archive:
+                    if archive.testzip() or not any(re.match(r"(?:build(?:Transitive)?/native/|runtimes/[^/]+/native/|build/.*\.(?:targets|props)$)", name, re.I) and not name.endswith("/") for name in archive.namelist()):
+                        raise ValueError("missing native package assets")
             return True if identity(file) == (package_id.lower(), version) else None
     except HTTPError as error:
         return False if error.code == 404 else None
@@ -124,13 +128,16 @@ def main():
     verify_public(package_id, version)
 
 
-def verify_public(package_id, version):
+def verify_public(package_id, version, native=False):
     for attempt in range(12):
-        if exact_version_exists(package_id, version) is True:
+        if exact_version_exists(package_id, version, native) is True:
             break
         if attempt == 11:
             raise SystemExit("exact public package download is not verified")
         time.sleep(5)
+    if native:
+        print(json.dumps({"package_id": package_id, "version": version, "native_assets": "verified"}))
+        return
     with tempfile.TemporaryDirectory() as directory:
         for command in (["dotnet", "new", "classlib", "--output", directory], ["dotnet", "add", directory, "package", package_id, "--version", version, "--source", "https://api.nuget.org/v3/index.json"], ["dotnet", "build", directory, "--no-restore"]):
             subprocess.run(command, check=True)
@@ -139,7 +146,7 @@ def verify_public(package_id, version):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) == 4 and sys.argv[1] == "--verify-public":
-        verify_public(sys.argv[2], sys.argv[3])
+    if len(sys.argv) == 4 and sys.argv[1] in ("--verify-public", "--verify-native"):
+        verify_public(sys.argv[2], sys.argv[3], sys.argv[1] == "--verify-native")
     else:
         main()

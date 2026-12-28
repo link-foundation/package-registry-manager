@@ -129,3 +129,11 @@ test("warns but continues when a source browser cannot be read", async () => {
   assert.equal(warnings.length, 3);
   assert.match(warnings[0], /Full Disk Access is required/);
 });
+
+test("a domain import with no registry domains never requests full migration", async () => {
+  const { migrationFor } = await import("../src/sign-in-import.mjs");
+  assert.throws(
+    () => migrationFor({ browser: "chrome" }, "domains", []),
+    /without registry domains/,
+  );
+});

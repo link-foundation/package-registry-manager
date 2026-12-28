@@ -36,10 +36,9 @@ fn saved_login_fallback_is_scoped_to_registry_domains() {
         ..BrowserOptions::default()
     };
     let options = launch_options(&browser, Path::new("/tmp/dedicated"), false, &["pypi.org"]);
-    assert_eq!(
-        options.migrate_include.unwrap(),
-        ["cookies", "passwords", "passkeys"]
-    );
+    assert_eq!(options.migrate_include.unwrap(), ["cookies"]);
+    let empty = launch_options(&browser, Path::new("/tmp/dedicated"), false, &[]);
+    assert_eq!(empty.migrate_from, None);
     assert_eq!(options.migrate_domains, ["pypi.org"]);
 }
 

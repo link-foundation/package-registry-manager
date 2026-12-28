@@ -129,3 +129,24 @@ fn plans_the_first_publish_token_as_a_confirmed_verified_exception() {
         ]
     );
 }
+
+#[test]
+fn native_nuget_manifest_is_not_an_msbuild_project() {
+    let endpoints = Endpoints::default();
+    let context = FlowContext {
+        directory: ".",
+        slug: None,
+        workflow: Some("deploy-cpp.yml".into()),
+        environment: None,
+        verify_release: false,
+        endpoints: &endpoints,
+        trust_npm: None,
+        manual: true,
+    };
+    let mut package = crate_package(Registry::NuGet);
+    package.manifest = "cpp/Library.nuspec".into();
+    let steps = package_registry_manager::extra_flows::trusted_flow(&package, &context);
+    let command = steps[0].command.as_ref().unwrap();
+    assert_eq!(command.program, "python3");
+    assert!(command.args.iter().any(|arg| arg == "Library.nuspec"));
+}

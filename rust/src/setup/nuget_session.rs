@@ -1,8 +1,8 @@
 //! `NuGet` Gallery policy setup with an exact authenticated account and fresh readback.
-use super::{prompt, Session};
-use crate::browser_options::{ImportScope, ImportSource};
+use super::Session;
+
 use crate::github::{GhManager, GithubGateway};
-use crate::sign_in_import::{find_saved_login_sources, find_sign_in_sources, InstalledBrowsers};
+
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 
@@ -17,8 +17,11 @@ fn script(expected: &Value, create: bool) -> String {
 
 #[allow(clippy::future_not_send)]
 impl Session<'_> {
-    async fn inspect_nuget(&mut self, expected: &Value) -> Result<Value> {
-        self.visible_automated().await?.goto(URL).await?;
+    pub(super) async fn inspect_nuget(&mut self, expected: &Value, refresh: bool) -> Result<Value> {
+        self.visible_automated()
+            .await?
+            .navigate(URL, refresh)
+            .await?;
         self.wait_for_page(
             &script(expected, false),
             |s| s["ready"] == true || s["username"].is_null() || !s["error"].is_null(),
@@ -26,68 +29,6 @@ impl Session<'_> {
             None,
         )
         .await
-    }
-
-    async fn reuse_nuget_sign_in(&mut self, expected: &Value) -> Result<Value> {
-        let browser = self.options.browser_options;
-        if browser.attach.is_some()
-            || browser.import.as_ref().is_some_and(|s| {
-                !crate::sign_in_import::IMPORT_CHOICES.contains(&s.browser.as_str())
-            })
-        {
-            return self.inspect_nuget(expected).await;
-        }
-        let domains = self.domains.clone();
-        let cookies =
-            find_sign_in_sources(&InstalledBrowsers, &domains, None, self.options.verbose);
-        let mut snapshot = Value::Null;
-        for saved in [false, true] {
-            let sources = if saved {
-                find_saved_login_sources(&InstalledBrowsers, &domains, None, self.options.verbose)
-            } else {
-                cookies.clone()
-            };
-            if sources.is_empty() {
-                continue;
-            }
-            if browser.import.is_none()
-                && !super::is_yes(&prompt(&format!(
-                    "Try domain-scoped {} from discovered local profiles for {}? [y/N] ",
-                    if saved { "saved logins" } else { "sessions" },
-                    domains.join(" / ")
-                ))?)
-            {
-                continue;
-            }
-            for source in sources {
-                // browser-commander #189: never replace an existing Login Data file.
-                self.imported_profiles
-                    .push(tempfile::Builder::new().prefix("prm-signin-").tempdir()?);
-                let mut imported = browser.clone();
-                imported.import = Some(ImportSource {
-                    browser: source.browser,
-                    profile: source.profile,
-                });
-                imported.import_scope = if saved {
-                    ImportScope::SavedLogins
-                } else {
-                    ImportScope::Domains
-                };
-                if self.connect(&imported).await.is_err() {
-                    continue;
-                }
-                let Ok(candidate) = self.inspect_nuget(expected).await else {
-                    continue;
-                };
-                snapshot = candidate;
-                if snapshot["username"].as_str().is_some_and(|v| {
-                    v.eq_ignore_ascii_case(expected["username"].as_str().unwrap_or_default())
-                }) {
-                    return Ok(snapshot);
-                }
-            }
-        }
-        Ok(snapshot)
     }
 
     pub(super) async fn configure_nuget(&mut self) -> Result<()> {
@@ -138,7 +79,12 @@ impl Session<'_> {
         if expected["package_ids"].is_null() {
             expected["package_ids"] = json!([self.plan.package.name]);
         }
-        crate::nuget_policy::validate(&expected)?;
+        let suggest = config["nuget"].is_null();
+        if suggest {
+            expected["suggest"] = json!(true);
+        } else {
+            crate::nuget_policy::validate(&expected)?;
+        }
         if !expected["package_ids"]
             .as_array()
             .context("package IDs")?
@@ -151,26 +97,36 @@ impl Session<'_> {
             bail!("selected package is outside configured NuGet policy IDs");
         }
         self.domains = crate::sign_in_import::nuget_sign_in_domains(
-            config["nuget"]["sign_in_route"].as_str().unwrap_or("work"),
+            config["nuget"]["sign_in_route"]
+                .as_str()
+                .unwrap_or(if suggest { "auto" } else { "work" }),
         )
         .to_vec();
-        let mut snapshot = self.inspect_nuget(&expected).await?;
-        let account = expected["username"].as_str().context("NuGet profile")?;
-        if !snapshot["username"]
-            .as_str()
-            .is_some_and(|v| v.eq_ignore_ascii_case(account))
-        {
-            snapshot = self.reuse_nuget_sign_in(&expected).await?;
+        let mut snapshot = self.inspect_nuget(&expected, false).await?;
+        let account = expected["username"].as_str().unwrap_or_default();
+        if snapshot["username"].is_null() && self.options.browser_options.import.is_some() {
+            let domains = self.domains.clone();
+            if let Some(attempt) = self.offer_sign_in_import(&domains).await? {
+                snapshot = self.inspect_nuget(&expected, true).await?;
+                if !snapshot["username"]
+                    .as_str()
+                    .is_some_and(|v| !v.is_empty() && (suggest || v.eq_ignore_ascii_case(account)))
+                {
+                    return Err(attempt.failure(&domains));
+                }
+            }
         }
         if snapshot["username"].is_null() {
-            let route = config["nuget"]["sign_in_route"].as_str().unwrap_or("work");
+            let route = config["nuget"]["sign_in_route"]
+                .as_str()
+                .unwrap_or(if suggest { "auto" } else { "work" });
             snapshot = self
                 .wait_for_page(
                     &script(&expected, false),
                     |s| {
                         !s["error"].is_null()
                             || s["username"].as_str().is_some_and(|u| {
-                                !u.eq_ignore_ascii_case(account) || s["ready"] == true
+                                (!suggest && !u.eq_ignore_ascii_case(account)) || s["ready"] == true
                             })
                     },
                     "Complete NuGet sign-in in the browser.",
@@ -178,12 +134,23 @@ impl Session<'_> {
                 )
                 .await?;
         }
+        if suggest {
+            let mut suggestion = snapshot["suggestion"].clone();
+            if suggestion.is_object() {
+                suggestion["username"] = json!("<signed-in NuGet profile>");
+                bail!("Review .package-registry-manager.json nuget settings for the signed-in profile (username in the Gallery account menu): {suggestion}. No changes made.");
+            }
+            bail!("No unique package owner verified. Configure nuget.username and package_owner explicitly. No changes made.");
+        }
         if snapshot["ready"] != true
             || !snapshot["username"]
                 .as_str()
                 .is_some_and(|u| u.eq_ignore_ascii_case(account))
         {
             bail!("signed-in NuGet profile differs from the configured identity; policy was not changed");
+        }
+        if self.options.verbose {
+            eprintln!("{}", json!({"native_sign_in":{"state":"signed-in"}}));
         }
         let policies = snapshot["policies"]
             .as_array()
@@ -216,7 +183,7 @@ impl Session<'_> {
             if !pending["error"].is_null() {
                 bail!("NuGet policy save failed: {}", pending["error"]);
             }
-            snapshot = self.inspect_nuget(&expected).await?;
+            snapshot = self.inspect_nuget(&expected, true).await?;
             policy_changed = true;
             state = crate::nuget_policy::state(
                 snapshot["policies"]
@@ -227,11 +194,15 @@ impl Session<'_> {
             )?;
         }
         println!("{}", json!({"nuget_policy":state}));
-        if state["verified"] != true {
+        if state["ready_for_publish"] != true {
             bail!(
-                "NuGet policy is {}; publication remains unverified",
+                "NuGet policy is {}; confirm the repository binding and renew expired activation in NuGet Trusted Publishing before retrying",
                 state["status"]
             );
+        }
+        if state["verified"] != true {
+            self.values
+                .insert("temporary_nuget".into(), expected.to_string());
         }
         let mut args = vec![
             "variable".into(),
@@ -240,7 +211,7 @@ impl Session<'_> {
             "--value".into(),
             account.into(),
             "--repo".into(),
-            slug,
+            slug.clone(),
         ];
         if let Some(environment) = publisher.environment.as_deref() {
             args.extend(["--env".into(), environment.into()]);
@@ -255,6 +226,28 @@ impl Session<'_> {
         }
         if policy_changed || variable["changed"] == true {
             self.values.insert("recovery_changed".into(), "true".into());
+        }
+        if slug.eq_ignore_ascii_case("linksplatform/memory") && publisher.environment.is_none() {
+            let mut ready = true;
+            for (workflow, id) in [
+                ("csharp.yml", "Platform.Memory"),
+                ("deploy-cpp.yml", "Platform.Memory.TemplateLibrary"),
+            ] {
+                let mut check = expected.clone();
+                check["workflow"] = json!(workflow);
+                check["package_ids"] = json!([id]);
+                let evidence = crate::nuget_policy::state(
+                    snapshot["policies"]
+                        .as_array()
+                        .context("Missing policies")?,
+                    &check,
+                    account,
+                )?;
+                ready &= evidence["ready_for_publish"] == true;
+            }
+            if ready {
+                self.values.insert("memory_ready".into(), "true".into());
+            }
         }
         self.conditions.remove("trust-missing");
         self.values.insert(

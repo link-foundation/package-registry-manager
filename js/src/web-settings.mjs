@@ -83,7 +83,7 @@ export async function webSettings(page, item, repo, options) {
   const ids = JSON.parse(output);
   result.publisher_settings_verified =
     Boolean(policy.package_owner) &&
-    policy.activation === "active" &&
+    ["active", "temporarily-active"].includes(policy.activation) &&
     policy.owner_id === String(ids[0]) &&
     policy.repository_id === String(ids[1]) &&
     policy.package_ids.some(

@@ -28,7 +28,7 @@ test("physical browser aliases are inspected once and NuGet domains follow the c
   ]);
 });
 
-test("expired cookie candidates continue to saved login in fresh targets without overwriting an existing profile", async () => {
+test("expired selected session stops before any other login", async () => {
   const targets = [];
   const session = {
     options: {
@@ -50,15 +50,17 @@ test("expired cookie candidates continue to saved login in fresh targets without
       this.saved = browser.import.savedLogins;
     },
   };
-  const imported = await offerSignInImport(
-    session,
-    ["nuget.org"],
-    async () => session.saved === true,
+  await assert.rejects(
+    offerSignInImport(
+      session,
+      ["nuget.org"],
+      async () => session.saved === true,
+    ),
+    /could not be verified/,
   );
-  assert.equal(imported, true);
-  assert.equal(targets.length, 2);
+  assert.equal(targets.length, 1);
   assert.ok(targets.every((target) => target !== "/preserve/target"));
-  assert.notEqual(targets[0], targets[1]);
+
   const { rm } = await import("node:fs/promises");
   for (const target of session.importProfiles) {
     await rm(target, { recursive: true, force: true });
@@ -81,4 +83,71 @@ test("local credential diagnostics separate unreadable stores, unknown passkey p
   assert.equal(evidence[0].passkey_presence, "unknown");
   assert.equal(evidence[0].authentication, "not-yet-verified");
   assert.equal(evidence[0].passkey_export, "unsupported");
+});
+
+test("a failed resumed profile offers only the other profile and never tries it automatically", async (t) => {
+  const { mkdtemp, rm } = await import("node:fs/promises");
+  const { join } = await import("node:path");
+  const { tmpdir } = await import("node:os");
+  const home = await mkdtemp(join(tmpdir(), "prm-selection-"));
+  const original = process.env;
+  process.env = {
+    ...original,
+    HOME: home,
+    USERPROFILE: home,
+    PRM_SIGN_IN_CHOICE: "",
+  };
+  const attempts = [];
+  const session = {
+    plan: { registry: "nuget" },
+    options: {
+      browserOptions: { channel: "chrome", import: { browser: "auto" } },
+      importDiscovery: {
+        sources: ["chrome"],
+        defaultBrowserName: "Google Chrome",
+        listProfiles: async () => ["alice", "bob"].map((name) => ({ name })),
+        readCookies: async () => [{}],
+      },
+    },
+    async reconnect(browser) {
+      attempts.push(browser.import.profile);
+    },
+  };
+  t.after(async () => {
+    process.env = original;
+    for (const dir of [home, ...(session.importProfiles ?? [])]) {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+  const { resolveImportChoice } = await import("../src/sign-in-import.mjs");
+  await assert.rejects(
+    resolveImportChoice(
+      "default",
+      ["nuget.org"],
+      session.options.importDiscovery,
+    ),
+    (error) => error.selection?.choices.length === 2,
+  );
+  const run = () =>
+    offerSignInImport(
+      session,
+      ["nuget.org"],
+      async () => attempts.at(-1) === "alice",
+    );
+  await assert.rejects(run(), (error) => {
+    assert.equal(error.selection.choices.length, 2);
+    process.env.PRM_SIGN_IN_CHOICE = error.selection.choices[1].reference;
+    return true;
+  });
+  assert.deepEqual(attempts, []);
+  await assert.rejects(run(), (error) => {
+    assert.match(error.selection?.reason ?? "", /could not be verified/);
+    assert.equal(error.selection.choices.length, 1);
+    assert.doesNotMatch(JSON.stringify(error.selection), /alice|bob/);
+    process.env.PRM_SIGN_IN_CHOICE = error.selection.choices[0].reference;
+    return true;
+  });
+  assert.deepEqual(attempts, ["bob"]);
+  assert.equal(await run(), true);
+  assert.deepEqual(attempts, ["bob", "alice"]);
 });

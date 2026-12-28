@@ -338,3 +338,79 @@ test("both recovery hosts use exact destination reads for additional providers",
     }
   }
 });
+
+for (const target of ["cpp", "csharp"]) {
+  test(`Memory ${target} saved release checks both policies then dispatches only its required inputs`, async () => {
+    const cpp = target === "cpp";
+    const io = mock();
+    const workflow = cpp ? "deploy-cpp.yml" : "csharp.yml";
+    const request = io.request;
+    io.request = async (url, init) => {
+      if (url.includes("/commits?")) {
+        return [
+          {
+            sha: parent,
+            commit: { message: `Memory-Release: ${target}/2.0.0` },
+          },
+        ];
+      }
+      if (url.endsWith("/runs/11")) {
+        return {
+          id: 11,
+          event: "workflow_dispatch",
+          head_sha: parent,
+          head_branch: "main",
+          path: `.github/workflows/${workflow}`,
+        };
+      }
+      return request(url.replace("linksplatform/Memory", "org/project"), init);
+    };
+    io.parse = () => ({
+      on: {
+        workflow_dispatch: cpp
+          ? { inputs: { publish: { type: "boolean" } } }
+          : null,
+      },
+      jobs: {
+        "prepare-release": {
+          uses: "./.github/workflows/prepare-release.yml",
+          with: { target },
+          permissions: { "id-token": "write" },
+        },
+        "publish-nuget": {
+          steps: [
+            {
+              uses: "./.github/actions/publish-nuget",
+              with: { "nuget-user": "${{ vars.NUGET_USER }}" },
+            },
+          ],
+        },
+      },
+    });
+    const opts = {
+      ...options,
+      slug: "linksplatform/Memory",
+      workflow,
+      registry: "nuget",
+      name: cpp ? "Platform.Memory.TemplateLibrary" : "Platform.Memory",
+    };
+    await assert.rejects(triggerRelease(opts, io), /both Memory/);
+    opts.nugetReady = true;
+    await assert.rejects(
+      triggerRelease({ ...opts, version: "2.0.1" }, io),
+      /differs/,
+    );
+    assert.equal(io.writes.length, 0);
+    assert.equal(await triggerRelease(opts, io), 11);
+    assert.deepEqual(
+      io.writes.map((w) => w.body),
+      [
+        {
+          ref: "main",
+          return_run_details: true,
+          ...(cpp ? { inputs: { publish: true } } : {}),
+        },
+      ],
+    );
+  });
+}

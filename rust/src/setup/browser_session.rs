@@ -17,10 +17,14 @@ impl Session<'_> {
         route: Option<&str>,
     ) -> Result<serde_json::Value> {
         let mut lock = crate::session_lock::ConsoleLock::default();
-        let mut login = crate::sign_in_strategy::SignIn::default();
+        let mut login = crate::sign_in_strategy::SignIn::new(
+            self.options.verbose,
+            &self.options.browser_options.channel,
+        );
         let registry = self.plan.registry;
         let interval = self.options.poll_interval;
         let mut deadline = tokio::time::Instant::now() + self.options.wait_timeout;
+        let verbose = self.options.verbose;
         let page = self.automated().await?;
         let mut focused = false;
         loop {
@@ -29,6 +33,12 @@ impl Session<'_> {
             login.pause(paused);
             let state = page.evaluate(script).await?;
             if ready(&state) {
+                if verbose && route.is_some() {
+                    eprintln!(
+                        "{}",
+                        serde_json::json!({"native_sign_in":{"state":"signed-in"}})
+                    );
+                }
                 return Ok(state);
             }
             if tokio::time::Instant::now() >= deadline {
@@ -36,11 +46,16 @@ impl Session<'_> {
             }
             if !focused {
                 eprintln!("{message}");
-                page.focus().await;
+                if route.is_none() {
+                    page.focus().await;
+                }
                 focused = true;
             }
             if let Some(route) = route {
                 login.advance(page, registry, route).await;
+                if login.cancelled {
+                    bail!("Sign-in cancelled");
+                }
             }
             tokio::time::sleep(interval).await;
         }

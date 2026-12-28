@@ -159,6 +159,7 @@ pub async fn trigger(
     plan: &SetupPlan,
     step: &SetupStep,
     options: &ExecuteOptions<'_>,
+    nuget_ready: bool,
 ) -> Result<u64> {
     let slug = repository_slug(&plan.repository).context("unknown release repository")?;
     let item = &plan.package;
@@ -174,7 +175,7 @@ pub async fn trigger(
         .flatten()
         .find(|p| p.repository == slug && p.workflow.as_deref() == Some(workflow));
     let version = step.details.get("version").and_then(Value::as_str);
-    let mut response = json!({"slug":slug,"workflow":workflow,"registry":plan.registry,"name":item.name,"jobs":item.workflow_jobs,"version":version,"authorize":step.details.get("authorize"),"publisherId":publisher.and_then(|p|p.id.as_deref())});
+    let mut response = json!({"nugetReady":nuget_ready,"slug":slug,"workflow":workflow,"registry":plan.registry,"name":item.name,"jobs":item.workflow_jobs,"version":version,"authorize":step.details.get("authorize"),"publisherId":publisher.and_then(|p|p.id.as_deref())});
     let mut child = Command::new("node")
         .args(["--input-type=module", "--eval", ENGINE])
         .kill_on_drop(true)
@@ -196,7 +197,7 @@ pub async fn trigger(
             child.wait().await?;
             println!(
                 "  {} https://github.com/{slug}/actions/runs/{id}",
-                if version.is_some() {
+                if version.is_some() && plan.registry != crate::Registry::NuGet {
                     "Verified release in"
                 } else {
                     "Following"

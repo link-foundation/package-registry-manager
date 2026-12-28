@@ -7,7 +7,9 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use browser_commander::browser::cdp_endpoint::fetch_cdp_version;
 use chromiumoxide::cdp::browser_protocol::network::DeleteCookiesParams;
-use chromiumoxide::cdp::browser_protocol::target::{CreateTargetParams, TargetId};
+use chromiumoxide::cdp::browser_protocol::target::{
+    CloseTargetParams, CreateTargetParams, TargetId,
+};
 use chromiumoxide::error::CdpError;
 use chromiumoxide::{Browser, Page};
 use futures_util::StreamExt;
@@ -27,6 +29,8 @@ const ATTACH_TIMEOUT: Duration = Duration::from_secs(10);
 pub struct AttachedBrowser {
     pub(super) page: Page,
     browser: Browser,
+    profile: std::path::PathBuf,
+    owned: Vec<(String, TargetId)>,
     _handler: ConnectionHandler,
 }
 
@@ -40,7 +44,7 @@ impl Drop for ConnectionHandler {
 }
 
 impl AttachedBrowser {
-    async fn connect(socket: String, tab: Option<&Tab>, start: &str) -> Result<Self> {
+    async fn connect(socket: String, tab: Option<&Tab>, profile: &Path) -> Result<Self> {
         let (mut browser, mut events) = Browser::connect(socket).await?;
         let handler = ConnectionHandler(tokio::spawn(async move {
             while events.next().await.is_some() {}
@@ -58,13 +62,22 @@ impl AttachedBrowser {
                 }
             }
         } else {
-            browser.new_page(background_target(start)).await?
+            browser
+                .pages()
+                .await?
+                .into_iter()
+                .next()
+                .context("No page available for transport")?
         };
-        Ok(Self {
+        let connection = Self {
+            profile: profile.to_owned(),
+            owned: Vec::new(),
             page,
             browser,
             _handler: handler,
-        })
+        };
+        connection.reap().await?;
+        Ok(connection)
     }
 
     /// Import only registry cookies into a live profile, without replacing login data.
@@ -209,9 +222,7 @@ struct Tab {
 
 fn background_target(url: &str) -> CreateTargetParams {
     let mut target = CreateTargetParams::new(url);
-    if same_origin(url, "https://crates.io/") || same_origin(url, "https://www.npmjs.com/") {
-        target.background = Some(true);
-    }
+    target.background = Some(true);
     target
 }
 
@@ -234,21 +245,124 @@ fn same_origin(url: &str, start: &str) -> bool {
 }
 
 impl AttachedBrowser {
-    /// Return true if opening a new tab already navigated to the requested URL.
-    pub(super) async fn select_origin(&mut self, start: &str) -> Result<bool> {
-        for page in self.browser.pages().await? {
-            if page
-                .url()
-                .await
-                .ok()
-                .flatten()
-                .is_some_and(|url| same_origin(&url, start))
-            {
+    async fn create_owned(&mut self, start: &str) -> Result<()> {
+        let id = self
+            .browser
+            .execute(background_target(start))
+            .await?
+            .result
+            .target_id;
+        self.owned.push((start.to_owned(), id.clone()));
+        let record = self.record(&id);
+        let attached = async {
+            let mut file = std::fs::File::create_new(&record)?;
+            file.write_all(id.inner().as_bytes())?;
+            loop {
+                match self.browser.get_page(id.clone()).await {
+                    Ok(page) => return Ok::<_, anyhow::Error>(page),
+                    Err(CdpError::NotFound) => tokio::time::sleep(Duration::from_millis(20)).await,
+                    Err(error) => return Err(error.into()),
+                }
+            }
+        };
+        match tokio::time::timeout(ATTACH_TIMEOUT, attached)
+            .await
+            .context("Timed out attaching registry target")
+            .and_then(std::convert::identity)
+        {
+            Ok(page) => {
                 self.page = page;
-                return Ok(false);
+                Ok(())
+            }
+            Err(error) => {
+                self.close_owned().await;
+                Err(error)
             }
         }
-        self.page = self.browser.new_page(background_target(start)).await?;
+    }
+
+    fn record(&self, id: &TargetId) -> std::path::PathBuf {
+        self.profile
+            .join(format!(".prm-target-{}-{}", std::process::id(), id.inner()))
+    }
+
+    pub(super) async fn close_owned(&mut self) {
+        for (_, id) in std::mem::take(&mut self.owned) {
+            if self
+                .browser
+                .execute(CloseTargetParams::new(id.clone()))
+                .await
+                .is_ok()
+            {
+                let _ = std::fs::remove_file(self.record(&id));
+            }
+        }
+    }
+
+    async fn reap(&self) -> Result<()> {
+        for entry in std::fs::read_dir(&self.profile)?.flatten() {
+            let name = entry.file_name();
+            let Some((pid, id)) = name
+                .to_str()
+                .and_then(|s| s.strip_prefix(".prm-target-"))
+                .and_then(|s| s.split_once('-'))
+            else {
+                continue;
+            };
+            if pid.parse::<u32>().is_err()
+                || id.len() != 32
+                || !id.bytes().all(|b| b.is_ascii_hexdigit())
+                || !std::fs::read_to_string(entry.path()).is_ok_and(|s| s == id)
+            {
+                continue;
+            }
+            let dead = if cfg!(windows) {
+                std::process::Command::new("tasklist")
+                    .args(["/FI", &format!("PID eq {pid}"), "/FO", "CSV", "/NH"])
+                    .output()
+                    .is_ok_and(|output| output.status.success() && !output.stdout.contains(&b'"'))
+            } else {
+                std::process::Command::new("ps")
+                    .args(["-p", pid])
+                    .output()
+                    .is_ok_and(|output| output.status.code() == Some(1))
+            };
+            if dead
+                && self
+                    .browser
+                    .execute(CloseTargetParams::new(TargetId::new(id)))
+                    .await
+                    .is_ok()
+            {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+        Ok(())
+    }
+
+    /// Reuse by target ID through provider redirects. Never navigate a transport tab.
+    pub(super) async fn select_origin(&mut self, start: &str, refresh: bool) -> Result<bool> {
+        anyhow::ensure!(
+            !start.to_ascii_lowercase().starts_with("about:blank"),
+            "A real destination is required"
+        );
+        for (url, id) in &self.owned {
+            if same_origin(url, start) {
+                if let Ok(page) = self.browser.get_page(id.clone()).await {
+                    let current = page.url().await?.unwrap_or_default();
+                    self.page = page;
+                    return Ok((!refresh && current == start) || !same_origin(&current, start));
+                }
+            }
+        }
+        for page in self.browser.pages().await? {
+            let current = page.url().await.ok().flatten().unwrap_or_default();
+            if same_origin(&current, start) {
+                self.page = page;
+                return Ok(!refresh && current == start);
+            }
+        }
+        self.create_owned(start).await?;
         Ok(true)
     }
 }
@@ -267,7 +381,7 @@ pub(super) async fn attach(
     let target = tabs.iter().find(|tab| matches_start(&tab.url, start));
     let connection = tokio::time::timeout(
         ATTACH_TIMEOUT,
-        AttachedBrowser::connect(socket, target, start),
+        AttachedBrowser::connect(socket, target.or_else(|| tabs.first()), profile),
     )
     .await
     .context("timed out attaching to the running browser")?

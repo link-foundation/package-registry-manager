@@ -77,6 +77,7 @@ function page(username, policies = [], { stage = true, labels = [] } = {}) {
     ko: { dataFor: () => model },
   };
   return {
+    context,
     run: (create = false) =>
       vm.runInNewContext(
         `(${nugetPage})(${JSON.stringify(expected)},${create})`,
@@ -173,4 +174,33 @@ test("persisted labels normalize from server controls, independent of pending ed
     page("profile", [saved], { labels }).run().policies[0].operations[0],
     /^unresolved:/,
   );
+});
+
+test("discovery intersects Gallery account grants with public owners and never writes", async () => {
+  const { context, values } = page("profile");
+  const inspect = () =>
+    vm.runInNewContext(
+      `(${nugetPage})({suggest:true,package_ids:["Org.Library"]})`,
+      context,
+    );
+  context.location = { origin: "https://login.microsoftonline.com" };
+  assert.equal(inspect().username, null);
+  context.location.origin = "https://www.nuget.org";
+  assert.equal((await inspect()).suggestion, null);
+  context.fetch = async (url) => ({
+    ok: url === "/packages/Org.Library",
+    text: async () => "",
+  });
+  context.DOMParser = class {
+    parseFromString() {
+      return {
+        querySelectorAll: () => [{ getAttribute: () => "/profiles/Org" }],
+      };
+    }
+  };
+  const { suggestion } = await inspect();
+  assert.equal(suggestion.package_owner, "Org");
+  assert.equal(suggestion.username, "profile");
+  assert.equal(suggestion.package_ids.join(), "Org.Library");
+  assert.equal(values.created, undefined);
 });

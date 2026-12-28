@@ -18,6 +18,7 @@ use package_registry_manager::sign_in_import::import_sources;
 use package_registry_manager::{
     inspect_repository_with, InspectOptions, Inspection, Registry, SetupPlan,
 };
+mod account_choice;
 mod branch_audit;
 mod cli_output;
 mod default_scope;
@@ -33,7 +34,7 @@ fn browser_channel_help() -> String {
 
 fn browser_import_help() -> String {
     format!(
-        "Copy data from an installed profile (<browser>[:<profile>]): {}. default takes the system default browser, auto discovers registry cookies or usable saved logins.",
+        "Copy data from an installed profile (<browser>[:<profile>]): {}. default takes the system default browser, auto discovers registry cookies and pauses for ambiguity.",
         import_sources().join(", ")
     )
 }
@@ -175,6 +176,10 @@ enum Commands {
         /// Also watch the release workflow and confirm that the next version has provenance.
         #[arg(long)]
         verify_release: bool,
+
+        /// Reconcile only the selected `NuGet` policy and `NUGET_USER`.
+        #[arg(long, conflicts_with_all=["all","org","user","migrate","recover_release","verify_release","rotate_token","delete_token_secrets"])]
+        publisher_only: bool,
 
         /// Reconcile setup and verify a new release from the current head.
         #[arg(long,requires="execute",conflicts_with_all=["all","offline","verify_release","migrate"])]
@@ -432,7 +437,19 @@ fn verification_browser(args: &Args) -> Result<(BrowserOptions, PathBuf)> {
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    let result = Box::pin(run_cli()).await;
+    if let Some(selection) = result.as_ref().err().and_then(|error| {
+        error.downcast_ref::<package_registry_manager::sign_in_import::SelectionRequired>()
+    }) {
+        print!("{}", selection.0);
+        std::process::exit(4);
+    }
+    result
+}
+#[allow(clippy::future_not_send)] // Browser sessions are local to the CLI.
+async fn run_cli() -> Result<()> {
     let mut args = Args::parse();
+    account_choice::github_actor()?;
     if matches!(
         &args.command,
         Commands::Setup {
@@ -670,6 +687,7 @@ async fn main() -> Result<()> {
             execute,
             verify_release,
             recover_release,
+            publisher_only,
             allow_release_push,
             publisher,
             yes,
@@ -798,6 +816,14 @@ async fn main() -> Result<()> {
                     &version,
                     allow_release_push.as_deref(),
                 )?;
+            }
+            if publisher_only {
+                let plan = &mut selected_plans[0];
+                plan.steps
+                    .retain(|step| step.id == "configure-nuget-policy");
+                if plan.registry != Registry::NuGet || plan.steps.len() != 1 {
+                    bail!("--publisher-only requires setup --registry nuget with a publisher configuration step");
+                }
             }
             output_plans(&selected_plans, args.format)?;
             execute_plans_with_output(

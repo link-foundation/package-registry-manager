@@ -20,7 +20,8 @@ use package_registry_manager::flows::{crates_flow, FlowContext};
 use package_registry_manager::model::TrustedPublisherPrefill;
 use package_registry_manager::registry_state::Endpoints;
 use package_registry_manager::sign_in_import::{
-    choose_sign_in_source, find_sign_in_sources, sign_in_domains, CookieStores, SignInSource,
+    choose_sign_in_source, default_profiles, find_sign_in_sources, sign_in_domains, CookieStores,
+    SignInSource,
 };
 use package_registry_manager::tokens::TokenState;
 use package_registry_manager::Registry;
@@ -474,6 +475,10 @@ fn offers_only_the_registry_sign_in_cookies_the_default_browser_first() {
     );
     assert_eq!(sign_in_domains(Registry::Npm), ["npmjs.com"]);
     assert_eq!(sign_in_domains(Registry::PyPi), ["pypi.org", "github.com"]);
+    let profiles = default_profiles(&FakeStores, Some("chrome"), &["crates.io"]).unwrap();
+    assert_eq!(profiles.len(), 1);
+    assert_eq!(profiles[0].profile.as_deref(), Some("Default"));
+    assert!(default_profiles(&FakeStores, None, &["crates.io"]).is_err());
     let sources = find_sign_in_sources(
         &FakeStores,
         &["crates.io", "github.com"],
@@ -492,7 +497,7 @@ fn offers_only_the_registry_sign_in_cookies_the_default_browser_first() {
         label: "Google Chrome".to_owned(),
         domains: vec!["crates.io".to_owned()],
     };
-    assert_eq!(sources, [firefox.clone(), chrome.clone()]);
+    assert_eq!(sources, [firefox, chrome.clone()]);
 
     let mut asked = Vec::new();
     let mut choose = |answer: &str, auto: bool| {
@@ -507,14 +512,14 @@ fn offers_only_the_registry_sign_in_cookies_the_default_browser_first() {
         )
         .expect("choice")
     };
-    assert_eq!(choose("", false), Some(firefox.clone()));
+    assert_eq!(choose("", false), None);
     assert_eq!(choose("2", false), Some(chrome));
     assert_eq!(choose("n", false), None);
-    assert_eq!(choose("y", true), Some(firefox));
+    assert_eq!(choose("y", true), None);
     assert_eq!(asked.len(), 3, "auto does not ask");
     assert_eq!(
         asked[0],
-        "Import your crates.io sign-in from Firefox into the automated profile? [Y/n/1-2] "
+        "Import your crates.io sign-in from Firefox into the automated profile? [cancel/1-2] "
     );
     assert_eq!(
         choose_sign_in_source(Vec::new(), &["crates.io"], |_| bail!("asked"), false)

@@ -1,4 +1,4 @@
-use anyhow::Result;
+use anyhow::{Context, Result};
 use package_registry_manager::automation::Automation;
 use package_registry_manager::browser::npm_prefill_script;
 use package_registry_manager::browser_options::{parse_browser_options, BrowserArgs};
@@ -42,7 +42,8 @@ async fn firefox_forms_and_async_page_scripts() -> Result<()> {
             json!({ "status": 200, "body": { "login": "fixture" } }));
         assert!(automation.clear_cookies(&["npmjs.com"]).await?);
         if let Automation::WebDriver(driver) = &automation {
-            let state = driver.bidi.send("storage.getCookies", json!({})).await?;
+            let bidi = driver.bidi.as_ref().context("Firefox requires BiDi")?;
+            let state = bidi.send("storage.getCookies", json!({})).await?;
             let cookies = state["cookies"].as_array().unwrap();
             assert!(!cookies.iter().any(|cookie| cookie["name"] == "session"));
             assert!(cookies.iter().any(|cookie| cookie["name"] == "unrelated"));

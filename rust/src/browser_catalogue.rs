@@ -69,7 +69,7 @@ pub fn launch_channels() -> Vec<&'static str> {
             source
                 .control_protocol
                 .as_deref()
-                .is_some_and(|protocol| ["cdp", "bidi"].contains(&protocol))
+                .is_some_and(|protocol| ["cdp", "bidi", "webdriver"].contains(&protocol))
         })
         .flat_map(|source| {
             std::iter::once(source.id.as_str()).chain(source.aliases.iter().map(String::as_str))
@@ -220,18 +220,13 @@ pub fn validate_channel(channel: &str) -> Result<()> {
         source
             .control_protocol
             .as_deref()
-            .is_some_and(|protocol| ["cdp", "bidi"].contains(&protocol))
+            .is_some_and(|protocol| ["cdp", "bidi", "webdriver"].contains(&protocol))
     }) {
         return Ok(());
     }
     let reason = source.map_or_else(
         || format!("unknown --browser-channel '{channel}'"),
-        |source| {
-            let upstream = if source.family == "safari" {
-                "; Safari launch support is tracked at https://github.com/link-foundation/browser-commander/issues/126"
-            } else { "" };
-            format!("{channel} has no launch control protocol supported by this manager{upstream}")
-        },
+        |_| format!("{channel} has no launch control protocol supported by this manager"),
     );
     bail!(
         "{reason}; choose from {}. {}",

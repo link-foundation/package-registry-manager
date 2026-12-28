@@ -96,6 +96,9 @@ pub(crate) async fn wait_for_form_with_sign_in(
         }
         if let Some((browser, registry)) = browser {
             sign_in.advance(browser, registry, "").await;
+            if sign_in.cancelled {
+                bail!("Sign-in cancelled");
+            }
         }
         if Instant::now() >= deadline {
             bail!(

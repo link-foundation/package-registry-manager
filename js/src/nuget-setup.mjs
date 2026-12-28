@@ -35,6 +35,12 @@ export async function nugetSetupPolicy(session, github) {
   const repository = await github.rest.request(
     `/repos/${publisher.organization}/${publisher.repository}`,
   );
+  if (!config.nuget) {
+    return {
+      expected: { suggest: true, package_ids: [session.plan.package.name] },
+      route: "auto",
+    };
+  }
   const expected = validateNugetPolicy({
     ...settings,
     ...nugetWorkflowIdentity(publisher, session.plan.package),
@@ -63,9 +69,9 @@ export async function configureNuget(session) {
   session.options.signInRoute = route;
   const script = (create = false) =>
     `(${nugetPage.toString()})(${JSON.stringify(expected)},${create})`;
-  const inspect = async () => {
+  const inspect = async (refresh = false) => {
     const page = await session.visiblePage();
-    await page.goto(URL);
+    await page.goto(URL, { refresh });
     return waitForCompletion(
       session,
       () => page.evaluate(script()),
@@ -74,12 +80,12 @@ export async function configureNuget(session) {
     );
   };
   let snapshot = await inspect();
-  if (snapshot.username?.toLowerCase() !== expected.username.toLowerCase()) {
+  if (!snapshot.username) {
     await offerSignInImport(session, session.options.domains, async () => {
-      snapshot = await inspect();
-      return (
-        snapshot.username?.toLowerCase() === expected.username.toLowerCase()
-      );
+      snapshot = await inspect(true);
+      return expected.suggest
+        ? Boolean(snapshot.username)
+        : snapshot.username?.toLowerCase() === expected.username.toLowerCase();
     });
   }
   if (!snapshot.username) {
@@ -97,11 +103,32 @@ export async function configureNuget(session) {
           s.error ||
           (s.username &&
             (s.ready ||
-              s.username.toLowerCase() !== expected.username.toLowerCase())),
+              (!expected.suggest &&
+                s.username.toLowerCase() !== expected.username.toLowerCase()))),
         "Complete NuGet authentication in the browser.",
         () => session.submitPrefilledSignIn?.({ formGraceMs: 5000 }),
       );
     }
+  }
+  if (expected.suggest) {
+    const suggestion = snapshot.suggestion;
+    throw new Error(
+      suggestion
+        ? `Review .package-registry-manager.json nuget settings for the signed-in profile (username in the Gallery account menu): ${JSON.stringify({ ...suggestion, username: "<signed-in NuGet profile>" })}. No changes made.`
+        : "No unique package owner verified. Configure nuget.username and package_owner explicitly. No changes made.",
+    );
+  }
+  if (session.options.verbose) {
+    console.error(
+      JSON.stringify({
+        native_sign_in: {
+          state:
+            snapshot.username?.toLowerCase() === expected.username.toLowerCase()
+              ? "signed-in"
+              : "wrong-account",
+        },
+      }),
+    );
   }
   if (
     !snapshot.ready ||
@@ -135,15 +162,31 @@ export async function configureNuget(session) {
     if (pending.error) {
       throw new Error(`NuGet policy save failed: ${pending.error}`);
     }
-    snapshot = await inspect();
+    snapshot = await inspect(true);
     policyChanged = true;
     state = nugetPolicyState(snapshot.policies, expected, snapshot.username);
   }
   console.log(JSON.stringify({ nuget_policy: state }));
-  if (!state.verified) {
+  if (!state.ready_for_publish) {
     throw new Error(
-      `NuGet policy is ${state.status}; publication remains unverified`,
+      `NuGet policy is ${state.status}; confirm the repository binding and renew expired activation in NuGet Trusted Publishing before retrying`,
     );
+  }
+  if (!state.verified) {
+    session.refreshActivation = async () => {
+      const fresh = await inspect(true);
+      const activation = nugetPolicyState(
+        fresh.policies,
+        expected,
+        fresh.username,
+      );
+      console.log(JSON.stringify({ nuget_policy: activation }));
+      if (!activation.verified) {
+        throw new Error(
+          "NuGet permanent activation remains unverified after publication",
+        );
+      }
+    };
   }
   const scope = {
     repo: `${expected.organization}/${expected.repository}`,
@@ -158,6 +201,21 @@ export async function configureNuget(session) {
     variable.effective.some((value) => value.value !== expected.username)
   ) {
     throw new Error("effective NUGET_USER readback did not verify the profile");
+  }
+  if (scope.repo.toLowerCase() === "linksplatform/memory") {
+    session.options.nugetReady =
+      !expected.environment &&
+      [
+        ["csharp.yml", "Platform.Memory"],
+        ["deploy-cpp.yml", "Platform.Memory.TemplateLibrary"],
+      ].every(
+        ([workflow, id]) =>
+          nugetPolicyState(
+            snapshot.policies,
+            { ...expected, workflow, package_ids: [id] },
+            snapshot.username,
+          ).ready_for_publish,
+      );
   }
   session.nugetEvidence = {
     policy: state,

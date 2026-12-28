@@ -44,21 +44,16 @@ test("tries the passkey before GitHub and the password form", async () => {
   assert.equal(result.waiting, true);
   assert.equal(page.clicks.length, 1);
 
-  now = 101;
+  now = 60000;
   result = await activateSignInStrategy(page, options);
-  assert.equal(result.strategy, "github");
-  assert.deepEqual(page.clicks, [
-    '[data-prm-sign-in-strategy="passkey"]',
-    '[data-prm-sign-in-strategy="github"]',
-  ]);
-  assert.match(messages.join("\n"), /GitHub sign-in instead/);
-
-  now = 150;
-  result = await activateSignInStrategy(page, options);
-  assert.equal(result.strategy, "github");
   assert.equal(result.waiting, true);
-
-  now = 202;
+  assert.equal(page.clicks.length, 1);
+  page.evaluate = async () => ({
+    url: "https://registry.example/login",
+    unavailable: true,
+    form: true,
+    github: "github",
+  });
   result = await activateSignInStrategy(page, options);
   assert.equal(result.strategy, "password");
   assert.equal(result.clicked, false);
@@ -110,12 +105,12 @@ test("resets the strategy order after a GitHub or registry page change", async (
   assert.deepEqual(page.clicks, ['[data-prm-sign-in-strategy="passkey"]']);
 });
 
-test("uses GitHub directly when no passkey button is visible", async () => {
+test("uses GitHub only when no direct form is visible", async () => {
   const page = fakePage({
     url: "https://pypi.org/account/login/",
     passkey: null,
     github: '[data-prm-sign-in-strategy="github"]',
-    form: true,
+    form: false,
   });
   const result = await activateSignInStrategy(page, {
     registry: "pypi",
@@ -229,16 +224,16 @@ test("locked time does not advance passkey fallback and abort prevents the click
   assert.deepEqual(page.clicks, ["key"]);
   clock += 4001;
   await activateSignInStrategy(page, options);
-  assert.deepEqual(page.clicks, ["key", "github"]);
+  assert.deepEqual(page.clicks, ["key"]);
   const controller = new globalThis.AbortController();
   await activateSignInStrategy(page, {
     signal: controller.signal,
     waitForUnlock: () => controller.abort(),
   });
-  assert.equal(page.clicks.length, 2);
+  assert.equal(page.clicks.length, 1);
 });
 
-test("an external approval owner retains GitHub fallback without a duplicate passkey click", async () => {
+test("an external approval owner prevents a duplicate passkey or GitHub click", async () => {
   const page = fakePage({ url: "login", passkey: "key", github: "github" });
   let clock = 0;
   const options = {
@@ -250,6 +245,105 @@ test("an external approval owner retains GitHub fallback without a duplicate pas
   await activateSignInStrategy(page, options);
   assert.deepEqual(page.clicks, []);
   clock = 9000;
+  await activateSignInStrategy(page, options);
+  assert.deepEqual(page.clicks, []);
+});
+
+test("Microsoft advances once on NuGet and stops at direct account entry", async () => {
+  const snapshot = {
+    url: "https://www.nuget.org/users/account/LogOn",
+    microsoft: "ms",
+  };
+  const page = fakePage(snapshot);
+  const options = { registry: "nuget", state: {} };
+  await activateSignInStrategy(page, options);
+  await activateSignInStrategy(page, options);
+  Object.assign(snapshot, {
+    url: "https://login.microsoftonline.com/common",
+    microsoft: null,
+    form: true,
+    github: "github",
+  });
+  assert.equal(
+    (await activateSignInStrategy(page, options)).strategy,
+    "password",
+  );
+  assert.deepEqual(page.clicks, ["ms"]);
+  snapshot.cancelled = true;
+  await assert.rejects(activateSignInStrategy(page, options), /cancelled/);
+});
+
+test("native capability probes are origin bound, redacted and cached", async () => {
+  const { nativeCapabilities } = await import("../src/native-capabilities.mjs");
+  const vm = await import("node:vm");
+  for (const state of ["unsupported", "available", "permission-required"]) {
+    let calls = 0;
+    const session = {
+      options: {
+        importDiscovery: {
+          sources: ["safari", "safari", "firefox", "chrome", "yandex"],
+        },
+      },
+      automation: {
+        evaluate: async (script) => {
+          calls++;
+          return vm.runInNewContext(script, {
+            location: {
+              protocol: "https:",
+              hostname:
+                state === "unsupported"
+                  ? "nuget.org.example"
+                  : "login.microsoftonline.com",
+            },
+            document: { querySelector: () => ({ value: "sensitive" }) },
+            PublicKeyCredential: {
+              isConditionalMediationAvailable: async () => {
+                if (state === "permission-required") {
+                  throw new Error("sensitive");
+                }
+                return true;
+              },
+            },
+          });
+        },
+      },
+    };
+    const result = await nativeCapabilities(session, [
+      "nuget.org",
+      "login.microsoftonline.com",
+    ]);
+    assert.equal(result.state, state);
+    assert.equal(result.providers.length, 4);
+    assert.doesNotMatch(JSON.stringify(result), /sensitive/);
+    await nativeCapabilities(session, [
+      "nuget.org",
+      "login.microsoftonline.com",
+    ]);
+    assert.equal(calls, 1);
+  }
+});
+
+test("Microsoft account entry stays on the selected provider and rejects lookalike hosts", async () => {
+  const { signInOriginGuard } = await import("../src/sign-in-strategy.mjs");
+  const { runInNewContext } = await import("node:vm");
+  const allowed = (route, hostname) =>
+    runInNewContext(signInOriginGuard("nuget", route), {
+      location: { hostname, protocol: "https:" },
+    });
+  assert.equal(allowed("work", "login.microsoftonline.com"), true);
+  assert.equal(allowed("personal", "login.live.com"), true);
+  assert.equal(allowed("auto", "login.live.com"), true);
+  assert.equal(allowed("work", "login.live.com"), false);
+  assert.equal(allowed("personal", "login.live.com.example"), false);
+});
+
+test("late controls and a persistent passkey error do not repeat GitHub approval", async () => {
+  const snapshot = { url: "login" };
+  const page = fakePage(snapshot);
+  const options = { registry: "npm", state: {} };
+  await activateSignInStrategy(page, options);
+  Object.assign(snapshot, { github: "github", unavailable: true });
+  await activateSignInStrategy(page, options);
   await activateSignInStrategy(page, options);
   assert.deepEqual(page.clicks, ["github"]);
 });

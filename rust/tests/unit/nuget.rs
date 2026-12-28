@@ -254,3 +254,31 @@ fn nuget_uses_nested_publishing_callee_and_rejects_ambiguous_identity() {
     )
     .is_err());
 }
+
+#[test]
+fn temporary_binding_and_each_matrix_gate_are_required() {
+    let expected = policy();
+    let mut temporary = expected.clone();
+    temporary["activation"] = json!("temporarily-active");
+    let state = nuget_policy::state(&[temporary.clone()], &expected, "profile").unwrap();
+    assert_eq!(state["ready_for_publish"], true);
+    assert_eq!(state["verified"], false);
+    temporary["owner_id"] = json!("");
+    assert_ne!(
+        nuget_policy::state(&[temporary], &expected, "profile").unwrap()["ready_for_publish"],
+        true
+    );
+    let jobs = [json!({"name":"build / package (linux)","conclusion":"success"})];
+    assert_eq!(
+        package_registry_manager::setup::unmet_jobs(&jobs, &["package (${{ matrix.os }})".into()],),
+        Vec::<serde_json::Value>::new()
+    );
+    let missing = package_registry_manager::setup::unmet_jobs(
+        &jobs,
+        &["build".into(), "package".into(), "publish".into()],
+    );
+    assert_eq!(
+        missing,
+        vec![json!({"name":"publish","conclusion":"missing"})]
+    );
+}

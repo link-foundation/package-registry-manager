@@ -1,5 +1,6 @@
 (() => {
   const text = document.body ? document.body.innerText : '';
+  if (/(?:passkey|security key|webauthn|authentication).{0,60}(?:cancelled|canceled)/i.test(text)) return { failure: 'authentication cancelled' };
 
   const challenge =
     ["iframe[src*=\"challenges.cloudflare.com\"]","#challenge-form","#challenge-stage","#cf-challenge-running","#cf-please-wait","#challenge-error-text","input[name=\"cf-turnstile-response\"]",".cf-browser-verification"].some((selector) => document.querySelector(selector)) ||
@@ -23,7 +24,7 @@
     url: location.href,
     failure,
     challenge,
-    dismissed: /(?:passkey|security key|webauthn|authentication).{0,60}(?:cancelled|canceled|dismissed|failed to start|could not start|notallowederror)/i.test(text), key: Boolean(key),
+    dismissed: /(?:passkey|security key|webauthn|authentication).{0,60}(?:dismissed|failed to start|could not start|notallowederror)/i.test(text), key: Boolean(key),
     keyLabel: key ? label(key) : '',
     submit: Boolean(submit),
     filled: Boolean(password && password.value.length > 0),

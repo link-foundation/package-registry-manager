@@ -369,6 +369,16 @@ pub fn plan_prerequisites(
         NODE_ENGINES.into(),
         Some(node_ok),
     )];
+    if plan.registry == Registry::NuGet
+        && plan.steps.iter().any(|step| {
+            matches!(
+                step.id.as_str(),
+                "validate-package" | "verify-nuget-release"
+            )
+        })
+    {
+        items.extend(nuget_tools(plan));
+    }
     let unchecked = if environment.offline {
         "not checked (--offline)"
     } else {
@@ -487,5 +497,80 @@ pub fn render_prerequisites(items: &[Prerequisite]) -> Vec<String> {
                 item.title, item.detected, item.required
             )
         }))
+        .collect()
+}
+
+fn nuget_tools(plan: &SetupPlan) -> Vec<Prerequisite> {
+    let root = std::path::Path::new(&plan.repository.root);
+    let pin = std::fs::read_to_string(root.join("global.json"))
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .and_then(|config| config["sdk"]["version"].as_str().map(|v| format!(" ({v})")))
+        .unwrap_or_default();
+    let workflow = plan
+        .oidc_publisher
+        .as_ref()
+        .map(|p| p.workflow.as_str())
+        .or(plan.package.workflow.as_deref())
+        .unwrap_or_default();
+    let source = if workflow.contains(['/', '\\']) {
+        String::new()
+    } else {
+        std::fs::read_to_string(root.join(".github/workflows").join(workflow)).unwrap_or_default()
+    };
+    let native = plan.package.manifest.to_lowercase().ends_with(".nuspec");
+    let mut tools = vec![
+        (
+            "dotnet",
+            ".NET SDK",
+            format!("SDK compatible with global.json{pin} and workflow build/pack"),
+        ),
+        (
+            "python3",
+            "Python",
+            "manifest and public package validation".to_owned(),
+        ),
+    ];
+    if native {
+        for tool in ["cmake", "conan", "nuget"] {
+            if regex::Regex::new(&format!(
+                r"(?i)\b{tool}\s+(?:build|install|create|pack|--build|-S)\b"
+            ))
+            .expect("fixed tool names")
+            .is_match(&source)
+            {
+                tools.push((tool, tool, format!("native build in {workflow}")));
+            }
+        }
+    }
+    tools
+        .into_iter()
+        .map(|(tool, title, mut required)| {
+            let version = std::process::Command::new(tool)
+                .arg("--version")
+                .current_dir(root)
+                .output()
+                .ok()
+                .filter(|out| out.status.success())
+                .map(|out| {
+                    String::from_utf8_lossy(&out.stdout)
+                        .lines()
+                        .next()
+                        .unwrap_or_default()
+                        .trim()
+                        .to_owned()
+                });
+            let ok = version.is_some();
+            if native && tool != "python3" {
+                required.push_str(" (optional for publisher settings)");
+            }
+            prerequisite(
+                tool,
+                title,
+                version.unwrap_or_else(|| "missing or incompatible".into()),
+                required,
+                Some(ok),
+            )
+        })
         .collect()
 }

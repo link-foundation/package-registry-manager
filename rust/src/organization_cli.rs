@@ -541,9 +541,7 @@ pub async fn run(args: &Args) -> Result<()> {
         let mut browser_options = parse_browser_options(&BrowserArgs {
             channel: args.browser_channel.clone(),
             executable: browser_executable.clone(),
-            import: browser_import
-                .clone()
-                .or_else(|| browser_attach.is_none().then(|| "auto".into())),
+            import: browser_import.clone(),
             import_scope: browser_import_scope.clone(),
             attach: browser_attach.clone(),
             preferences: browser_pref.clone(),

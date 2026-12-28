@@ -16,6 +16,7 @@ export const npmApprovalState = `(() => {
   if (location.protocol === 'chrome-error:') return { failure: 'the approval page could not load' };
   if (location.protocol !== 'https:' || !/(^|\\.)npmjs\\.com$/i.test(location.hostname)) return {};
   const text = document.body?.innerText ?? '';
+  if (/(?:passkey|security key|webauthn|authentication).{0,60}(?:cancelled|canceled)/i.test(text)) return { failure: 'authentication cancelled' };
   if (/something went wrong/i.test(text)) return { failure: 'the approval page reported Something went wrong' };
   if (/\\bexpired\\b|\\binvalid (?:approval|link|session)\\b/i.test(text)) {
     return { failure: 'the approval page reported an expired or invalid link' };
@@ -38,7 +39,7 @@ export const npmApprovalState = `(() => {
     url: location.href,
     challenge,
     cooldown: box ? box.checked : null,
-    dismissed: /(?:passkey|security key|webauthn|authentication).{0,60}(?:cancelled|canceled|dismissed|failed to start|could not start|notallowederror)/i.test(text), key: Boolean(button),
+    dismissed: /(?:passkey|security key|webauthn|authentication).{0,60}(?:dismissed|failed to start|could not start|notallowederror)/i.test(text), key: Boolean(button),
     keyLabel: button ? label(button) : '',
   };
 })()`;

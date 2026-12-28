@@ -16,7 +16,7 @@ use tokio::{
 pub struct ManagedWebDriver {
     client: Client,
     session: String,
-    pub bidi: BidiClient,
+    pub bidi: Option<BidiClient>,
     process: Child,
 }
 
@@ -32,7 +32,72 @@ async fn post(client: &Client, url: &str, body: Value) -> Result<Value> {
     Ok(result["value"].take())
 }
 
+// Safari provides only W3C commands. Its automation window is isolated and
+// disappears on session deletion. Never attach to an existing user window.
+async fn launch_safari(options: &WebDriverOptions, client: Client) -> Result<ManagedWebDriver> {
+    ensure!(
+        cfg!(target_os = "macos"),
+        "Safari automation requires macOS"
+    );
+    let executable = options
+        .driver_executable
+        .as_ref()
+        .context("missing safaridriver")?;
+    let capabilities = build_capabilities(options, std::path::Path::new(""), None)?;
+    let port = std::net::TcpListener::bind(("127.0.0.1", 0))?
+        .local_addr()?
+        .port();
+    let mut process = Command::new(executable)
+        .arg("--port")
+        .arg(port.to_string())
+        .kill_on_drop(true)
+        .spawn()
+        .context("start safaridriver")?;
+    let endpoint = format!("http://127.0.0.1:{port}");
+    let guidance = "Safari requires Allow Remote Automation in Develop and an authorized safaridriver (--enable)";
+    tokio::time::timeout(options.launch_timeout, async {
+        loop {
+            ensure!(process.try_wait()?.is_none(), "{guidance}");
+            if client
+                .get(format!("{endpoint}/status"))
+                .send()
+                .await
+                .is_ok_and(|r| r.status().is_success())
+            {
+                return anyhow::Ok(());
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .context(guidance)??;
+    let value = post(
+        &client,
+        &format!("{endpoint}/session"),
+        json!({"capabilities":{"alwaysMatch":capabilities}}),
+    )
+    .await
+    .context(guidance)?;
+    let id = value["sessionId"]
+        .as_str()
+        .context("missing Safari session")?;
+    Ok(ManagedWebDriver {
+        client,
+        session: format!("{endpoint}/session/{id}"),
+        bidi: None,
+        process,
+    })
+}
+
 pub async fn launch_webdriver(options: WebDriverOptions) -> Result<ManagedWebDriver> {
+    let client = Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(std::time::Duration::from_secs(90))
+        .build()?;
+    if options.browser.is_safari() {
+        return launch_safari(&options, client).await;
+    }
     let profile = options
         .user_data_dir
         .as_deref()
@@ -40,11 +105,6 @@ pub async fn launch_webdriver(options: WebDriverOptions) -> Result<ManagedWebDri
     browser_commander::browser::system_browser::assert_dedicated_user_data_dir(profile)?;
     std::fs::create_dir_all(profile)?;
     let capabilities = build_capabilities(&options, &profile.canonicalize()?, None)?;
-    let client = Client::builder()
-        .no_proxy()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(std::time::Duration::from_secs(90))
-        .build()?;
     let mut process = Command::new("geckodriver")
         .args([
             "--host",
@@ -103,7 +163,7 @@ pub async fn launch_webdriver(options: WebDriverOptions) -> Result<ManagedWebDri
     Ok(ManagedWebDriver {
         client,
         session,
-        bidi: connected?,
+        bidi: Some(connected?),
         process,
     })
 }
@@ -147,13 +207,17 @@ impl ManagedWebDriver {
             cookie["expiry"] = json!(expiry);
         }
         self.bidi
+            .as_ref()
+            .context("BiDi storage unavailable")?
             .send("storage.setCookie", json!({"cookie":cookie}))
             .await?;
         Ok(())
     }
 
     pub async fn close(mut self) -> Result<()> {
-        self.bidi.close().await;
+        if let Some(bidi) = self.bidi {
+            bidi.close().await;
+        }
         let result = self.client.delete(&self.session).send().await;
         let _ = self.process.kill().await;
         result?.error_for_status()?;

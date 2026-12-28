@@ -70,6 +70,7 @@ export class SetupBrowserSession {
         this.plan.registry,
         {
           source,
+          route: this.options.signInRoute,
           ...this.options.importSignInOptions,
           warn: (message) => console.error(`warning: ${message}`),
         },
@@ -82,6 +83,9 @@ export class SetupBrowserSession {
       }
       return result;
     } catch (error) {
+      if (error.selection) {
+        throw error;
+      }
       console.error(
         `warning: could not import identity-provider cookies: ${error.message}`,
       );
@@ -94,38 +98,27 @@ export class SetupBrowserSession {
     if (!this.automation) {
       return undefined;
     }
-    await this.importIdentityProviderCookies();
+    if (this.options.signInCookieSource) {
+      await this.importIdentityProviderCookies();
+    }
+    const { nativeCapabilities } = await import("./native-capabilities.mjs");
+    await nativeCapabilities(this, [
+      ...new Set([
+        ...signInDomains(this.plan.registry, this.options.signInRoute),
+        ...identityProviderDomains(this.plan.registry),
+      ]),
+    ]);
     const { browserApplication, submitPrefilledSignIn } =
       await import("./publisher-form.mjs");
     return submitPrefilledSignIn(this.automation, {
       registry: this.plan.registry,
       route: this.options.signInRoute,
-      savedLogin: await this.savedLogin(),
+      state: (this.signInState ??= {}),
       app: browserApplication(this.options.browserOptions?.channel),
       pid: this.automation.pid?.(),
       log: this.options.log ?? console.error,
       ...options,
     });
-  }
-
-  /**
-   * The password the maintainer saved in their own browser for this registry,
-   * read once from the OS keychain so the automated page needs no Touch ID
-   * autofill. Undefined when no such login exists.
-   */
-  async savedLogin() {
-    if (this.savedLoginValue !== undefined) {
-      return this.savedLoginValue;
-    }
-    const { savedLoginFor } = await import("./saved-login.mjs");
-    const { signInDomains, sourceId } = await import("./sign-in-import.mjs");
-    const browser =
-      sourceId(this.options.openWith || this.browserName) ?? "chrome";
-    this.savedLoginValue = await savedLoginFor(
-      signInDomains(this.plan.registry, this.options.signInRoute),
-      { browser },
-    ).catch(() => undefined);
-    return this.savedLoginValue;
   }
 
   /**
@@ -250,10 +243,8 @@ export class SetupBrowserSession {
           ...this.options.importDiscovery,
         }),
         headless,
-        passive:
-          headless ||
-          this.options.publisherAudit ||
-          ["npm", "crates-io"].includes(this.plan.registry),
+        // Registry setup must never clean up unrelated restored tabs.
+        passive: true,
         profile: this.options.browserProfile,
         verbose: quiet ? false : this.options.verbose,
         domains,

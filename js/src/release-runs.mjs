@@ -23,7 +23,8 @@ export function rejectedFor(output, { registry, package: item }) {
     );
   });
 }
-const PUBLISH_JOB = /(?:^|[^a-z])(?:publish(?:ing)?|preflight)(?:[^a-z]|$)/i;
+const PUBLISH_JOB =
+  /(?:^|[^a-z])(?:publish(?:ing)?|preflight|check API key authentication|prepare-release \/ authenticate)(?:[^a-z]|$)/i;
 
 /** Only failed publish/preflight jobs (or failed publishing steps) qualify. */
 export function failedPublishingJob(jobs) {
@@ -280,4 +281,41 @@ export async function failureLog(session, step) {
     logs.push(result.stdout);
   }
   return { code: 0, stdout: logs.join("\n") };
+}
+
+export function nugetAuthenticationBlocked(item, jobs) {
+  return (
+    item.registry === "nuget" &&
+    jobs.some(
+      (job) =>
+        job.conclusion === "failure" &&
+        (/prepare-release \/ authenticate$/i.test(job.name) ||
+          job.failed_steps?.some((step) =>
+            /check API key authentication/i.test(step),
+          )),
+    )
+  );
+}
+
+export async function nugetUserState(item, repo, options) {
+  if (!repo) {
+    return "unknown";
+  }
+  try {
+    const github =
+      options.github ?? (await import("./github.mjs")).githubServices(options);
+    const variable = await github
+      .variables({
+        repo,
+        ...(item.environment ? { environment: item.environment } : {}),
+      })
+      .effective("NUGET_USER");
+    return variable.verified
+      ? variable.value
+        ? "configured"
+        : "missing"
+      : "unknown";
+  } catch {
+    return "unknown";
+  }
 }

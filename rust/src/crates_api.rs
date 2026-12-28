@@ -257,10 +257,7 @@ pub async fn sign_in(
             session = read_session(host).await?;
         }
     }
-    eprintln!(
-        "  Signed in to crates.io as {}.",
-        session.login.as_deref().unwrap_or("your account")
-    );
+    eprintln!("  Signed in to crates.io.");
     if !session.email_verified {
         let sent = if session.email_sent {
             " A verification email was sent; follow its link,"

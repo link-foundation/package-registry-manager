@@ -69,7 +69,9 @@ pub fn launch_options(
         options = options.executable_path(executable);
     }
     options.preferences.clone_from(&browser.preferences);
-    if browser.attach.is_some() {
+    if browser.attach.is_some()
+        || browser_commander::browser::safari::is_safari_channel(&browser.channel)
+    {
         return options;
     }
     options = options.user_data_dir(profile);
@@ -78,20 +80,16 @@ pub fn launch_options(
         .import
         .as_ref()
         .filter(|source| !IMPORT_CHOICES.contains(&source.browser.as_str()))
+        .filter(|_| browser.import_scope == ImportScope::Full || !domains.is_empty())
     {
         let mut migration = MigrationSource::new(&source.browser);
         if let Some(name) = &source.profile {
             migration = migration.profile(name);
         }
         options = options.migrate_from(migration);
-        if browser.import_scope != ImportScope::Full && !domains.is_empty() {
-            let include = if browser.import_scope == ImportScope::SavedLogins {
-                vec!["cookies", "passwords", "passkeys"]
-            } else {
-                vec!["cookies"]
-            };
+        if browser.import_scope != ImportScope::Full {
             options = options
-                .migrate_include(include)
+                .migrate_include(vec!["cookies"])
                 .migrate_domains(domains.iter().copied());
         }
     }
@@ -208,6 +206,15 @@ impl Automation {
         if browser.attach == Some(AttachMode::Extension) {
             return connect_extension().await;
         }
+        if browser_commander::browser::safari::is_safari_channel(&browser.channel) {
+            anyhow::ensure!(
+                browser.attach.is_none() && browser.import.is_none(),
+                "Safari requires an isolated automation session"
+            );
+            let options = launch_options(browser, profile, verbose, domains);
+            let driver = Box::pin(crate::webdriver_automation::connect(options, domains)).await?;
+            return Ok(Self::WebDriver(Box::new(driver)));
+        }
         let mut options = if headless {
             quiet_launch_options(browser, profile, verbose, domains)
         } else {
@@ -256,6 +263,9 @@ impl Automation {
         let start = domains.first().map_or_else(
             || browser_cdp::DEFAULT_START.to_owned(),
             |domain| match *domain {
+                "nuget.org" | "www.nuget.org" => {
+                    "https://www.nuget.org/account/TrustedPublishing".to_owned()
+                }
                 "npmjs.com" => "https://www.npmjs.com/".to_owned(),
                 _ => format!("https://{domain}/"),
             },
@@ -302,7 +312,7 @@ impl Automation {
     /// Reuse the loaded registry page. Approval links always use goto instead.
     pub(crate) async fn ensure_registry(&mut self, url: &str) -> Result<()> {
         if let Self::Attached(browser) = self {
-            return browser.select_origin(url).await.map(|_| ());
+            return browser.select_origin(url, false).await.map(|_| ());
         }
         if self
             .evaluate("location.origin")
@@ -317,7 +327,7 @@ impl Automation {
     /// Always visit the fresh approval URL, including on a reused npm tab.
     pub(crate) async fn open_approval(&mut self, url: &str) -> Result<()> {
         if let Self::Attached(browser) = self {
-            if !browser.select_origin(url).await? {
+            if !browser.select_origin(url, false).await? {
                 browser.page.goto(url).await?.wait_for_navigation().await?;
             }
             return Ok(());
@@ -327,11 +337,20 @@ impl Automation {
 
     /// Opens `url`; the extension opens a new tab first, then navigates it.
     pub async fn goto(&mut self, url: &str) -> Result<()> {
+        self.navigate(url, false).await
+    }
+    pub(crate) async fn navigate(&mut self, url: &str, refresh: bool) -> Result<()> {
+        anyhow::ensure!(
+            !url.to_ascii_lowercase().starts_with("about:blank"),
+            "A real destination is required"
+        );
         if let Self::WebDriver(driver) = self {
             return driver.goto(url).await;
         }
         if let Self::Attached(browser) = self {
-            browser.page.goto(url).await?.wait_for_navigation().await?;
+            if !browser.select_origin(url, refresh).await? {
+                browser.page.goto(url).await?.wait_for_navigation().await?;
+            }
             return Ok(());
         }
         if let Some(page) = self.page() {
@@ -448,6 +467,10 @@ impl Automation {
     /// whether it could. The user's own browser is never touched.
     pub async fn clear_cookies(&self, domains: &[&str]) -> Result<bool> {
         if let Self::WebDriver(driver) = self {
+            if driver.bidi.is_none() {
+                // Safari discards the isolated session on close.
+                return Ok(false);
+            }
             crate::webdriver_automation::clear_cookies(driver, domains).await?;
             return Ok(true);
         }
@@ -469,6 +492,7 @@ impl Automation {
         match self {
             Self::Extension { mut relay, session } => {
                 if let Some(session) = session {
+                    let _ = session.send("Page.close", json!({})).await;
                     let _ = session.detach().await;
                 }
                 relay.close().await;
@@ -480,7 +504,8 @@ impl Automation {
             Self::WebDriver(driver) => {
                 let _ = driver.close().await;
             }
-            Self::Attached(_) | Self::Snapshot(_) => {}
+            Self::Attached(mut browser) => browser.close_owned().await,
+            Self::Snapshot(_) => {}
         }
     }
 }

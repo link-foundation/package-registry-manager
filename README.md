@@ -303,7 +303,7 @@ channel with its default launch settings. Launch options include:
   cookies, history, and other data from one of your browser profiles into the
   dedicated profile before it starts, so registry sessions carry over without
   automating your real profile. `default` takes the system default browser
-  and `auto` first discovers registry cookies, then usable saved logins.
+  and `auto` discovers registry cookies and pauses if multiple profiles match.
   Both CLIs accept every id in Browser Commander's public catalogue, including
   Safari, Safari Technology Preview, Opera, Vivaldi, Arc, and Firefox forks.
   The import list, default-browser identification, and display names come from
@@ -313,34 +313,32 @@ channel with its default launch settings. Launch options include:
   sign-in domains (`crates.io` and `github.com` for crates.io, `npmjs.com`
   for npm, `pypi.org` and `github.com` for PyPI) instead of the whole profile;
   it is the default for `default`, `auto`, and all Firefox-target imports.
-  When `auto` finds no cookies, it imports only usable saved passwords/passkeys
-  for those domains. Password autofill requires a Chromium target; Safari
-  passwords need an export and native passkeys are currently non-exportable.
-  Sign-in pages then try an available passkey first (Touch ID, Face ID,
-  Windows Hello, or a security key), then a GitHub button where the page offers
-  one (PyPI, crates.io, Packagist, RubyGems, JSR, Open VSX, and NuGet's GitHub
-  route), and only then the prefilled password form. A passkey is never exported: the platform
-  prompt authenticates into the dedicated profile, whose session is retained
-  for later publish approvals. npm's web login has no GitHub or passkey
-  option, so it still needs the prefilled password (and any 2FA). On macOS a locked
-  screen pauses the sign-in wait, wakes the display, and brings the automated
-  browser back to the front as soon as the Mac is unlocked, instead of failing
-  the attempt while the screen is asleep.
-  If no usable login exists, the CLI names the installed browsers before
-  opening the form. Safari access denial opens Full Disk Access settings and
-  explains that the terminal app must be restarted after granting access.
-- Without `--browser-import`, the profile stays fresh. When a sign-in step
-  finds no session and an installed browser holds cookies for the registry's
-  sign-in domains, the CLI asks once whether to import only those cookies.
+  Sign-in reuses a verified session, then prefers passkeys, direct sign-in
+  through the registry or its native provider, and finally GitHub where supported.
+  NuGet can require Microsoft account entry before offering a passkey.
+  Complete any provider approval in the browser. A pending approval does
+  not expire into an automatic attempt with another identity.
+- Without `--browser-import`, PRM leaves other profiles alone. Native discovery
+  checks the current origin for WebAuthn and AutoFill support. The OS or
+  browser controls the picker, including Apple Passwords / iCloud Keychain
+  and third-party providers when enabled. PRM cannot enumerate their contents.
+  Browser installation and support for an API do not establish account access.
+  Use `--verbose` for redacted diagnostics. Passive discovery never opens Settings.
   Safari imports require permission to read its protected profile files on
   macOS. Catalogue entries describe discovery; available data classes depend
   on the source and Browser Commander's migration support. DuckDuckGo is
   currently detection-only. Firefox imports sign-in cookies through BiDi;
   full target migration, snapshots, `--browser-pref`, and Chromium launch
   restrictions are unavailable for Firefox in the current upstream release
-  and produce explicit errors. Safari and Safari Technology Preview are
-  import sources; selecting them as launch channels reports that the catalogue
-  has no control protocol, pending [Safari launcher support](https://github.com/link-foundation/browser-commander/issues/126).
+  and produce explicit errors.
+- On macOS, `--browser-channel safari` and `--browser-channel safari-tp`
+  use [Safari WebDriver](https://github.com/link-foundation/browser-commander/pull/127).
+  Enable Allow Remote Automation in Safari’s Develop menu and authorize
+  the corresponding `safaridriver` before use. PRM never changes these settings.
+  Safari opens an isolated, visible automation window. It cannot reuse your
+  normal tabs or a persistent profile. Profile imports, snapshots and
+  `--keep-browser-open` are unavailable for this target. Apple Passwords
+  and passkey availability depend on the OS and the automation session.
 - `--browser-attach snapshot[:<profile>]` fills forms in a temporary copy of
   your own profile of the `--browser-channel` browser (default `Default`),
   which is deleted afterwards. `--browser-attach extension` drives your
@@ -882,7 +880,7 @@ The CLIs intentionally use the same options and JSON schema:
 | `--browser-executable <path>`                           | Launch this browser executable instead of the channel's                                                                                                                                          |
 | `--browser-profile <path>`                              | Choose the dedicated automation profile used to fill forms (default: per-user state directory)                                                                                                   |
 | `--browser-import <browser>[:<profile>]\|default\|auto` | Import from any browser id in Browser Commander's catalogue; `default` selects the system default browser and `auto` discovers a registry sign-in                                                |
-| `--browser-import-scope <full\|domains>`                | Import the whole profile, or only registry-domain data; `auto` falls back from cookies to supported saved logins (default: `full` for a named browser, `domains` otherwise)                      |
+| `--browser-import-scope <full\|domains>`                | Import the whole profile or only registry-domain cookies (default: `full` for a named browser, `domains` otherwise)                      |
 | `--browser-attach snapshot[:<profile>]\|extension`      | Fill forms in a temporary copy of your profile, or in your running browser through the Browser Commander extension                                                                               |
 | `--browser-pref <key=value>`                            | Set a preference in the automated profile; may be repeated                                                                                                                                       |
 | `--browser-restriction <name>`                          | Add a launch restriction or preset, such as `no-extensions`; may be repeated                                                                                                                     |
@@ -1040,3 +1038,29 @@ prepare hooks. These commands run with your account permissions. A worktree
 isolates checkout files but provides no process sandbox. Packing and installation
 still disable lifecycle scripts. PRM checks the exported files, including wildcard
 targets, and compares the archive SHA-512 again before upload.
+
+### Choosing a sign-in account
+
+For a machine without the required local SDK, use
+`setup --registry nuget --package NAME --publisher-only --execute` to reconcile
+the policy and effective `NUGET_USER` alone. This skips local builds, release
+dispatch, public consumer verification and fallback secret changes. A temporary
+policy still needs a successful publication before the window expires.
+
+An ambiguous GitHub account or automatic browser import pauses the command
+with exit status 4. Read the numbered `choices` in the `selection_required`
+JSON result. Ask the operator to choose, then prefix the **same command**
+with `PRM_GITHUB_CHOICE=<reference>` for GitHub or
+`PRM_SIGN_IN_CHOICE=<reference>` for a browser profile. Keep the first prefix
+if both choices are needed. Cancel by stopping. Neither `--yes` nor
+`--browser-import auto` selects among accounts. References expire in five
+minutes and are bound to the command, repository and available choices.
+Browser profile references also depend on the selected GitHub actor.
+If a selected session fails verification, choose explicitly from any remaining
+profiles. Unlock unavailable providers before repeating discovery.
+
+An explicit GitHub token already selects an actor. Otherwise PRM verifies the
+chosen actor through gh for this process without switching the global account.
+Registry identities and package owners are independent. For credentials that
+cannot be enumerated, choose the account in the browser or OS AutoFill or
+passkey picker. An installed browser does not prove a credential is available.
