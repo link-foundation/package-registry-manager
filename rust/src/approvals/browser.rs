@@ -16,7 +16,7 @@ const STATE: &str = r"(() => {
   if (location.protocol !== 'https:' || !/(^|\.)npmjs\.com$/i.test(location.hostname)) return {};
   const text = document.body?.innerText ?? '';
   if (/(?:passkey|security key|webauthn|authentication).{0,60}(?:cancelled|canceled)/i.test(text)) return { failure: 'authentication cancelled' };
-  if (document.querySelector('#challenge-form,#challenge-stage,iframe[src*=cloudflare]') || /performing security verification|checking your browser|just a moment|verify you are human/i.test(text)) return { challenge:true, hidden:document.hidden };
+  if (document.querySelector('#challenge-form,#challenge-stage,iframe[src*=cloudflare]') || /performing security verification|checking your browser|just a moment|verify you are human/i.test(text)) return { challenge:true };
   if (/something went wrong/i.test(text)) return { failure: 'the approval page reported Something went wrong' };
   if (/\bexpired\b|\binvalid (?:approval|link|session)\b/i.test(text)) {
     return { failure: 'the approval page reported an expired or invalid link' };
@@ -30,7 +30,7 @@ const STATE: &str = r"(() => {
     if (marked !== button) marked.removeAttribute('data-prm-npm-security-key');
   }
   button?.setAttribute('data-prm-npm-security-key', '');
-  return { hidden:document.hidden, cooldown: box ? box.checked : null, dismissed: /(?:passkey|security key|webauthn|authentication).{0,60}(?:dismissed|failed to start|could not start|notallowederror)/i.test(text), key: Boolean(button) };
+  return { cooldown: box ? box.checked : null, dismissed: /(?:passkey|security key|webauthn|authentication).{0,60}(?:dismissed|failed to start|could not start|notallowederror)/i.test(text), key: Boolean(button) };
 })()";
 
 #[derive(Default, Deserialize)]
@@ -42,8 +42,6 @@ struct State {
     dismissed: bool,
     #[serde(default)]
     challenge: bool,
-    #[serde(default)]
-    hidden: bool,
     failure: Option<String>,
 }
 
@@ -143,7 +141,7 @@ async fn watch_page(
         strategy.pause(paused);
         let started = Instant::now();
         let state = page.state().await;
-        if !raised && state.hidden && (state.key || state.challenge) {
+        if !raised && (state.key || state.challenge) {
             raised = true;
             page.raise_tab().await;
         }
@@ -222,7 +220,6 @@ mod tests {
             let mut state = State {
                 cooldown: Some(self.box_clicks.get() >= 2),
                 key: true,
-                hidden: true,
                 dismissed: false,
                 challenge: false,
                 failure: None,

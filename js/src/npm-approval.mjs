@@ -38,7 +38,6 @@ export const npmApprovalState = `(() => {
   return {
     url: location.href,
     challenge,
-    hidden: document.visibilityState === "hidden",
     cooldown: box ? box.checked : null,
     dismissed: /(?:passkey|security key|webauthn|authentication).{0,60}(?:dismissed|failed to start|could not start|notallowederror)/i.test(text), key: Boolean(button),
     keyLabel: button ? label(button) : '',
@@ -100,8 +99,8 @@ export async function watchNpmApproval(
       await capture("failure");
       return state.failure;
     }
-    // Chromium throttles actionability checks in hidden background targets.
-    if (!raised && state?.hidden && (state.key || state.challenge)) {
+    // CDP may report visible even while background animation frames are suspended.
+    if (!raised && (state?.key || state?.challenge)) {
       raised = true;
       await page.focus?.();
     }

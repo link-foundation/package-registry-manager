@@ -199,7 +199,7 @@ test(
           log: () => {},
         });
         assert.match(failure, /Something went wrong/);
-        assert.ok(raises <= 1);
+        assert.equal(raises, 1);
         assert.equal(
           await attached.evaluate("document.querySelector('input').checked"),
           true,
