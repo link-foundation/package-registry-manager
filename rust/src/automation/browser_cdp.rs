@@ -319,6 +319,14 @@ impl AttachedBrowser {
             .join(format!(".prm-target-{}-{}", std::process::id(), id.inner()))
     }
 
+    pub(super) async fn close_approvals(&mut self) {
+        let pending = std::mem::take(&mut self.owned);
+        let (approvals, other) = pending.into_iter().partition(|(url, _)| npm_approval(url));
+        self.owned = approvals;
+        self.close_owned().await;
+        self.owned = other;
+    }
+
     pub(super) async fn close_owned(&mut self) {
         for (start, id) in std::mem::take(&mut self.owned) {
             if let Ok(page) = self.browser.get_page(id.clone()).await {

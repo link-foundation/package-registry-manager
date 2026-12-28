@@ -501,6 +501,18 @@ export async function connectAutomation(
         () => capturePageLinks(page, options),
       );
     },
+    async closeApproval() {
+      if (
+        page &&
+        owned.has(page) &&
+        ["https://www.npmjs.com", "https://npmjs.com"].includes(
+          owned.get(page).origin,
+        ) &&
+        (endpoint || context.pages().length > 1)
+      ) {
+        await this.closePage();
+      }
+    },
     async closePage() {
       const previous = page;
       if (!previous) {
@@ -557,6 +569,7 @@ async function connectExtension(dependencies) {
   let session = null;
   let currentUrl = "",
     ownedId,
+    origin,
     borrowed = false;
   const api = {
     async goto(url, { refresh = false } = {}) {
@@ -569,7 +582,10 @@ async function connectExtension(dependencies) {
       if (!refresh && currentUrl === url && session) {
         return;
       }
-      if (borrowed && currentUrl !== url) {
+      if (
+        (borrowed && currentUrl !== url) ||
+        (current && !registryLocation(currentUrl, origin))
+      ) {
         await api.closePage();
       }
       if (!current) {
@@ -593,6 +609,7 @@ async function connectExtension(dependencies) {
           ownedId = existing ? existing.tabId : (await relay.newTab(url)).tabId;
           session = await relay.session(ownedId);
         }
+        origin = new URL(url).origin;
         currentUrl =
           (await relay.tabs()).find((t) => t.tabId === ownedId)?.url ?? "";
       } catch {
@@ -639,6 +656,11 @@ async function connectExtension(dependencies) {
         (await relay.tabs()).find((t) => t.tabId === ownedId)?.url ?? "";
       return result.value;
     },
+    async closeApproval() {
+      if (["https://www.npmjs.com", "https://npmjs.com"].includes(origin)) {
+        await api.closePage();
+      }
+    },
     /** Closes only the working tab, keeping the relay for a fresh attempt. */
     async closePage() {
       const tab =
@@ -646,7 +668,13 @@ async function connectExtension(dependencies) {
         (ownedId === undefined
           ? null
           : await relay.session(ownedId).catch(() => null));
+      if (tab && !borrowed && origin) {
+        const active = await relay.tabs().catch(() => []);
+        const target = active.find((t) => t.tabId === ownedId);
+        borrowed = !target || !registryLocation(target.url, origin);
+      }
       ownedId = undefined;
+      origin = undefined;
       session = null;
       currentUrl = "";
       if (!borrowed) {

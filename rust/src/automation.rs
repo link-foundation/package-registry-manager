@@ -328,6 +328,12 @@ impl Automation {
         self.goto(url).await
     }
 
+    pub(crate) async fn close_approvals(&mut self) {
+        if let Self::Attached(browser) = self {
+            browser.close_approvals().await;
+        }
+    }
+
     /// Always visit the fresh approval URL, including on a reused npm tab.
     pub(crate) async fn open_approval(&mut self, url: &str) -> Result<()> {
         self.navigate(url, true)
