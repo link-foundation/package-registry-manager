@@ -369,6 +369,13 @@ pub fn plan_prerequisites(
         NODE_ENGINES.into(),
         Some(node_ok),
     )];
+    if plan.registry == Registry::NuGet {
+        for (tool,title,required) in [("dotnet",".NET SDK","SDK compatible with repository global.json and workflow pack/build (optional for native publisher settings)"),("python3","Python","manifest and public package validation")] {
+    let version=std::process::Command::new(tool).arg("--version").current_dir(&plan.repository.root).output().ok().filter(|v|v.status.success()).map(|v|String::from_utf8_lossy(&v.stdout).trim().to_owned());
+    let ok=version.is_some();
+    items.push(prerequisite(tool,title,version.unwrap_or_else(||"missing or incompatible".into()),required.into(),Some(ok)));
+    }
+    }
     let unchecked = if environment.offline {
         "not checked (--offline)"
     } else {

@@ -120,6 +120,7 @@ export function nugetPolicyState(policies, expected, actualUsername) {
   return {
     status,
     verified: status === "active",
+    ready_for_publish: ["active", "temporarily-active"].includes(status),
     policy_id: policy.id,
     ...(shadowed.length ? { shadowed_policy_ids: shadowed } : {}),
   };

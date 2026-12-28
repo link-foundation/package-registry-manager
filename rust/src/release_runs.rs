@@ -35,7 +35,7 @@ pub fn eligible_release_runs(runs: Vec<Value>, branch: &str) -> Vec<Value> {
 /// Only failed publish/preflight jobs or failed publishing steps qualify.
 #[must_use]
 pub fn failed_publishing_job(jobs: &Value) -> bool {
-    let name = Regex::new(r"(?i)(?:^|[^a-z])(?:publish(?:ing)?|preflight)(?:[^a-z]|$)")
+    let name = Regex::new(r"(?i)(?:^|[^a-z])(?:publish(?:ing)?|preflight|check API key authentication|prepare-release / authenticate)(?:[^a-z]|$)")
         .expect("valid publishing job pattern");
     jobs.as_array().is_some_and(|jobs| {
         jobs.iter().any(|job| {

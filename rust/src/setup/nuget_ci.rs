@@ -30,30 +30,55 @@ pub fn required_jobs(package: &crate::model::Package) -> Vec<String> {
 /// and unchanged-component jobs legitimately skip on a push to main.
 #[must_use]
 pub fn unmet_jobs(jobs: &[Value], required: &[String]) -> Vec<Value> {
-    let is_required = |job: &Value| {
-        required.is_empty()
-            || job["name"]
-                .as_str()
-                .unwrap_or_default()
-                .split(" / ")
-                .any(|segment| required.iter().any(|name| name == segment.trim()))
+    let matches = |job: &Value, name: &str| {
+        let actual = job["name"].as_str().unwrap_or_default();
+        actual.eq_ignore_ascii_case(name)
+            || actual.split(" / ").any(|segment| {
+                segment
+                    .split(" (")
+                    .next()
+                    .unwrap_or_default()
+                    .trim()
+                    .eq_ignore_ascii_case(name)
+            })
     };
-    let mut unmet: Vec<Value> = jobs
+    let mut unmet: Vec<_> = jobs
         .iter()
         .filter(|job| {
-            !(job["conclusion"] == "success" || job["conclusion"] == "skipped")
-                || (job["conclusion"] == "skipped" && is_required(job))
+            job["conclusion"] != "success"
+                && (job["conclusion"] != "skipped"
+                    || required.is_empty()
+                    || required.iter().any(|name| matches(job, name)))
         })
         .cloned()
         .collect();
-    if !required.is_empty()
-        && !jobs
-            .iter()
-            .any(|job| is_required(job) && job["conclusion"] == "success")
-    {
-        unmet.push(serde_json::json!({"name": required.join(", "), "conclusion": "missing"}));
+    for name in required.iter().collect::<std::collections::BTreeSet<_>>() {
+        if !jobs.iter().any(|job| matches(job, name)) {
+            unmet.push(serde_json::json!({"name":name,"conclusion":"missing"}));
+        }
     }
     unmet
+}
+
+fn relevant_job(job: &Value, auth: bool) -> bool {
+    std::iter::once(job)
+        .chain(job["steps"].as_array().into_iter().flatten())
+        .any(|step| {
+            let name = step["name"].as_str().unwrap_or_default().to_lowercase();
+            [
+                "publish",
+                "pushnuget",
+                "pushtonuget",
+                "push package",
+                "nuget push",
+            ]
+            .iter()
+            .any(|s| name.contains(s))
+                || auth
+                    && ["authenticate", "api key authentication", "nuget/login"]
+                        .iter()
+                        .any(|s| name.contains(s))
+        })
 }
 
 impl Session<'_> {
@@ -122,7 +147,7 @@ impl Session<'_> {
                 .as_array()
                 .context("jobs are unavailable")?
                 .iter()
-                .filter(|job| job["conclusion"] == "failure")
+                .filter(|job| job["conclusion"] == "failure" && relevant_job(job, true))
             {
                 let source = self
                     .release_query(&[
@@ -227,7 +252,12 @@ impl Session<'_> {
             );
         }
         let mut methods = Vec::new();
-        for job in jobs {
+        let pkg = &self.plan.package;
+        let expected = pkg.version.as_deref();
+        for job in jobs
+            .iter()
+            .filter(|job| job["conclusion"] == "success" && relevant_job(job, false))
+        {
             let source = self
                 .release_query(&[
                     "run",
@@ -240,15 +270,43 @@ impl Session<'_> {
                     "--log",
                 ])
                 .await?;
+            if let Some(version) = expected {
+                let log = source.to_lowercase();
+                let marker =
+                    format!("pushing {}.{version}.nupkg to 'https://", pkg.name).to_lowercase();
+                if log.contains("nuget/login@")
+                    && log.contains("dotnet nuget push")
+                    && log
+                        .lines()
+                        .filter(|s| s.contains("pushing ") && s.contains(".nupkg"))
+                        .count()
+                        == 1
+                    && log
+                        .lines()
+                        .any(|s| s.contains(&marker) && s.contains("api.nuget.org"))
+                    && log.contains("your package was pushed.")
+                    && ![
+                        "already exists",
+                        "conflict",
+                        "skipping duplicate",
+                        "login failed",
+                    ]
+                    .iter()
+                    .any(|s| log.contains(s))
+                {
+                    methods.push(serde_json::json!({"job":job["name"],"evidence":{"selected_method":"trusted-publishing","package_id":pkg.name,"version":version,"publication":"accepted"}}));
+                }
+            }
             for line in source.lines() {
-                if let Some(start) = line.find("{\"selected_method\"") {
+                if let Some(start) = line.find('{') {
                     if let Ok(evidence) = serde_json::from_str::<Value>(&line[start..]) {
                         if evidence["publication"] == "accepted"
                             && evidence["package_id"].as_str().is_some_and(|name| {
                                 name.eq_ignore_ascii_case(&self.plan.package.name)
                             })
                             && evidence["version"].as_str().is_some_and(|version| {
-                                !version.is_empty()
+                                expected.is_none_or(|v| v == version)
+                                    && version.as_bytes().first().is_some_and(u8::is_ascii_digit)
                                     && version
                                         .bytes()
                                         .all(|c| c.is_ascii_alphanumeric() || b".+-".contains(&c))
@@ -259,7 +317,7 @@ impl Session<'_> {
                             )
                         {
                             methods
-                                .push(serde_json::json!({"job":job["name"],"evidence":evidence}));
+                                .push(serde_json::json!({"job":job["name"],"evidence":{"selected_method":evidence["selected_method"],"package_id":pkg.name,"version":evidence["version"],"publication":"accepted"}}));
                         }
                     }
                 }
@@ -304,7 +362,11 @@ impl Session<'_> {
                     "python3",
                     &[
                         &file.to_string_lossy(),
-                        "--verify-public",
+                        if pkg.manifest.to_lowercase().ends_with(".nuspec") {
+                            "--verify-native"
+                        } else {
+                            "--verify-public"
+                        },
                         &self.plan.package.name,
                         version,
                     ],
@@ -314,6 +376,21 @@ impl Session<'_> {
             .await?;
         if result.code != 0 {
             bail!("exact NuGet public download and consumer restore/build remain unverified");
+        }
+        if let Some(policy) = self.values.get("temporary_nuget") {
+            let expected: Value = serde_json::from_str(policy)?;
+            let fresh = self.inspect_nuget(&expected).await?;
+            let activation = crate::nuget_policy::state(
+                fresh["policies"]
+                    .as_array()
+                    .context("missing policy readback")?,
+                &expected,
+                fresh["username"].as_str().unwrap_or_default(),
+            )?;
+            println!("{}", serde_json::json!({"nuget_policy":activation}));
+            if activation["verified"] != true {
+                bail!("NuGet permanent activation remains unverified after publication");
+            }
         }
         println!(
             "{}",

@@ -125,7 +125,7 @@ async fn poll(
             "event": run["event"], "created_at": run["createdAt"], "updated_at": run["updatedAt"]
         },
         "version": run["headBranch"].as_str().filter(|s| TAG.is_match(s)).map(|s| s.trim_start_matches('v')),
-        "jobs": jobs, "job_count": jobs.len(), "failed_jobs": failed,
+        "publish_failure":package_registry_manager::release_runs::failed_publishing_job(&run["jobs"]), "jobs": jobs, "job_count": jobs.len(), "failed_jobs": failed,
         "active_jobs": active, "completed_job_count": jobs.len() - active.len()
     }))
 }
@@ -500,6 +500,21 @@ fn excluded(item: &Package) -> bool {
             .is_some_and(|v| !v.is_empty())
 }
 
+fn authentication_blocked(item: &Package, release: &Value) -> bool {
+    item.registry == Registry::NuGet
+        && release["jobs"].as_array().is_some_and(|jobs| {
+            jobs.iter().any(|job| {
+                job["conclusion"] == "failure"
+                    && (job["name"]
+                        .as_str()
+                        .is_some_and(|name| name.ends_with("prepare-release / authenticate"))
+                        || job["failed_steps"].as_array().is_some_and(|steps| {
+                            steps.iter().any(|s| s == "Check API key authentication")
+                        }))
+            })
+        })
+}
+
 fn job_state(item: &Package, release: &Value) -> Option<&'static str> {
     if item.registry == Registry::Npm && release["npm_versions"][&item.name].is_string() {
         return Some("succeeded");
@@ -512,6 +527,9 @@ fn job_state(item: &Package, release: &Value) -> Option<&'static str> {
             _ => None,
         };
     };
+    if authentication_blocked(item, release) {
+        return Some("failed");
+    }
     let mut result = "unknown";
     for job in jobs {
         let Some(name) = job["name"].as_str() else {
@@ -633,6 +651,9 @@ fn package_status(
         "excluded" => "confirm package ownership and scope",
         _ => "check the public version and release jobs",
     });
+    if authentication_blocked(item, release) {
+        row["action"]=json!("NuGet authentication check failed before push. Verify the publisher and effective NUGET_USER before resuming the saved release. Push authorization is unknown.");
+    }
     let action = match readiness {
         "verified" => "none",
         "unsupported" => "check provider credentials or the release tag",

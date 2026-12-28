@@ -110,3 +110,63 @@ test("NuGet verifier tolerates expected skips but not a skipped required release
   assert.ok(unmetJobs(jobs, required).length > 0);
   assert.ok(unmetJobs([{ name: "x", conclusion: "skipped" }], []).length > 0);
 });
+
+test("every reusable job and matrix must pass", async () => {
+  const { unmetJobs } = await import("../src/nuget-ci.mjs");
+  assert.deepEqual(
+    unmetJobs([{ name: "A", conclusion: "success" }], ["A", "B", "B"]),
+    [{ name: "B", conclusion: "missing" }],
+  );
+  assert.deepEqual(
+    unmetJobs([{ name: "A / B (linux)", conclusion: "success" }], ["A", "B"]),
+    [],
+  );
+});
+
+test("only publishing job logs can prove an exact upload", async () => {
+  const f = fixture();
+  f.jobs.push({ id: 31, name: "lint", conclusion: "success" });
+  f.session.options.github.runs.jobLog = async (_, id) => {
+    assert.equal(id, 30);
+    return 'prefix {"package_id":"A.Lib","version":"1.0.0","publication":"accepted","selected_method":"trusted-publishing"}';
+  };
+  await verifyNugetRelease(f.session);
+  f.session.plan.package.version = "2.0.0";
+  await assert.rejects(verifyNugetRelease(f.session), /unverified/);
+});
+
+test("reusable NuGet authentication rejection blocks retry before push", async () => {
+  const { packageStatuses } = await import("../src/status.mjs");
+  const { failedPublishingJob } = await import("../src/release-runs.mjs");
+  const { AUTH_FAILURE_PATTERNS } =
+    await import("../src/publishing-policy.mjs");
+  const jobs = [
+    {
+      name: "prepare-release / authenticate",
+      conclusion: "failure",
+      failed_steps: [
+        "Check API key authentication before building the saved release",
+      ],
+    },
+  ];
+  assert.ok(failedPublishingJob(jobs));
+  assert.ok(
+    new RegExp(AUTH_FAILURE_PATTERNS.nuget.join("|"), "i").test(
+      "NuGet rejected NUGET_TOKEN (HTTP 403).",
+    ),
+  );
+  const [row] = packageStatuses(
+    [
+      {
+        registry: "nuget",
+        name: "A.Lib",
+        publishable: true,
+        version: "1.0.0",
+        expected_version_exists: false,
+      },
+    ],
+    { jobs },
+  );
+  assert.equal(row.release_evidence.job_state, "failed");
+  assert.match(row.action, /NUGET_USER/);
+});

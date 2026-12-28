@@ -140,10 +140,26 @@ export async function configureNuget(session) {
     state = nugetPolicyState(snapshot.policies, expected, snapshot.username);
   }
   console.log(JSON.stringify({ nuget_policy: state }));
-  if (!state.verified) {
+  if (!state.ready_for_publish) {
     throw new Error(
-      `NuGet policy is ${state.status}; publication remains unverified`,
+      `NuGet policy is ${state.status}; confirm the repository binding and renew expired activation in NuGet Trusted Publishing before retrying`,
     );
+  }
+  if (!state.verified) {
+    session.refreshActivation = async () => {
+      const fresh = await inspect();
+      const activation = nugetPolicyState(
+        fresh.policies,
+        expected,
+        fresh.username,
+      );
+      console.log(JSON.stringify({ nuget_policy: activation }));
+      if (!activation.verified) {
+        throw new Error(
+          "NuGet permanent activation remains unverified after publication",
+        );
+      }
+    };
   }
   const scope = {
     repo: `${expected.organization}/${expected.repository}`,

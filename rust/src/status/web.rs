@@ -74,7 +74,10 @@ fn nuget(item: &mut Package, slug: &str, snapshot: &Value, ids: &Value) -> Optio
     let verified = if let Some(p) = candidate {
         p["owner_id"].as_str()?.parse::<u64>().ok()? == ids["owner"]["id"].as_u64()?
             && p["repository_id"].as_str()?.parse::<u64>().ok()? == ids["id"].as_u64()?
-            && p["activation"] == "active"
+            && matches!(
+                p["activation"].as_str(),
+                Some("active" | "temporarily-active")
+            )
             && !p["package_owner"].as_str()?.is_empty()
             && scoped(p)
             && p["operations"]

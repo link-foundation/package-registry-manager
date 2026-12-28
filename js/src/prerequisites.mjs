@@ -1,5 +1,6 @@
 import { exec } from "./exec.mjs";
 
+import { spawnSync } from "node:child_process";
 import { automatedDescription } from "./browser-options.mjs";
 import { probePython } from "./python.mjs";
 import { getJson, registryEndpoint } from "./registry-state.mjs";
@@ -224,6 +225,25 @@ export function planPrerequisites(plan, environment, browser = {}) {
       supportsNode(environment.node),
     ),
   ];
+  if (plan.registry === "nuget") {
+    for (const tool of ["dotnet", "python3"]) {
+      const check = spawnSync(tool, ["--version"], {
+        cwd: plan.repository?.root,
+        encoding: "utf8",
+      });
+      items.push(
+        prerequisite(
+          tool,
+          tool === "dotnet" ? ".NET SDK" : "Python",
+          check.stdout?.trim() || "missing or incompatible",
+          tool === "dotnet"
+            ? "SDK compatible with repository global.json and workflow pack/build (optional for native publisher settings)"
+            : "manifest and public package validation",
+          check.status === 0,
+        ),
+      );
+    }
+  }
   const unchecked = environment.offline
     ? "not checked (--offline)"
     : "not checked";

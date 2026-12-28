@@ -183,23 +183,41 @@ export function packagistSteps(item) {
 
 /** NuGet uses explicit account policy and preserves provided fallback credentials. */
 export function nugetFlow(item, context) {
+  const manifest = item.manifest.split("/").at(-1);
   return [
-    {
-      id: "validate-package",
-      title: "Validate NuGet package",
-      kind: "check",
-      description:
-        "Build and test the selected project before configuration; do not upload.",
-      command: {
-        program: "dotnet",
-        args: [
-          "test",
-          item.manifest.split("/").at(-1),
-          "--configuration",
-          "Release",
-        ],
-      },
-    },
+    /\.nuspec$/i.test(manifest)
+      ? {
+          id: "validate-package",
+          title: "Validate native NuGet manifest",
+          kind: "check",
+          description:
+            "Check the nuspec identity locally. Verify staged native build and pack in the selected release workflow.",
+          command: {
+            program: "python3",
+            args: [
+              "-c",
+              "import sys, xml.etree.ElementTree as ET; root=ET.parse(sys.argv[1]); sys.exit(0 if root.findtext('./{*}metadata/{*}id','').strip().lower()==sys.argv[2].lower() else 'Unexpected nuspec package ID')",
+              manifest,
+              item.name,
+            ],
+          },
+        }
+      : {
+          id: "validate-package",
+          title: "Validate NuGet package",
+          kind: "check",
+          description:
+            "Build and test the selected project before configuration; do not upload.",
+          command: {
+            program: "dotnet",
+            args: [
+              "test",
+              item.manifest.split("/").at(-1),
+              "--configuration",
+              "Release",
+            ],
+          },
+        },
     {
       id: "configure-nuget-policy",
       title: "Verify exact NuGet trusted publishing policy",

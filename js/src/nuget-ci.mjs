@@ -6,7 +6,9 @@ import { fileURLToPath } from "node:url";
 /** Job names (or reusable-call segments) whose skip would hide the release. */
 export function requiredJobs(pkg = {}) {
   return [
-    ...(pkg.workflow_jobs ?? []),
+    ...(pkg.workflow_jobs ?? []).map(
+      (name, i) => pkg.workflow_job_names?.[i] || name,
+    ),
     ...(pkg.workflow_callees ?? []).map((chain) => chain.split(" -> ").at(-1)),
   ].filter(Boolean);
 }
@@ -17,21 +19,39 @@ export function requiredJobs(pkg = {}) {
  * and unchanged-component jobs legitimately skip on a push to main.
  */
 export function unmetJobs(jobs, required) {
-  const isRequired = (job) =>
-    !required.length ||
-    job.name.split(" / ").some((segment) => required.includes(segment.trim()));
+  const matches = (job, name) =>
+    job.name
+      .split(" / ")
+      .map((segment) =>
+        segment
+          .trim()
+          .toLowerCase()
+          .replace(/ \(.*\)$/, ""),
+      )
+      .join(" / ")
+      .split(" / ")
+      .some((segment) => segment === name.toLowerCase()) ||
+    job.name.toLowerCase() === name.toLowerCase();
   const unmet = jobs.filter(
     (job) =>
-      !["success", "skipped"].includes(job.conclusion) ||
-      (job.conclusion === "skipped" && isRequired(job)),
+      job.conclusion !== "success" &&
+      (job.conclusion !== "skipped" ||
+        !required.length ||
+        required.some((name) => matches(job, name))),
   );
-  if (
-    required.length &&
-    !jobs.some((job) => isRequired(job) && job.conclusion === "success")
-  ) {
-    unmet.push({ name: required.join(", "), conclusion: "missing" });
+  for (const name of new Set(required)) {
+    if (!jobs.some((job) => matches(job, name))) {
+      unmet.push({ name, conclusion: "missing" });
+    }
   }
   return unmet;
+}
+
+function relevantJob(job, auth = false) {
+  const pattern = auth
+    ? /publish|push|authenticate|api key authentication|nuget\/login/i
+    : /publish|push(?:to)?nuget|push package|nuget push/i;
+  return [job, ...(job.steps ?? [])].some((step) => pattern.test(step.name));
 }
 
 /** Fresh main-revision CI, actual method and exact public consumers are separate gates. */
@@ -70,7 +90,9 @@ export async function verifyNugetRelease(session) {
     const jobs = await github.runs.jobs(slug, failed.id);
     const causal = [];
     const auth = new RegExp(AUTH_FAILURE_PATTERNS.nuget.join("|"), "i");
-    for (const job of jobs.filter((job) => job.conclusion === "failure")) {
+    for (const job of jobs.filter(
+      (job) => job.conclusion === "failure" && relevantJob(job, true),
+    )) {
       const log = await github.runs.jobLog(slug, job.id);
       if (
         typeof log === "string" &&
@@ -154,13 +176,46 @@ export async function verifyNugetRelease(session) {
     );
   }
   const methods = [];
-  for (const job of jobs) {
+  const pkg = session.plan.package;
+  const expected = pkg.expected_version ?? pkg.version;
+  for (const job of jobs.filter(
+    (job) => job.conclusion === "success" && relevantJob(job),
+  )) {
     const source = await github.runs.jobLog(slug, job.id);
     if (typeof source !== "string") {
       continue;
     }
+    if (
+      expected &&
+      /NuGet\/login@/i.test(source) &&
+      /dotnet nuget push/i.test(source) &&
+      !/already exists|Conflict|skipping duplicate|login failed/i.test(source)
+    ) {
+      const filename = `${pkg.name}.${expected}.nupkg`;
+      if (
+        source
+          .split("\n")
+          .some(
+            (line) =>
+              line
+                .toLowerCase()
+                .includes(`pushing ${filename.toLowerCase()} to 'https://`) &&
+              /api.nuget.org/i.test(line),
+          ) &&
+        /Your package was pushed\./i.test(source) &&
+        (source.match(/Pushing .*?\.nupkg/gi) ?? []).length === 1
+      ) {
+        methods.push({
+          job: job.name,
+          package_id: pkg.name,
+          version: expected,
+          publication: "accepted",
+          selected_method: "trusted-publishing",
+        });
+      }
+    }
     for (const line of source.split("\n")) {
-      const start = line.indexOf('{"selected_method"');
+      const start = line.indexOf("{");
       if (start < 0) {
         continue;
       }
@@ -171,11 +226,18 @@ export async function verifyNugetRelease(session) {
             evidence.selected_method,
           ) &&
           evidence.publication === "accepted" &&
+          (!expected || expected === evidence.version) &&
           evidence.package_id?.toLowerCase() ===
             session.plan.package.name.toLowerCase() &&
           /^[0-9][0-9a-z.+-]*$/i.test(evidence.version ?? "")
         ) {
-          methods.push({ job: job.name, ...evidence });
+          methods.push({
+            job: job.name,
+            selected_method: evidence.selected_method,
+            publication: "accepted",
+            package_id: pkg.name,
+            version: evidence.version,
+          });
         }
       } catch {
         /* Invalid or unavailable logs cannot establish a method. */
@@ -184,7 +246,7 @@ export async function verifyNugetRelease(session) {
   }
   if (!methods.length) {
     throw new Error(
-      "NuGet authentication method and actual upload are unverified; use the reviewed publication controller in current-main CI",
+      "NuGet authentication method and actual upload are unverified; require a publishing job with an accepted package/version record or NuGet/login and a unique successful NuGet.org push (duplicate skips are not uploads)",
     );
   }
   const fresh = await github.rest.request(
@@ -208,7 +270,9 @@ export async function verifyNugetRelease(session) {
         program: "python3",
         args: [
           fileURLToPath(new URL("./nuget-publish.py", import.meta.url)),
-          "--verify-public",
+          /\.nuspec$/i.test(pkg.manifest)
+            ? "--verify-native"
+            : "--verify-public",
           session.plan.package.name,
           released.version,
         ],
@@ -221,6 +285,7 @@ export async function verifyNugetRelease(session) {
       );
     }
   }
+  await session.refreshActivation?.();
   session.outcome = {
     status: "verified",
     url: run.html_url,

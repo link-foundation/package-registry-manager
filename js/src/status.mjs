@@ -1,9 +1,11 @@
+import {
+  failedPublishingJob,
+  nugetAuthenticationBlocked,
+} from "./release-runs.mjs";
 import { mapRegistryPackages } from "./request-policy.mjs";
 import { exclusion, readiness, summarizeReadiness } from "./readiness.mjs";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-
-import { failedPublishingJob } from "./release-runs.mjs";
 import { repositorySlug } from "./repository-identity.mjs";
 import { probePackage } from "./registry-state.mjs";
 
@@ -503,6 +505,9 @@ function matchingRelease(item, release) {
   ) {
     return release;
   }
+  if (nugetAuthenticationBlocked(item, release.jobs)) {
+    return { ...release, state: "failed", authentication_blocked: true };
+  }
   const names = [
     ...(item.workflow_jobs ?? []),
     ...(item.workflow_job_names ?? []),
@@ -594,8 +599,9 @@ export function packageStatuses(packages, release) {
       ...packageInfo,
       expected_version: expected,
       state,
-      action:
-        state === "excluded"
+      action: related?.authentication_blocked
+        ? "NuGet authentication check failed before push. Verify the publisher and effective NUGET_USER before resuming the saved release. Push authorization is unknown."
+        : state === "excluded"
           ? reason
           : state === "staged"
             ? "check staging and approve public release"

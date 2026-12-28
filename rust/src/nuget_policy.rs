@@ -141,7 +141,7 @@ pub fn state(policies: &[Value], expected: &Value, actual_username: &str) -> Res
     } else {
         activation
     };
-    let mut result = json!({"status":status,"verified":status=="active","policy_id":policy["id"]});
+    let mut result = json!({"status":status,"verified":status=="active","ready_for_publish":matches!(status,"active"|"temporarily-active"),"policy_id":policy["id"]});
     if !shadowed.is_empty() {
         result["shadowed_policy_ids"] = json!(shadowed);
     }
