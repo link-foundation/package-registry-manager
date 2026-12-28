@@ -240,7 +240,7 @@ impl Session<'_> {
         let mut required = required_jobs(&self.plan.package);
         if !self.plan.package.workflow_jobs.is_empty() && !workflow.contains(['/', '\\']) {
             resolve_labels(
-                &self.options.repository,
+                self.options.repository,
                 workflow,
                 &self.plan.package,
                 &mut required,
