@@ -1040,3 +1040,21 @@ prepare hooks. These commands run with your account permissions. A worktree
 isolates checkout files but provides no process sandbox. Packing and installation
 still disable lifecycle scripts. PRM checks the exported files, including wildcard
 targets, and compares the archive SHA-512 again before upload.
+
+### Choosing a sign-in account
+
+An ambiguous GitHub account or automatic browser import pauses the command
+with exit status 4. Read the numbered `choices` in the `selection_required`
+JSON result. Ask the operator to choose, then prefix the **same command**
+with `PRM_GITHUB_CHOICE=<reference>` for GitHub or
+`PRM_SIGN_IN_CHOICE=<reference>` for a browser profile. Keep the first prefix
+if both choices are needed. Cancel by stopping. Neither `--yes` nor
+`--browser-import auto` selects among accounts. References expire in five
+minutes and are bound to the command, repository and available choices.
+Unlock unavailable providers before repeating discovery.
+
+An explicit GitHub token already selects an actor. Otherwise PRM verifies the
+chosen actor through gh for this process without switching the global account.
+Registry identities and package owners are independent. For credentials that
+cannot be enumerated, choose the account in the browser or OS AutoFill or
+passkey picker. An installed browser does not prove a credential is available.

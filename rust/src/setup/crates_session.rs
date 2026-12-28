@@ -17,8 +17,8 @@ use crate::default_browser::detect_default_browser;
 use crate::model::{Registry, SetupStep};
 use crate::session_lock::ConsoleLock;
 use crate::sign_in_import::{
-    choose_sign_in_source, default_sources, default_unreadable, find_sign_in_sources,
-    sign_in_domains, source_id, InstalledBrowsers, IMPORT_CHOICES,
+    default_sources, default_unreadable, find_sign_in_sources, select_profile, sign_in_domains,
+    source_id, InstalledBrowsers, IMPORT_CHOICES,
 };
 use crate::sign_in_strategy::SignIn;
 use crate::tokens::TokenState;
@@ -318,10 +318,7 @@ impl Session<'_> {
                 preferred,
                 self.options.verbose,
             );
-            if sources.len() > 1 {
-                anyhow::bail!("selection_required: choose one browser profile");
-            }
-            sources.into_iter().next().map(|source| ImportSource {
+            select_profile(sources, &domains)?.map(|source| ImportSource {
                 browser: source.browser,
                 profile: source.profile,
             })
@@ -376,8 +373,7 @@ impl Session<'_> {
             find_sign_in_sources(&InstalledBrowsers, domains, preferred, self.options.verbose)
         };
         let count = sources.len();
-        let Some(source) = choose_sign_in_source(sources, domains, prompt, choice.is_some())?
-        else {
+        let Some(source) = select_profile(sources, domains)? else {
             if count > 0 {
                 anyhow::bail!(
                     "Sign-in cancelled or selection_required: choose one browser profile"

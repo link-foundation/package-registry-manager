@@ -3,6 +3,7 @@
 // does not hold, the tool offers registry-domain cookies, then supported
 // saved logins when no cookies exist. Credential values are never logged;
 // discovery counts them through Browser Commander.
+import { selectAccount } from "./account-choice.mjs";
 import * as commander from "browser-commander";
 import { mkdtemp, rm, realpath } from "node:fs/promises";
 import os from "node:os";
@@ -505,10 +506,7 @@ export async function resolveImportChoice(choice, domains, options = {}) {
     defaultSource: preferred,
   };
   const sources = await findSignInSources(domains, discovery);
-  if (sources.length > 1) {
-    throw new Error("selection_required: choose one browser profile");
-  }
-  const [found] = sources;
+  const found = selectAccount(sources, domains.join(","), "profile");
   return found
     ? {
         browser: found.browser,
@@ -580,13 +578,15 @@ export async function offerSignInImport(session, domains, verifySession) {
     defaultSource: preferred,
   });
   const attempt = async (candidates) => {
-    const selected = await chooseSignInSource(
-      candidates,
-      domains,
-      (message) => session.prompt(message),
-      Boolean(choice),
-      session.options.log ?? console.log,
-    );
+    const selected = choice
+      ? selectAccount(candidates, domains.join(","), "profile")
+      : await chooseSignInSource(
+          candidates,
+          domains,
+          (message) => session.prompt(message),
+          Boolean(choice),
+          session.options.log ?? console.log,
+        );
     if (!selected) {
       if (candidates.length) {
         throw new Error(

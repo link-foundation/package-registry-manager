@@ -18,6 +18,7 @@ use package_registry_manager::sign_in_import::import_sources;
 use package_registry_manager::{
     inspect_repository_with, InspectOptions, Inspection, Registry, SetupPlan,
 };
+mod account_choice;
 mod branch_audit;
 mod cli_output;
 mod default_scope;
@@ -432,7 +433,19 @@ fn verification_browser(args: &Args) -> Result<(BrowserOptions, PathBuf)> {
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    let result = run_cli().await;
+    if let Some(selection) = result.as_ref().err().and_then(|error| {
+        error.downcast_ref::<package_registry_manager::sign_in_import::SelectionRequired>()
+    }) {
+        print!("{}", selection.0);
+        std::process::exit(4);
+    }
+    result
+}
+#[allow(clippy::future_not_send)] // Browser sessions are local to the CLI.
+async fn run_cli() -> Result<()> {
     let mut args = Args::parse();
+    account_choice::github_actor()?;
     if matches!(
         &args.command,
         Commands::Setup {

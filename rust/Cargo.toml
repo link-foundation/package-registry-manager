@@ -22,6 +22,7 @@ include = [
     "/src/nuget-page.mjs",
     "/src/central-*.mjs",
     "/src/account-tree.mjs",
+    "/src/account-choice.mjs",
     "/src/branch-audit.mjs",
     "/src/release-trigger.mjs",
     "/src/*-dom.js",

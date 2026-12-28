@@ -202,7 +202,7 @@ export async function executePlans(plans, options, summary = true) {
           package: plan.package.name,
           status: "failed",
         });
-        failure ??= error;
+        failure = error.selection ? error : (failure ?? error);
       } finally {
         preserveNpmSession ||= session.conditions.has("npm-name-refused");
         const steps = await session.cleanup({
@@ -220,7 +220,7 @@ export async function executePlans(plans, options, summary = true) {
           deferred.set(`${plan.registry}:${step.id}`, { session, step });
         }
       }
-      if (failure && !options.accountScan) {
+      if (failure && (failure.selection || !options.accountScan)) {
         break;
       }
     }

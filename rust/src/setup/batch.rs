@@ -412,7 +412,9 @@ pub async fn execute_plans_with_output(
         if let Some(key) = rotation_key {
             rotations.insert(key, outcomes.last().expect("rotation outcome").clone());
         }
-        if failure.is_some() && !options.repository_batch {
+        if failure.as_ref().is_some_and(|err| {
+            !options.repository_batch || err.is::<crate::sign_in_import::SelectionRequired>()
+        }) {
             break;
         }
     }

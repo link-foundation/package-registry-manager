@@ -368,3 +368,58 @@ pub fn nuget_sign_in_domains(route: &str) -> &'static [&'static str] {
         _ => &["nuget.org", "login.microsoftonline.com"],
     }
 }
+
+/// A checkpoint must stop the entire batch after browser cleanup.
+#[derive(Debug)]
+pub struct SelectionRequired(pub String);
+impl std::fmt::Display for SelectionRequired {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("selection_required")
+    }
+}
+impl std::error::Error for SelectionRequired {}
+
+pub(crate) fn select_profile(
+    mut sources: Vec<SignInSource>,
+    domains: &[&str],
+) -> Result<Option<SignInSource>> {
+    if sources.len() < 2 && std::env::var_os("PRM_SIGN_IN_CHOICE").is_none() {
+        return Ok(sources.pop());
+    }
+    let script = concat!(
+        include_str!("account-choice.mjs"),
+        r"
+const [raw,registry,...args]=process.argv.slice(1);
+const sources=JSON.parse(raw);
+try { console.log(sources.indexOf(selectAccount(sources,registry,'profile',args))); }
+catch(error){
+ if(!error.selection)throw error;
+ console.log(JSON.stringify(error.selection));
+ process.exitCode=4;
+}
+"
+    );
+    let profiles: Vec<_> = sources
+        .iter()
+        .map(|source| serde_json::json!({"browser":source.browser,"profile":source.profile}))
+        .collect();
+    let result = std::process::Command::new("node")
+        .args([
+            "--input-type=module",
+            "-e",
+            script,
+            "--",
+            &serde_json::to_string(&profiles)?,
+            &domains.join(","),
+        ])
+        .args(std::env::args_os().skip(1))
+        .output()?;
+    let output = String::from_utf8(result.stdout)?;
+    if result.status.code() == Some(4) {
+        return Err(SelectionRequired(output).into());
+    }
+    anyhow::ensure!(result.status.success(), "Cannot revalidate browser profile");
+    let index = output.trim().parse::<usize>()?;
+    anyhow::ensure!(index < sources.len(), "Browser profile missing");
+    Ok(Some(sources.swap_remove(index)))
+}
