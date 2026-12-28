@@ -177,6 +177,10 @@ enum Commands {
         #[arg(long)]
         verify_release: bool,
 
+        /// Reconcile only the selected `NuGet` policy and `NUGET_USER`.
+        #[arg(long, conflicts_with_all=["all","org","user","migrate","recover_release","verify_release","rotate_token","delete_token_secrets"])]
+        publisher_only: bool,
+
         /// Reconcile setup and verify a new release from the current head.
         #[arg(long,requires="execute",conflicts_with_all=["all","offline","verify_release","migrate"])]
         recover_release: Option<String>,
@@ -683,6 +687,7 @@ async fn run_cli() -> Result<()> {
             execute,
             verify_release,
             recover_release,
+            publisher_only,
             allow_release_push,
             publisher,
             yes,
@@ -811,6 +816,14 @@ async fn run_cli() -> Result<()> {
                     &version,
                     allow_release_push.as_deref(),
                 )?;
+            }
+            if publisher_only {
+                let plan = &mut selected_plans[0];
+                plan.steps
+                    .retain(|step| step.id == "configure-nuget-policy");
+                if plan.registry != Registry::NuGet || plan.steps.len() != 1 {
+                    bail!("--publisher-only requires setup --registry nuget with a publisher configuration step");
+                }
             }
             output_plans(&selected_plans, args.format)?;
             execute_plans_with_output(

@@ -54,6 +54,7 @@ Global options:
                                   list the manifests inspection skipped
 
 Plan and setup options:
+  --publisher-only                Reconcile only the selected NuGet policy and NUGET_USER
   --recover-release <version>     Reconcile setup and verify a new release from the current head
   --allow-release-push <sha>      Authorize one empty commit on that exact default-branch head
   --verify-release                Also watch the release workflow and confirm
@@ -152,6 +153,7 @@ export async function main(args = process.argv.slice(2)) {
       verbose: { type: "boolean", default: false },
       "scan-checkpoint": { type: "string" },
       offline: { type: "boolean", default: false },
+      "publisher-only": { type: "boolean" },
       "recover-release": { type: "string" },
       "allow-release-push": { type: "string" },
       "verify-release": { type: "boolean", default: false },
@@ -206,6 +208,23 @@ export async function main(args = process.argv.slice(2)) {
   if (positionals.length !== 1) {
     throw new Error(
       "expected exactly one command: inspect, plan, setup, or status",
+    );
+  }
+  if (
+    values["publisher-only"] &&
+    (positionals[0] !== "setup" ||
+      values.registry?.join(",") !== "nuget" ||
+      values.all ||
+      values.org ||
+      values.user ||
+      values.migrate ||
+      values["recover-release"] ||
+      values["verify-release"] ||
+      values["rotate-token"] ||
+      values["delete-token-secrets"])
+  ) {
+    throw new Error(
+      "--publisher-only requires setup --registry nuget for a single package without release or token changes",
     );
   }
   if (!["text", "json"].includes(values.format)) {
@@ -619,6 +638,15 @@ async function runCommand(values, command, browserOptions, probeOptions) {
       values["recover-release"],
       values["allow-release-push"],
     );
+  }
+  if (values["publisher-only"]) {
+    const plan = selected[0];
+    plan.steps = plan.steps.filter(
+      (step) => step.id === "configure-nuget-policy",
+    );
+    if (plan.steps.length !== 1) {
+      throw new Error("No NuGet publisher configuration step for this package");
+    }
   }
   outputPlans(selected, values.format);
   await executePlans(

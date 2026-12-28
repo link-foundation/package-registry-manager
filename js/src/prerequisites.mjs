@@ -227,7 +227,13 @@ export function planPrerequisites(plan, environment, browser = {}) {
       supportsNode(environment.node),
     ),
   ];
-  if (plan.registry === "nuget") {
+  if (
+    plan.registry === "nuget" &&
+    plan.steps.some(
+      (step) =>
+        step.id === "validate-package" || step.id === "verify-nuget-release",
+    )
+  ) {
     items.push(...nugetTools(plan));
   }
   const unchecked = environment.offline

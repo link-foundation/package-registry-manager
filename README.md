@@ -1035,6 +1035,12 @@ targets, and compares the archive SHA-512 again before upload.
 
 ### Choosing a sign-in account
 
+For a machine without the required local SDK, use
+`setup --registry nuget --package NAME --publisher-only --execute` to reconcile
+the policy and effective `NUGET_USER` alone. This skips local builds, release
+dispatch, public consumer verification and fallback secret changes. A temporary
+policy still needs a successful publication before the window expires.
+
 An ambiguous GitHub account or automatic browser import pauses the command
 with exit status 4. Read the numbered `choices` in the `selection_required`
 JSON result. Ask the operator to choose, then prefix the **same command**

@@ -369,7 +369,14 @@ pub fn plan_prerequisites(
         NODE_ENGINES.into(),
         Some(node_ok),
     )];
-    if plan.registry == Registry::NuGet {
+    if plan.registry == Registry::NuGet
+        && plan.steps.iter().any(|step| {
+            matches!(
+                step.id.as_str(),
+                "validate-package" | "verify-nuget-release"
+            )
+        })
+    {
         items.extend(nuget_tools(plan));
     }
     let unchecked = if environment.offline {

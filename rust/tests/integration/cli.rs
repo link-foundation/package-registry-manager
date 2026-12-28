@@ -433,3 +433,47 @@ fn resumes_only_the_selected_github_actor() {
         String::from_utf8_lossy(&result.stderr)
     );
 }
+
+#[test]
+fn publisher_only_omits_build_and_release() {
+    let root = tempfile::tempdir().unwrap();
+    let workflows = root.path().join(".github/workflows");
+    std::fs::create_dir_all(&workflows).unwrap();
+    std::fs::write(root.path().join("Library.csproj"),r#"<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><PackageId>Library</PackageId><Version>1.0.0</Version><TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>"#).unwrap();
+    std::fs::write(workflows.join("release.yml"),"on: push\njobs:\n  publish:\n    runs-on: ubuntu-latest\n    steps:\n      - run: dotnet nuget push dist/Library.1.0.0.nupkg\n").unwrap();
+    for args in [
+        &["init", "-q"][..],
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/example/library.git",
+        ],
+    ] {
+        assert!(Command::new("git")
+            .args(args)
+            .current_dir(root.path())
+            .status()
+            .unwrap()
+            .success());
+    }
+    let result = run(
+        &[
+            "setup",
+            "--repository",
+            root.path().to_str().unwrap(),
+            "--registry",
+            "nuget",
+            "--offline",
+            "--dry-run",
+            "--publisher-only",
+            "--format",
+            "json",
+        ],
+        None,
+    );
+    let plans: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    let steps = plans[0]["steps"].as_array().unwrap();
+    assert_eq!(steps.len(), 1);
+    assert_eq!(steps[0]["id"], "configure-nuget-policy");
+}

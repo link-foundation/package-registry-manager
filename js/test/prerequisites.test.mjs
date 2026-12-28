@@ -171,3 +171,54 @@ test("native NuGet plans validate the nuspec and report workflow tools and the r
   );
   assert.ok(tools.some((tool) => tool.id === "cmake"));
 });
+
+test("publisher-only NuGet setup has no build, secret or release steps", async (t) => {
+  const { mkdtemp, rm, writeFile } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { execFileSync } = await import("node:child_process");
+  const { fileURLToPath } = await import("node:url");
+  const root = await mkdtemp(join(tmpdir(), "publisher-only-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await writeFile(
+    join(root, "Library.csproj"),
+    '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><PackageId>Library</PackageId><Version>1.0.0</Version><TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>',
+  );
+  const { mkdir } = await import("node:fs/promises");
+  await mkdir(join(root, ".github/workflows"), { recursive: true });
+  await writeFile(
+    join(root, ".github/workflows/release.yml"),
+    "on: push\njobs:\n  publish:\n    runs-on: ubuntu-latest\n    steps:\n      - run: dotnet nuget push dist/Library.1.0.0.nupkg\n",
+  );
+  execFileSync("git", ["init", "-q", root]);
+  execFileSync("git", [
+    "-C",
+    root,
+    "remote",
+    "add",
+    "origin",
+    "https://github.com/example/library.git",
+  ]);
+  const report = execFileSync(
+    process.execPath,
+    [
+      fileURLToPath(new URL("../src/cli.mjs", import.meta.url)),
+      "setup",
+      "--repository",
+      root,
+      "--registry",
+      "nuget",
+      "--offline",
+      "--dry-run",
+      "--publisher-only",
+      "--format",
+      "json",
+    ],
+    { encoding: "utf8" },
+  );
+  assert.match(report, /configure-nuget-policy/);
+  assert.doesNotMatch(
+    report,
+    /validate-package|verify-nuget-release|manage-registry-token|dotnet test/,
+  );
+});
