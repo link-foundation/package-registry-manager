@@ -246,7 +246,7 @@ fn matches_start(url: &str, start: &str) -> bool {
     }
 }
 
-fn registry_location(current: &str, start: &str) -> bool {
+pub(super) fn registry_location(current: &str, start: &str) -> bool {
     current.is_empty()
         || current.starts_with("chrome-error:")
         || same_origin(current, start)

@@ -163,6 +163,31 @@ pub fn extension_instructions(directory: &Path) -> String {
     )
 }
 
+// Missing tab evidence is never permission to close or navigate a user's tab.
+fn extension_owned(origin: Option<&str>, current: &str) -> bool {
+    !current.is_empty()
+        && origin.is_some_and(|start| browser_cdp::registry_location(current, start))
+}
+
+async fn release_extension(relay: &ExtensionRelay, session: RelaySession, origin: Option<&str>) {
+    if relay.tabs().await.is_ok_and(|tabs| {
+        tabs.iter()
+            .any(|tab| tab.tab_id == session.tab_id() && extension_owned(origin, &tab.url))
+    }) {
+        let _ = session.send("Page.close", json!({})).await;
+    }
+    let _ = session.detach().await;
+}
+
+#[test]
+fn extension_cleanup_requires_a_live_owned_registry_tab() {
+    let npm = Some("https://www.npmjs.com");
+    assert!(extension_owned(npm, "https://www.npmjs.com/login"));
+    assert!(!extension_owned(npm, "https://github.com/"));
+    assert!(!extension_owned(npm, ""));
+    assert!(!extension_owned(None, "https://www.npmjs.com/login"));
+}
+
 /// A connected browser that fills forms.
 pub enum Automation {
     Launched(Box<RealBrowserLaunchResult>),
@@ -172,7 +197,7 @@ pub enum Automation {
     Extension {
         relay: ExtensionRelay,
         session: Option<RelaySession>,
-        borrowed: bool,
+        owned_origin: Option<String>,
     },
 }
 
@@ -331,6 +356,20 @@ impl Automation {
     pub(crate) async fn close_approvals(&mut self) {
         if let Self::Attached(browser) = self {
             browser.close_approvals().await;
+        } else if let Self::Extension {
+            relay,
+            session,
+            owned_origin,
+        } = self
+        {
+            if matches!(
+                owned_origin.as_deref(),
+                Some("https://www.npmjs.com" | "https://npmjs.com")
+            ) {
+                if let Some(active) = session.take() {
+                    release_extension(relay, active, owned_origin.take().as_deref()).await;
+                }
+            }
         }
     }
 
@@ -366,31 +405,26 @@ impl Automation {
         let Self::Extension {
             relay,
             session,
-            borrowed,
+            owned_origin,
         } = self
         else {
             unreachable!("only the extension has no launched browser")
         };
         let tabs = relay.tabs().await?;
-        if *borrowed
-            && !tabs
-                .iter()
-                .any(|t| t.url == url && session.as_ref().is_some_and(|s| s.tab_id() == t.tab_id))
-        {
+        let current = tabs
+            .iter()
+            .find(|t| session.as_ref().is_some_and(|s| s.tab_id() == t.tab_id));
+        if !current.is_some_and(|tab| {
+            extension_owned(owned_origin.as_deref(), &tab.url)
+                || (owned_origin.is_none() && !refresh && tab.url == url)
+        }) {
             if let Some(old) = session.take() {
                 let _ = old.detach().await;
             }
-            *borrowed = false;
+            *owned_origin = None;
         }
-        if let Some(active) = session
-            .as_ref()
-            .filter(|s| tabs.iter().any(|t| t.tab_id == s.tab_id()))
-        {
-            if !refresh
-                && tabs
-                    .iter()
-                    .any(|t| t.tab_id == active.tab_id() && t.url == url)
-            {
+        if let Some(active) = session.as_ref() {
+            if !refresh && current.is_some_and(|tab| tab.url == url) {
                 return Ok(());
             }
             let response = active.send("Page.navigate", json!({ "url": url })).await?;
@@ -406,14 +440,18 @@ impl Automation {
                         .is_ok_and(|u| !matches!(u.host_str(), Some("npmjs.com" | "www.npmjs.com")))
                     && t.url == url
             });
-            *borrowed = existing.is_some();
+
             let tab = if let Some(tab) = existing {
                 tab.tab_id
             } else {
                 relay.new_tab(Some(url)).await?
             };
             *session = Some(relay.session(tab).await?);
+            if existing.is_some() {
+                return Ok(());
+            }
         }
+        *owned_origin = Some(reqwest::Url::parse(url)?.origin().ascii_serialization());
         Ok(())
     }
 
@@ -541,13 +579,10 @@ impl Automation {
             Self::Extension {
                 mut relay,
                 session,
-                borrowed,
+                owned_origin,
             } => {
                 if let Some(session) = session {
-                    if !borrowed {
-                        let _ = session.send("Page.close", json!({})).await;
-                    }
-                    let _ = session.detach().await;
+                    release_extension(&relay, session, owned_origin.as_deref()).await;
                 }
                 relay.close().await;
             }
@@ -588,6 +623,6 @@ async fn connect_extension() -> Result<Automation> {
     Ok(Automation::Extension {
         relay,
         session: None,
-        borrowed: false,
+        owned_origin: None,
     })
 }
