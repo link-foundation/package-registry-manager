@@ -2,7 +2,7 @@
 use anyhow::{bail, Result};
 use std::process::Command;
 
-pub(super) fn github_actor() -> Result<()> {
+pub fn github_actor() -> Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     if !args.iter().any(|arg| {
         matches!(

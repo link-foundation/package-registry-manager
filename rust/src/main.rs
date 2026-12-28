@@ -433,7 +433,7 @@ fn verification_browser(args: &Args) -> Result<(BrowserOptions, PathBuf)> {
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    let result = run_cli().await;
+    let result = Box::pin(run_cli()).await;
     if let Some(selection) = result.as_ref().err().and_then(|error| {
         error.downcast_ref::<package_registry_manager::sign_in_import::SelectionRequired>()
     }) {

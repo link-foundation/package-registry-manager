@@ -492,7 +492,7 @@ fn offers_only_the_registry_sign_in_cookies_the_default_browser_first() {
         label: "Google Chrome".to_owned(),
         domains: vec!["crates.io".to_owned()],
     };
-    assert_eq!(sources, [firefox.clone(), chrome.clone()]);
+    assert_eq!(sources, [firefox, chrome.clone()]);
 
     let mut asked = Vec::new();
     let mut choose = |answer: &str, auto: bool| {
