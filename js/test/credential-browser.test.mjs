@@ -50,6 +50,15 @@ test("credential forms fill only the offered publishing scope and finite expiry"
     "expires",
   ]);
   assert.equal(name.value, "prm-tool");
+  const label = 'x"); throw new Error("unexpected"); // 🧪';
+  const quoted = tokenFormScript(
+    { scope: "Read & Write" },
+    label,
+    "2026-11-07",
+  );
+  assert.ok(!quoted.includes(label));
+  evaluate(quoted, fields);
+  assert.equal(name.value, label);
   assert.equal(scope.value, "write");
   assert.equal(expiry.value, "2026-11-07");
   scope.options = [{ value: "admin", textContent: "All access" }];
