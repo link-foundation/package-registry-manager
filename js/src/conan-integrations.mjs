@@ -53,7 +53,9 @@ export async function inventory(root, items = []) {
       }
       if (
         !workflow &&
-        !/conan|audit|scripts\/|\.github\/actions\//i.test(relative)
+        !/conan|audit|scripts\/|\.github\/actions\/|\.(sh|bash|ps1|bat|cmake)$|^[^/]+\.(py|m?js)$/i.test(
+          relative,
+        )
       ) {
         continue;
       }
@@ -79,7 +81,9 @@ export async function inventory(root, items = []) {
       }
       if (
         !names.size &&
-        /conan["']?[,\s"']+audit\b|audit[-_]conan|conan[-_]audit/i.test(source)
+        /(?:^|[\s"'=])conan["']?[,\s"']+audit\b(?:["',\s]|$)|uses:\s+[^\s]*(?:audit[-_]conan|conan[-_]audit)/im.test(
+          source,
+        )
       ) {
         names.add("CONANCENTER");
       }
@@ -219,10 +223,12 @@ export async function auditRun(github, slug, integration) {
     return { status: "unavailable" };
   }
   const job = audits[0];
-  const status = auditVerdict(
-    job,
-    job.conclusion === "failure" ? await reader.log(job.id) : "",
-  );
+  const log = job.conclusion === "failure" ? await reader.log(job.id) : "";
+  const tokens = log.match(/CONAN_AUDIT_PROVIDER_TOKEN_[A-Z0-9_]+/g) ?? [];
+  if (tokens.length && !tokens.includes(integration.secret)) {
+    return { status: "unavailable" };
+  }
+  const status = auditVerdict(job, log);
   return {
     status,
     run: run.id,

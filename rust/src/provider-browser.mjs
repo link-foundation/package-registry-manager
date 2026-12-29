@@ -7,7 +7,6 @@ import path from "node:path";
 import { homedir } from "node:os";
 import {
   stateRoot,
-  identityFor,
   identitiesFor,
   checkpoint,
   accountFlow,
@@ -191,7 +190,8 @@ async function openPage(url, input, commander) {
             .getAttribute("content", { timeout: 500 })
             .catch(() => null)
         : null;
-      return { verified, signup, challenge, method, active };
+      const saved = direct && (await visible("input:-webkit-autofill"));
+      return { verified, signup, challenge, method, active, saved };
     },
     async signIn(method, login) {
       if (!trusted()) {
@@ -279,8 +279,13 @@ export async function onboard(input, github, commander) {
   return result;
 }
 
-export async function auditRegistration(input, commander, state, stage) {
-  const approved = await identityFor("conan-audit");
+export async function auditRegistration(
+  input,
+  commander,
+  state,
+  stage,
+  approved,
+) {
   const resume = await state.pending();
   const fields =
     resume || input.recover
@@ -299,7 +304,7 @@ export async function auditRegistration(input, commander, state, stage) {
     if (new URL(page.url()).origin !== "https://conan.io") {
       throw new Error("unavailable");
     }
-    if (!resume) {
+    if (!resume || input.recover) {
       await browser.fill(approved);
       const prompt = page.locator(
         input.recover ? "#audit-recover-email" : "#legal-agree",
@@ -308,7 +313,9 @@ export async function auditRegistration(input, commander, state, stage) {
         throw new Error("unavailable");
       }
       // Only the user can consent and submit. Never re-submit on restart.
-      await state.begin();
+      if (!resume) {
+        await state.begin();
+      }
     }
     process.stderr.write(
       resume

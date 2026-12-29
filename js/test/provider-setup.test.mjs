@@ -406,9 +406,11 @@ test("remote selection, read-only and expired logins, binary repair and clean re
 test("a partial provider response cannot clear the lockfile", async () => {
   const [, audit] = await inventory(root);
   const refs = await lockedReferences(root, audit.locks);
-  assert.deepEqual(refs, ["zlib/1.3.1"]);
+  assert.deepEqual(refs, ["cmake/4.5.1", "zlib/1.3.1"]);
   const response = {
-    data: { [refs[0]]: { vulnerabilities: { totalCount: 0 } } },
+    data: Object.fromEntries(
+      refs.map((ref) => [ref, { vulnerabilities: { totalCount: 0 } }]),
+    ),
   };
   assert.equal(auditResult(response, refs), "clean");
   assert.equal(auditResult(response, [...refs, "tool/1"]), "unavailable");

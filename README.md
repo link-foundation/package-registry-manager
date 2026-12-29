@@ -8,6 +8,9 @@ cover the maintained language ecosystems in the hive-mind CI/CD guidance.
 [![Security](https://github.com/link-foundation/package-registry-manager/actions/workflows/security.yml/badge.svg)](https://github.com/link-foundation/package-registry-manager/actions/workflows/security.yml)
 [![License: Unlicense](https://img.shields.io/badge/license-Unlicense-blue.svg)](http://unlicense.org/)
 
+See [Provider workflows](docs/provider-workflows.md) for account selection,
+Conan Audit, remote publication, CI health and NuGet release verification.
+
 Account scans and setup are available in both ports:
 
 ```sh

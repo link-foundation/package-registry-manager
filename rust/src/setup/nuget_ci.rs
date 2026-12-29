@@ -449,10 +449,10 @@ impl Session<'_> {
             .iter()
             .any(|marker| lower.contains(marker))
             {
-                continue;
+                bail!("NuGet upload unverified due to conflicting job evidence");
             }
             if let Some(version) = expected {
-                let log = source.to_lowercase();
+                let log = lower;
                 let marker =
                     format!("pushing {}.{version}.nupkg to 'https://", pkg.name).to_lowercase();
                 if log.contains("run nuget/login@")
@@ -468,14 +468,6 @@ impl Session<'_> {
                             .any(|host| s.contains(&format!("{marker}{host}")))
                     })
                     && log.contains("your package was pushed.")
-                    && ![
-                        "already exists",
-                        "conflict",
-                        "skipping duplicate",
-                        "login failed",
-                    ]
-                    .iter()
-                    .any(|s| log.contains(s))
                 {
                     methods.push(serde_json::json!({"job":job["name"],"evidence":{"selected_method":"trusted-publishing","package_id":pkg.name,"version":version,"publication":"accepted"}}));
                 }
@@ -506,7 +498,11 @@ impl Session<'_> {
                 }
             }
         }
-        if methods.is_empty() {
+        if methods.is_empty()
+            || methods.iter().any(|m| {
+                m["evidence"]["selected_method"] != methods[0]["evidence"]["selected_method"]
+            })
+        {
             bail!("NuGet authentication method and actual upload are unverified; use the reviewed publication controller in current-main CI");
         }
         let fresh = self
@@ -559,6 +555,21 @@ impl Session<'_> {
             .await?;
         if result.code != 0 {
             bail!("exact NuGet public download and consumer restore/build remain unverified");
+        }
+        if historical.is_some() {
+            let latest = GhManager
+                .rest(
+                    &format!("repos/{slug}/actions/runs/{id}"),
+                    self.options.repository,
+                )
+                .await?
+                .context("Run unavailable")?;
+            if latest["head_sha"] != trigger
+                || latest["run_attempt"] != attempt
+                || latest["conclusion"] != "success"
+            {
+                bail!("NuGet release attempt changed");
+            }
         }
         let temporary = self
             .values

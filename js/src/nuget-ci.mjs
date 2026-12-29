@@ -348,6 +348,14 @@ export async function verifyNugetRelease(session) {
     const source = await cachedRead(cache, `log:${slug}:${job.id}`, () =>
       github.runs.jobLog(slug, job.id),
     );
+    if (
+      typeof source === "string" &&
+      /already exists|conflict|skipping duplicate|login failed/i.test(source)
+    ) {
+      throw new Error(
+        "NuGet method and upload unverified due to conflicting job evidence",
+      );
+    }
     methods.push(...uploadMethods(source, pkg, job));
   }
   if (
@@ -392,6 +400,16 @@ export async function verifyNugetRelease(session) {
       throw new Error(
         "exact NuGet public download and consumer restore/build remain unverified",
       );
+    }
+  }
+  if (historical) {
+    const latest = await github.runs.get(slug, id);
+    if (
+      latest.head_sha !== historical.head_sha ||
+      latest.run_attempt !== historical.run_attempt ||
+      latest.conclusion !== "success"
+    ) {
+      throw new Error("NuGet release attempt changed");
     }
   }
   await session.refreshActivation?.();

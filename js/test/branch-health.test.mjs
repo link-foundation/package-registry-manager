@@ -54,6 +54,9 @@ function memory({
   const github = {
     rest: {
       request: async (path) => {
+        if (path.includes("/check-runs?")) {
+          return { total_count: 0, check_runs: [] };
+        }
         if (path.endsWith("/main")) {
           return { sha: tip };
         }
@@ -191,5 +194,30 @@ test("the Rust package ships the tested provider engine", async () => {
         )
       ).replaceAll("\r\n", "\n");
     assert.equal(await source("rust"), await source("js"));
+  }
+});
+
+test("a changed release attempt or conflicting sibling job cannot attest an artifact", async () => {
+  for (const conflict of [true, false]) {
+    const { github, pkg } = memory();
+    const get = github.runs.get;
+    if (conflict) {
+      const jobs = github.runs.jobs,
+        log = github.runs.jobLog;
+      github.runs.jobs = async (...args) => [
+        ...(await jobs(...args)),
+        { name: "publish-nuget", id: 3, conclusion: "success" },
+      ];
+      github.runs.jobLog = async (slug, id) =>
+        id === 3 ? "Conflict" : log(slug, id);
+    } else {
+      github.runs.get = async () => ({ ...(await get()), run_attempt: 2 });
+    }
+    await branchEvidence(
+      { slug, report: { packages: [pkg] }, verify: true },
+      github,
+      async () => true,
+    );
+    assert.equal(pkg.release_evidence.artifact.status, "unverified");
   }
 });

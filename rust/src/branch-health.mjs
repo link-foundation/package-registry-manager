@@ -51,11 +51,15 @@ export function branchReader(github, slug, cache = new Map()) {
     cachedRead(cache, `runs:${slug}:${branch}:${event}`, () =>
       github.runs.list(slug, { branch, event, limit: 100 }),
     );
+  const workflowRuns = (workflow, branch) =>
+    cachedRead(cache, `workflow:${slug}:${branch}:${workflow}`, () =>
+      github.runs.list(slug, { workflow, branch, limit: 100 }),
+    );
   const jobs = (run) =>
     cachedRead(cache, `jobs:${slug}:${run.id}:${run.run_attempt}`, () =>
       github.runs.jobs(slug, run.id, { attempt: run.run_attempt }),
     );
-  return { read, log, history, jobs };
+  return { read, log, history, jobs, workflowRuns };
 }
 
 export async function ciHealth({ reader, slug, branch, tip, releases = [] }) {
@@ -161,7 +165,7 @@ export async function ciHealth({ reader, slug, branch, tip, releases = [] }) {
       ? "skipped"
       : "checks"
     : "no-checks";
-  if (!onTip.length && runs.length === 100) {
+  if (!onTip.length) {
     const result = await reader
       .read(`/repos/${slug}/commits/${tip}/check-runs?per_page=100`)
       .catch(() => null);
@@ -199,10 +203,11 @@ export async function artifactEvidence({
   if (!workflow || !(pkg.expected_version ?? pkg.version)) {
     return null;
   }
-  const list = await github.runs.list(slug, { workflow, branch, limit: 100 });
+  const list = await reader.workflowRuns(workflow, branch);
   const run = list.find(
     (r) =>
       (!runId || r.id === Number(runId)) &&
+      (!r.path || r.path.split("/").at(-1) === workflow) &&
       r.head_branch === branch &&
       ["push", "workflow_dispatch"].includes(r.event) &&
       r.conclusion === "success" &&
@@ -229,7 +234,14 @@ export async function artifactEvidence({
       j.conclusion === "success" &&
       /publish.*nuget|nuget.*publish|^publish$|push package/i.test(j.name),
   )) {
-    methods.push(...uploadMethods(await reader.log(j.id), pkg, j));
+    const source = await reader.log(j.id);
+    if (
+      !source ||
+      /already exists|conflict|skipping duplicate|login failed/i.test(source)
+    ) {
+      return null;
+    }
+    methods.push(...uploadMethods(source, pkg, j));
   }
   if (
     !methods.length ||

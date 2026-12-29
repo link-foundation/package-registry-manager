@@ -259,13 +259,6 @@ export function capabilities(registry, items = [], account) {
   };
 }
 
-export async function identityFor(registry) {
-  const rows = await identitiesFor(registry);
-  if (rows.length > 1) {
-    throw new Error("Select one approved registration identity");
-  }
-  return rows[0] ?? {};
-}
 export async function identitiesFor(registry) {
   if (!process.env.PRM_IDENTITY_FILE) {
     return [];
@@ -332,10 +325,10 @@ export async function accountFlow(input, io) {
     return { status: "not-applicable" };
   }
   const native = await io.session();
-  const selected = chooseAccount(
-    [...(native.accounts ?? []), ...(io.identities ?? [])],
-    choice,
-  );
+  const candidates = [
+    ...new Set([...(native.accounts ?? []), ...(io.identities ?? [])]),
+  ];
+  const selected = chooseAccount(candidates, choice);
   if (selected.status) {
     return selected;
   }
@@ -409,7 +402,9 @@ export async function accountFlow(input, io) {
       const observation = await browser.inspect(url.origin);
       if (observation.choices?.length) {
         const pick =
-          selected.account && observation.choices.includes(selected.account)
+          choice &&
+          selected.account &&
+          observation.choices.includes(selected.account)
             ? selected
             : chooseAccount(observation.choices, choice);
         if (pick.status) {
@@ -421,6 +416,7 @@ export async function accountFlow(input, io) {
           }
           await browser.choose(pick.account);
           picked = true;
+          selected.account ??= pick.account;
         }
       }
       if (observation.verified) {
@@ -437,8 +433,8 @@ export async function accountFlow(input, io) {
         return {
           status: "verified",
           via: "browser",
-          registered: pending || submitted,
-          confirmed: pending || submitted,
+          registered: submitted || (pending && observation.confirmed === true),
+          confirmed: submitted || observation.confirmed === true,
         };
       }
       if (observation.denied) {
@@ -449,13 +445,14 @@ export async function accountFlow(input, io) {
         target &&
         !navigated &&
         !observation.signup &&
+        !observation.saved &&
         observation.method === "direct"
       ) {
         await browser.navigate(target.href);
         navigated = true;
         continue;
       }
-      if (!attempted && observation.signup && creating) {
+      if (!attempted && observation.signup && creating && !observation.saved) {
         if (!identity.email) {
           return { status: "blocked", reason: "approved-identity-required" };
         }

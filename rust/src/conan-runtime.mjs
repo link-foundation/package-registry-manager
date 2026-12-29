@@ -3,7 +3,12 @@ import { execFile } from "node:child_process";
 import { mkdtemp, rm, readFile, writeFile } from "node:fs/promises";
 import { tmpdir, homedir } from "node:os";
 import path from "node:path";
-import { checkpoint, digest, identityFor } from "./provider-accounts.mjs";
+import {
+  checkpoint,
+  digest,
+  identitiesFor,
+  chooseAccount,
+} from "./provider-accounts.mjs";
 import { auditRegistration } from "./provider-browser.mjs";
 import {
   auditRun,
@@ -195,7 +200,16 @@ export async function executeAudit(input, integration, github, load) {
     return { ...integration, status: "repository-required" };
   }
   const { secret, provider } = integration;
-  const identity = await identityFor("conan-audit");
+  const identities =
+    register || input.recover ? await identitiesFor("conan-audit") : [];
+  const selected = chooseAccount(
+    identities.map((i) => i.email),
+    input.choice,
+  );
+  if (selected.status) {
+    return { ...integration, ...selected };
+  }
+  const identity = identities.find((i) => i.email === selected.account) ?? {};
   const state = await checkpoint([
     input.recover ? "recovery" : "registration",
     provider,
@@ -234,6 +248,7 @@ export async function executeAudit(input, integration, github, load) {
         await load("browser-commander"),
         state,
         io.stage,
+        identity,
       );
     },
     verify: async (value) => {
