@@ -155,7 +155,8 @@ async function openPage(url, input, commander) {
         return { choices };
       }
 
-      const visible = (selector) => page.locator(selector).first().isVisible();
+      const visible = (selector) =>
+        page.locator(selector).filter({ visible: true }).first().isVisible();
       const verified =
         new URL(page.url()).origin === origin &&
         (await visible(
@@ -169,7 +170,19 @@ async function openPage(url, input, commander) {
       const direct = await visible(
         "input[type=password], input[autocomplete=username], input[type=email]",
       );
+      const activation =
+        verified &&
+        (await visible(
+          'a[href*="resend-verification"], [data-email-verified="false"], [data-testid="verify-email"]',
+        ));
+      const confirmed =
+        verified &&
+        !activation &&
+        (await visible(
+          '[data-email-verified="true"], [data-testid="email-verified"]',
+        ));
       const challenge =
+        activation ||
         direct ||
         signup ||
         (await visible(
@@ -191,7 +204,15 @@ async function openPage(url, input, commander) {
             .catch(() => null)
         : null;
       const saved = direct && (await visible("input:-webkit-autofill"));
-      return { verified, signup, challenge, method, active, saved };
+      return {
+        verified: verified && !activation,
+        confirmed,
+        signup,
+        challenge,
+        method,
+        active,
+        saved,
+      };
     },
     async signIn(method, login) {
       if (!trusted()) {

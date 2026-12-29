@@ -480,6 +480,97 @@ test("a browser identity picker after delegated login requires a choice", async 
   assert.equal(clicks, 1);
 });
 
+test("browser selection resumes independently of the configured identity picker", async () => {
+  const identities = ["local", "other"];
+  const email = "local@example.invalid";
+  let choices = ["another", email, "last"];
+  let picks = 0;
+  let closed = 0;
+  const run = (choice) =>
+    accountFlow(
+      { registry: "jsr", choice },
+      {
+        identities,
+        session: async () => ({}),
+        identity: async (username) => ({ username, email }),
+        state: { pending: async () => false },
+        open: async () => {
+          let active;
+          return {
+            inspect: async () =>
+              active ? { verified: true, active } : { choices },
+            choose: async (name) => {
+              picks++;
+              active = name;
+            },
+            close: async () => closed++,
+          };
+        },
+        pause: async () => {},
+        unlock: async () => {},
+        limit: 2,
+      },
+    );
+  const local = await run();
+  const browser = await run(local.choices[0].reference);
+  assert.equal(browser.choices.length, 3);
+  assert.doesNotMatch(JSON.stringify(browser), /local|another|example/);
+  assert.equal(
+    (await run(browser.choices[0].reference)).reason,
+    "account-mismatch",
+  );
+  const choice = browser.choices[1].reference;
+  assert.equal((await run(choice)).status, "verified");
+  choices = ["new", email];
+  assert.equal((await run(choice)).reason, "selection-required");
+  assert.deepEqual([picks, closed], [1, 4]);
+});
+
+test("explicit account selection needs matching session evidence", async () => {
+  const io = {
+    session: async () => ({ accounts: ["local", "other"] }),
+    identity: async () => ({}),
+    state: { pending: async () => false },
+    open: async () => ({
+      inspect: async () => ({ verified: true }),
+      close: async () => {},
+    }),
+    unlock: async () => {},
+    limit: 1,
+  };
+  const { choices } = await accountFlow({ registry: "npm" }, io);
+  const result = await accountFlow(
+    { registry: "npm", choice: choices[1].reference },
+    io,
+  );
+  assert.equal(result.reason, "account-unverified");
+});
+
+test("delegated login can reach a passkey once without inferring email confirmation", async () => {
+  const seen = [];
+  const prompts = ["github", "github", "passkey", "passkey"];
+  const account = await accountFlow(
+    { registry: "jsr" },
+    {
+      session: async () => ({}),
+      identity: async () => ({}),
+      state: { pending: async () => false },
+      open: async () => ({
+        inspect: async () =>
+          prompts.length ? { method: prompts.shift() } : { verified: true },
+        signIn: async (method) => seen.push(method),
+        close: async () => {},
+      }),
+      unlock: async () => {},
+      pause: async () => {},
+      limit: 5,
+    },
+  );
+  assert.deepEqual(seen, ["github", "passkey"]);
+  assert.equal(account.status, "verified");
+  assert.equal(account.confirmed, false);
+});
+
 test("namespace, permission and publication have independent evidence", async () => {
   const result = capabilities("npm", [
     {

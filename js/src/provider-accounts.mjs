@@ -335,13 +335,22 @@ export async function accountFlow(input, io) {
   }
   const native = await io.session();
   const candidates = [
-    ...new Set([...(native.accounts ?? []), ...(io.identities ?? [])]),
+    ...new Set(
+      [...(native.accounts ?? []), ...(io.identities ?? [])].filter(Boolean),
+    ),
   ];
-  const selected = chooseAccount(candidates, choice);
+  // An identity provider may have a different set of accounts. Keep both
+  // choices so a browser reference is never interpreted as a local one.
+  const [localChoice, browserChoice] = choice?.split(".") ?? [];
+  const selected = chooseAccount(candidates, localChoice);
   if (selected.status) {
     return selected;
   }
+  if (localChoice && !selected.account) {
+    return { status: "blocked", reason: "stale-account-selection" };
+  }
   if (
+    !browserChoice &&
     native.verified &&
     selected.account &&
     native.active === selected.account
@@ -352,10 +361,13 @@ export async function accountFlow(input, io) {
     return { status: "blocked", reason: "access-denied" };
   }
   const identity = await io.identity(selected.account);
+  const matches = (name) =>
+    [selected.account, identity.username, identity.email].includes(name);
   const state = io.state ?? (await io.checkpoint(identity));
   const pending = await state.pending();
   const creating =
     register &&
+    !browserChoice &&
     !pending &&
     !native.accounts?.includes(selected.account) &&
     !native.stale &&
@@ -401,26 +413,30 @@ export async function accountFlow(input, io) {
   let browser;
   try {
     browser = await io.open(url.href);
+    const attempted = new Set();
     let focused = false,
-      attempted = false,
-      submitted = false,
+      filled = false,
       navigated = false,
       picked = false;
     for (let i = 0; i < (io.limit ?? 120); i++) {
       await io.unlock();
       const observation = await browser.inspect(url.origin);
       if (observation.choices?.length) {
-        const pick =
-          choice &&
-          selected.account &&
-          observation.choices.includes(selected.account)
-            ? selected
-            : chooseAccount(observation.choices, choice);
+        const pick = chooseAccount(observation.choices, browserChoice);
         if (pick.status) {
-          return pick;
+          const prefix = selected.account
+            ? digest([candidates, selected.account]).slice(0, 16)
+            : "";
+          return {
+            ...pick,
+            choices: pick.choices.map(({ label, reference }) => ({
+              label,
+              reference: `${prefix}.${reference}`,
+            })),
+          };
         }
         if (!picked) {
-          if (selected.account && selected.account !== pick.account) {
+          if (selected.account && !matches(pick.account)) {
             return { status: "blocked", reason: "account-mismatch" };
           }
           await browser.choose(pick.account);
@@ -432,25 +448,28 @@ export async function accountFlow(input, io) {
         if (
           selected.account &&
           observation.active &&
-          selected.account !== observation.active
+          !matches(observation.active)
         ) {
           return { status: "blocked", reason: "account-mismatch" };
         }
-        if (pending || submitted) {
+        if (!picked && (browserChoice || (choice && !observation.active))) {
+          return { status: "blocked", reason: "account-unverified" };
+        }
+        if (pending || filled) {
           await state.finish();
         }
         return {
           status: "verified",
           via: "browser",
-          registered: submitted || (pending && observation.confirmed === true),
-          confirmed: submitted || observation.confirmed === true,
+          registered: (filled || pending) && observation.confirmed === true,
+          confirmed: observation.confirmed === true,
         };
       }
       if (observation.denied) {
         return { status: "blocked", reason: "access-denied" };
       }
       if (
-        !attempted &&
+        !attempted.size &&
         target &&
         !navigated &&
         !observation.signup &&
@@ -461,16 +480,27 @@ export async function accountFlow(input, io) {
         navigated = true;
         continue;
       }
-      if (!attempted && observation.signup && creating && !observation.saved) {
+      if (
+        !attempted.size &&
+        !filled &&
+        observation.signup &&
+        creating &&
+        !observation.saved
+      ) {
         if (!identity.email) {
           return { status: "blocked", reason: "approved-identity-required" };
         }
         await state.begin();
-        submitted = true;
-        attempted = true;
+        filled = true;
         await browser.fill(identity);
-      } else if (!attempted && observation.method) {
-        attempted = true;
+      } else if (
+        !observation.signup &&
+        observation.method &&
+        !attempted.has(observation.method)
+      ) {
+        // A delegated login can lead to a second passkey or password prompt.
+        // Never click the same sign-in method repeatedly while waiting.
+        attempted.add(observation.method);
         await browser.signIn(
           observation.method,
           selected.account ?? identity.username ?? identity.email,
