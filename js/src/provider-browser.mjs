@@ -198,6 +198,25 @@ async function openPage(url, input, commander) {
         return;
       }
       if (method === "direct") {
+        const password = page.locator(
+          "input[type=password]:-webkit-autofill:visible",
+        );
+        if ((await password.count()) === 1) {
+          // Use the browser's choice in place. Never read the password.
+          const submit = control(/^(?:sign in|log in|login)$/i);
+          const username = page.locator(
+            "input[autocomplete=username]:visible,input[type=email]:visible,input[name=login]:visible",
+          );
+          if (
+            login &&
+            (await username.count()) === 1 &&
+            (await username.inputValue()) === login &&
+            (await submit.count()) === 1
+          ) {
+            await submit.click({ timeout: 3000 });
+          }
+          return;
+        }
         return fill(page, new URL(page.url()).origin, {
           username: login,
           email: login?.includes("@") ? login : undefined,
@@ -253,6 +272,24 @@ export async function onboard(input, github, commander) {
       if (!/^(?:@[a-z0-9_.-]+\/)?[a-z0-9][a-z0-9_.-]*$/i.test(pkg.name)) {
         continue;
       }
+      const defaults = { cwd: homedir(), timeout: 10000 };
+      const registry = "--registry=https://registry.npmjs.org/";
+      try {
+        const owners = await execute(
+          "npm",
+          ["owner", "ls", pkg.name, registry],
+          defaults,
+        );
+        const names = owners.stdout
+          .split("\n")
+          .map((line) => /^([\w.-]+) </.exec(line)?.[1])
+          .filter(Boolean);
+        if (names.length) {
+          pkg.owner_verified = names.includes(native.active);
+        }
+      } catch {
+        /* A private namespace can hide its maintainers. */
+      }
       try {
         const { stdout } = await execute(
           "npm",
@@ -263,9 +300,9 @@ export async function onboard(input, github, commander) {
             pkg.name,
             native.active,
             "--json",
-            "--registry=https://registry.npmjs.org/",
+            registry,
           ],
-          { cwd: homedir(), timeout: 10000 },
+          defaults,
         );
         const level = JSON.parse(stdout)[native.active];
         if (["read-only", "read-write"].includes(level)) {

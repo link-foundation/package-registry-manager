@@ -228,7 +228,13 @@ async function runCommand(values, command, browserOptions, probeOptions) {
       "--container-tag",
     );
   }
-  if (!values.org && !values.user) {
+  const modes = [
+    values.onboard,
+    values["audit-provider"],
+    values["publish-conan"],
+  ].filter((x) => x !== undefined);
+  const special = modes.length > 0;
+  if (!special && !values.org && !values.user) {
     Object.assign(values, await defaultScope(values));
   }
   const roots = [
@@ -239,22 +245,18 @@ async function runCommand(values, command, browserOptions, probeOptions) {
     throw new Error("Repeat --repository with setup --all and no --ref");
   }
   const registries = (values.registry ?? []).map(parseRegistry);
-  const modes = [
-    values.onboard,
-    values["audit-provider"],
-    values["publish-conan"],
-  ].filter((x) => x !== undefined);
-  const special = modes.length > 0;
   if (
     special &&
     (command !== "setup" ||
       modes.length !== 1 ||
+      roots.length !== 1 ||
       registries.length !== 1 ||
       (!values.onboard && registries[0] !== "conan") ||
       values.all ||
       values.user ||
       values.org ||
       values.migrate ||
+      values["recover-release"] ||
       values.ref ||
       values["rotate-token"] ||
       values["verify-release"] ||

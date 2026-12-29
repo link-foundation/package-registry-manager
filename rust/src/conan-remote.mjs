@@ -136,15 +136,23 @@ export async function publishRecipe(input, io) {
     return {
       status: "planned",
       ref,
-      steps: [
-        "resolve-remote",
-        "verify-access",
-        "reconcile-ci",
-        "create-and-test",
-        "upload-missing-only",
-        "check-revisions",
-        "install-clean",
-      ],
+      steps: input.contribution
+        ? [
+            "verify-fork-and-branch",
+            "create-and-test",
+            "propose-recipe",
+            "verify-merged-revisions",
+            "install-clean",
+          ]
+        : [
+            "resolve-remote",
+            "verify-access",
+            "reconcile-ci",
+            "create-and-test",
+            "upload-missing-only",
+            "check-revisions",
+            "install-clean",
+          ],
     };
   }
   const remote = await io.resolve(pkg);
@@ -152,7 +160,32 @@ export async function publishRecipe(input, io) {
     return remote;
   }
   if (remote.channel === "conan-center-index") {
-    return io.contribute(pkg, ref);
+    const contribution = await io.contribute(pkg, ref);
+    if (!contribution.merged) {
+      return contribution;
+    }
+    const built = binary(await io.create(pkg), ref);
+    if (!built) {
+      return blocked("unverified-build");
+    }
+    const installed = binary(await io.install(remote, built), ref);
+    if (
+      installed?.revision !== built.revision ||
+      installed.id !== built.id ||
+      presence(await io.list(remote, ref), remote.name, installed) !== "present"
+    ) {
+      return blocked("upstream-publication-unverified", { contribution });
+    }
+    return {
+      status: "verified",
+      channel: remote.channel,
+      contribution,
+      target: installed,
+      consumer: "verified",
+    };
+  }
+  if (input.contribution) {
+    return blocked("conan-center-remote-required");
   }
   const login = await io.login(remote);
   if (login.status !== "verified") {
@@ -386,8 +419,13 @@ export async function remoteRuntime(input, github, load) {
       const workflows = pkg.distribution?.workflows ?? [];
       if (!slug || !workflows.length) {
         return {
-          status: "unknown",
+          status: input.configure ? "blocked" : "unknown",
           action: "configure-reviewed-upload-workflow",
+          required: {
+            permissions: { contents: "read" },
+            variable: "CONAN_REMOTE_URL",
+            secrets: credentials,
+          },
         };
       }
       for (const { workflow } of workflows) {
@@ -526,6 +564,12 @@ export async function remoteRuntime(input, github, load) {
         `${pulls}?state=all&head=${encodeURIComponent(head)}`,
       );
       if (existing.length) {
+        const merged = existing.find(
+          (pr) => pr.merged_at && pr.head?.sha === branch.commit.sha,
+        );
+        if (merged) {
+          return { merged: true, number: merged.number, upstream: repo };
+        }
         return {
           ...blocked,
           reason: "contribution-submitted",

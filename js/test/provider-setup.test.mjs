@@ -479,3 +479,107 @@ test("a browser identity picker after delegated login requires a choice", async 
   assert.equal(result.reason, "selection-required");
   assert.equal(clicks, 1);
 });
+
+test("namespace, permission and publication have independent evidence", async () => {
+  const result = capabilities("npm", [
+    {
+      registry: "npm",
+      registry_account: "reader",
+      registry_owners: ["other"],
+      publish_permission: false,
+      state: "published",
+    },
+  ]);
+  assert.equal(result.steps.namespace.status, "blocked");
+  assert.equal(result.steps.login.status, "verified");
+  assert.equal(result.steps.publication.status, "verified");
+  const [conan] = (
+    await providerOperation({
+      operation: "describe",
+      capabilities: true,
+      packages: [],
+      registries: ["conan"],
+      root,
+    })
+  ).provider_capabilities;
+  assert.equal(conan.steps.discovery.status, "verified");
+  assert.equal(conan.steps.release.status, "not-applicable");
+});
+
+test("every browser authority checks the login session before offering registration", async () => {
+  for (const [registry, [, authority, url]] of Object.entries(providers)) {
+    if (authority === "tag") {
+      continue;
+    }
+    let opened = 0,
+      closed = 0;
+    const login = url ?? "https://example.invalid/login";
+    const result = await accountFlow(
+      { registry, register: true },
+      {
+        session: async () => ({}),
+        identity: async () => ({
+          login,
+          signup: "https://example.invalid/register",
+        }),
+        state: { pending: async () => false },
+        open: async (target) => {
+          assert.equal(target, login);
+          opened++;
+          return {
+            inspect: async () => ({ verified: true }),
+            close: async () => closed++,
+          };
+        },
+        unlock: async () => {},
+        limit: 1,
+      },
+    );
+    assert.deepEqual(
+      [registry, result.status, opened, closed],
+      [registry, "verified", 1, 1],
+    );
+  }
+});
+
+test("ConanCenter verifies a merged recipe and its upstream binary without any upload", async () => {
+  const ref = "example/1.0",
+    revision = "1".repeat(32),
+    id = "2".repeat(40),
+    prev = "3".repeat(32);
+  const graph = () => ({
+    graph: {
+      nodes: { 1: { ref: `${ref}#${revision}`, package_id: id, prev } },
+    },
+  });
+  const io = {
+    resolve: async () => ({ name: "center", channel: "conan-center-index" }),
+    contribute: async () => ({ merged: true, number: 1 }),
+    create: async () => graph(),
+    install: async () => graph(),
+    list: async () => ({
+      center: {
+        [ref]: {
+          revisions: {
+            [revision]: { packages: { [id]: { revisions: { [prev]: {} } } } },
+          },
+        },
+      },
+    }),
+  };
+  const run = () =>
+    publishRecipe(
+      {
+        execute: true,
+        contribution: "topic",
+        version: "1.0",
+        packages: [{ registry: "conan", name: "example" }],
+      },
+      io,
+    );
+  assert.equal((await run()).status, "verified");
+  io.list = async () => ({ center: {} });
+  assert.equal((await run()).reason, "upstream-publication-unverified");
+  io.resolve = async () => ({ name: "other", channel: "remote" });
+  assert.equal((await run()).reason, "conan-center-remote-required");
+});

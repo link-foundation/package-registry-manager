@@ -452,6 +452,7 @@ async fn run_cli() -> Result<()> {
         bail!("--token-expiry-days requires an online account scan");
     }
     if args.repository.is_empty()
+        && !matches!(&args.command, Commands::Setup {provider,..} if provider.selected())
         && args.bootstrap_ref.is_none()
         && args.org.is_none()
         && args.user.is_none()

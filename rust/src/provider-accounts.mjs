@@ -138,6 +138,11 @@ export function capabilities(registry, items = [], account) {
   const tag = identity === "tag";
   const rows = items.filter((p) => p.registry === registry);
   const enabled = rows.filter((p) => p.publishable !== false);
+  const owns = (p) =>
+    p.owner_verified ??
+    (p.registry_account && p.registry_owners?.length
+      ? p.registry_owners.includes(p.registry_account)
+      : undefined);
   const all = (predicate) => enabled.length > 0 && enabled.every(predicate);
   const result = (via, status = "unknown") => ({ via, status });
   const auth = identity === "direct" ? provider : identity;
@@ -192,12 +197,16 @@ export function capabilities(registry, items = [], account) {
         auth,
         absent ?? (account?.confirmed ? "verified" : "unknown"),
       ),
-      login: result(auth, absent ?? session),
+      login: result(
+        auth,
+        absent ??
+          (all((p) => p.registry_account) && !account ? "verified" : session),
+      ),
       namespace: result(
         tag ? "GitHub" : provider,
-        all((p) => p.owner_verified === true)
+        all((p) => owns(p) === true)
           ? "verified"
-          : rows.some((p) => p.owner_verified === false)
+          : enabled.some((p) => owns(p) === false)
             ? "blocked"
             : "unknown",
       ),

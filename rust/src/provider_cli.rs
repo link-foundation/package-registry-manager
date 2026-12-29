@@ -42,7 +42,7 @@ pub struct Options {
 }
 
 impl Options {
-    const fn selected(&self) -> bool {
+    pub(super) const fn selected(&self) -> bool {
         self.onboard || self.audit_provider.is_some() || self.publish_conan
     }
 }
@@ -54,6 +54,7 @@ pub fn validate(args: &Args) -> Result<()> {
         execute,
         yes,
         verify_release,
+        recover_release,
         publisher_only,
         ..
     } = &args.command
@@ -67,11 +68,13 @@ pub fn validate(args: &Args) -> Result<()> {
         }
         if p.selected()
             && ((!p.onboard && *registry != Some(Registry::Conan))
+                || args.repository.len() > 1
                 || args.org.is_some()
                 || args.user.is_some()
                 || args.migrate
                 || args.bootstrap_ref.is_some()
                 || args.rotate_token.is_some()
+                || recover_release.is_some()
                 || *verify_release
                 || *publisher_only
                 || *execute && (args.offline || !*yes))

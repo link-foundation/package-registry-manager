@@ -95,6 +95,26 @@ export async function describe(input, services, load) {
     const integrations = await inventory(root, packages);
     if (integrations.length) {
       result.integrations = integrations;
+      const conan = result.provider_capabilities?.find(
+        (c) => c.registry === "conan",
+      );
+      if (
+        conan &&
+        !packages.some(
+          (pkg) => pkg.registry === "conan" && pkg.publishable !== false,
+        )
+      ) {
+        conan.steps.discovery.status = "verified";
+        for (const name of [
+          "namespace",
+          "permissions",
+          "release",
+          "publication",
+          "recovery",
+        ]) {
+          conan.steps[name].status = "not-applicable";
+        }
+      }
     }
   }
   return result;
