@@ -54,7 +54,9 @@ browser-commander profile. Use its password manager or a passkey in the
 browser. PRM never asks you to copy a password to the command line.
 When several accounts qualify, repeat the command with the returned
 `--account REFERENCE` or `--github-account REFERENCE`. A changed set of
-accounts can invalidate a selection.
+accounts can invalidate a selection. If the browser presents another
+account list, use the latest reference. It preserves the earlier choice.
+A signed-in session alone does not confirm an email address.
 
 Add `--register` only to authorize signup. Set `PRM_IDENTITY_FILE` to an
 absolute path outside the checkout. Use a private, user-owned JSON file
@@ -89,7 +91,11 @@ for your own checkout. Use Conan 2 with Audit support. The scan identifies
 each provider without creating credentials. Execution checks the default
 branch job and effective GitHub secret, including inherited metadata.
 Use `--environment NAME` only for a job that uses that environment. The
-default write scope is the repository.
+default write scope is the repository. PRM checks the environment on the
+actual job before using a repository or organization secret. A scan that
+passed on an older commit reports `stale-revision` with its original SHA.
+Run `node examples/issue-284/audit.mjs` with GitHub log access to inspect
+the Memory audit without changing any credentials or running a scan.
 
 For an existing token, supply the provider-specific environment variable
 (e.g. `CONAN_AUDIT_PROVIDER_TOKEN_CONANCENTER`) from a secure store. For

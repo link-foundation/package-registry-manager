@@ -197,7 +197,23 @@ export async function effectiveSecret(github, slug, name, environment) {
   throw new Error("Incomplete secret metadata");
 }
 
-export async function auditRun(github, slug, integration) {
+function auditTargets(jobs, secret) {
+  return Object.entries(jobs ?? {}).filter(([, target]) => {
+    const secrets = new Set(
+      JSON.stringify(target).match(/CONAN_AUDIT_PROVIDER_TOKEN_[A-Z0-9_]+/g),
+    );
+    return secrets.size === 1 && secrets.has(secret);
+  });
+}
+
+function matchesJob(key, target, name) {
+  const label = target.name ?? key;
+  return (
+    label === name || (label.includes("${{") && label.includes(`'${name}'`))
+  );
+}
+
+export async function auditRun(github, slug, integration, parse) {
   const reader = branchReader(github, slug);
   const branch = (await reader.read(`/repos/${slug}`)).default_branch;
   const tip = (
@@ -210,19 +226,42 @@ export async function auditRun(github, slug, integration) {
       r.head_branch === branch &&
       ["push", "workflow_dispatch", "schedule"].includes(r.event),
   );
-  if (!run) {
+  if (!run || !/^\.github\/workflows\/[\w.-]+\.ya?ml$/.test(run.path)) {
+    return { status: "unavailable" };
+  }
+  // A successful sibling audit in the same workflow is not proof for this
+  // provider. Resolve the exact job and its secret scope at the run revision.
+  const file = await reader.read(
+    `/repos/${slug}/contents/${run.path}?ref=${run.head_sha}`,
+  );
+  const yaml = parse ?? (await import("yaml")).parse;
+  const config = yaml(Buffer.from(file.content, "base64").toString("utf8"));
+  const targets = auditTargets(config.jobs, integration.secret);
+  if (!targets.length) {
     return { status: "unavailable" };
   }
   const jobs = await reader.jobs(run);
   const audits = jobs.filter((j) =>
-    /native provider audit|conan audit|audit conan|native inventory only/i.test(
-      j.name,
-    ),
+    targets.some(([key, target]) => matchesJob(key, target, j.name)),
   );
   if (audits.length !== 1) {
     return { status: "unavailable" };
   }
   const job = audits[0];
+  const matches = targets.filter(([key, target]) =>
+    matchesJob(key, target, job.name),
+  );
+  if (matches.length !== 1) {
+    return { status: "unavailable" };
+  }
+  const target = matches[0][1];
+  const environment = target.environment?.name ?? target.environment;
+  if (
+    environment &&
+    (typeof environment !== "string" || environment.includes("${{"))
+  ) {
+    return { status: "environment-unverified" };
+  }
   const log = job.conclusion === "failure" ? await reader.log(job.id) : "";
   const tokens = log.match(/CONAN_AUDIT_PROVIDER_TOKEN_[A-Z0-9_]+/g) ?? [];
   if (tokens.length && !tokens.includes(integration.secret)) {
@@ -238,6 +277,7 @@ export async function auditRun(github, slug, integration) {
     tip,
     branch,
     workflow: run.path,
+    environment,
     completed: job.completed_at,
   };
 }
@@ -270,12 +310,7 @@ export async function retryAudit(
   );
   const doc = parse(Buffer.from(file.content, "base64").toString("utf8"));
   const jobs = Object.entries(doc.jobs);
-  const targets = jobs.filter(
-    ([key, value]) =>
-      /native-audit|conan[-_ ]audit|native provider audit/i.test(
-        `${key} ${value.name}`,
-      ) && JSON.stringify(value).includes(integration.secret),
-  );
+  const targets = auditTargets(doc.jobs, integration.secret);
   if (targets.length !== 1) {
     return false;
   }
@@ -283,6 +318,9 @@ export async function retryAudit(
   // GitHub reruns descendants too. Only permit an isolated leaf audit.
   if (
     target.uses ||
+    !/native-audit|conan[-_ ]audit|native provider audit/i.test(
+      `${key} ${target.name}`,
+    ) ||
     /publish|conan upload|nuget push|release create/i.test(
       JSON.stringify(target),
     ) ||
@@ -313,7 +351,7 @@ export async function retryAudit(
     actual.head_sha !== sha ||
     actual.conclusion !== "failure" ||
     !/^(?:Native provider audit|Conan audit|Audit Conan)$/i.test(actual.name) ||
-    !(target.name ?? key).toLowerCase().includes(actual.name.toLowerCase())
+    !matchesJob(key, target, actual.name)
   ) {
     return false;
   }
@@ -334,11 +372,15 @@ export async function setupAudit(integration, io, options = {}) {
     return response("planned");
   }
   const current = await io.evidence();
+  if (current.status === "environment-unverified") {
+    return response(current.status);
+  }
   const effective = await io.effective();
   const complete = ["clean", "findings", "completed"].includes(current.status);
+  const stale = complete && current.sha && current.sha !== current.tip;
   const newer = Date.parse(effective.updated) > Date.parse(current.completed);
   if (complete && !newer && effective.scope !== "missing" && !options.replace) {
-    return response(current.status, {
+    return response(stale ? "stale-revision" : current.status, {
       scope: effective.scope,
       evidence: current,
     });

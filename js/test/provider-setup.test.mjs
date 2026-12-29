@@ -304,7 +304,7 @@ test("PR inventory cannot verify main or replay a release or a stale audit", asy
     (await effectiveSecret(github, slug, integration.secret)).scope,
     "organization",
   );
-  const evidence = await auditRun(github, slug, integration);
+  const evidence = await auditRun(github, slug, integration, parse);
   assert.equal(evidence.status, "missing-token");
   assert.equal(
     await retryAudit(github, slug, integration, evidence, parse),
@@ -329,7 +329,67 @@ test("PR inventory cannot verify main or replay a release or a stale audit", asy
     false,
   );
   assert.equal(posts, 1);
-  assert.ok(requests <= 9);
+  assert.ok(requests <= 10);
+});
+
+test("a prior successful audit cannot verify changed dependencies at the tip", async () => {
+  const [, integration] = await inventory(root);
+  const result = await setupAudit(
+    integration,
+    {
+      evidence: async () => ({ status: "completed", sha: "prior", tip: "new" }),
+      effective: async () => ({ scope: "repository" }),
+      staged: async () => null,
+    },
+    { execute: true, register: true },
+  );
+  assert.equal(result.status, "stale-revision");
+  assert.equal(result.evidence.sha, "prior");
+});
+
+test("successful audit evidence belongs only to the configured provider and job environment", async () => {
+  const [, integration] = await inventory(root);
+  const path = ".github/workflows/quality.yml";
+  const source = (await readFile(`${root}/${path}`, "utf8")).replace(
+    "runs-on: ubuntu-latest",
+    "runs-on: ubuntu-latest\n    environment: checks",
+  );
+  const github = {
+    rest: {
+      request: async (url) =>
+        url.includes("/contents/")
+          ? { content: Buffer.from(source).toString("base64") }
+          : { sha: "head", default_branch: "main" },
+    },
+    runs: {
+      list: async () => [
+        { id: 5, head_branch: "main", head_sha: "head", event: "push", path },
+      ],
+      jobs: async () => [
+        {
+          id: 8,
+          name: "Native provider audit",
+          conclusion: "success",
+          steps: [
+            {
+              name: "Audit all build and runtime references",
+              conclusion: "success",
+            },
+          ],
+        },
+      ],
+    },
+  };
+  const read = (row) => auditRun(github, "owner/project", row, parse);
+  const evidence = await read(integration);
+  assert.equal(evidence.status, "completed");
+  assert.equal(evidence.environment, "checks");
+  const other = await read({
+    ...integration,
+    provider: "OTHER",
+    secret: "CONAN_AUDIT_PROVIDER_TOKEN_OTHER",
+  });
+  assert.equal(other.status, "unavailable");
 });
 
 test("remote selection, read-only and expired logins, binary repair and clean re-install", async () => {

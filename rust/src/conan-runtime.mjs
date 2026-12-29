@@ -218,10 +218,32 @@ export async function executeAudit(input, integration, github, load) {
   const key = digest([slug, environment, secret]);
   const pending = await checkpoint(["staging", key]);
   const replacement = process.env[secret];
-  const effective = () => effectiveSecret(github, slug, secret, environment);
+  let jobEnvironment;
+  const effective = async () => {
+    const result = await effectiveSecret(github, slug, secret, jobEnvironment);
+    if (result.scope === "environment" && !environment && replace) {
+      throw new Error("select-job-environment");
+    }
+    return result;
+  };
   const scope = environment ? { repo: slug, environment } : { repo: slug };
   const io = {
-    evidence: () => auditRun(github, slug, integration),
+    evidence: async () => {
+      const evidence = await auditRun(
+        github,
+        slug,
+        integration,
+        (await load("yaml")).parse,
+      );
+      jobEnvironment = evidence.environment;
+      if (
+        environment &&
+        (jobEnvironment !== environment || evidence.sha !== evidence.tip)
+      ) {
+        return { status: "environment-unverified" };
+      }
+      return evidence;
+    },
     effective,
     pending: state.pending,
     resume: !noBrowser,
@@ -319,6 +341,7 @@ export async function executeAudit(input, integration, github, load) {
       ...integration,
       status: [
         "activation-pending",
+        "select-job-environment",
         "delivery-unverified",
         "secure-storage-required",
         "browser-required",
