@@ -96,6 +96,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 
 
+
+## [0.33.4] - 2026-12-29
+
+### Fixed
+
+- Discover GitHub repositories in linked worktrees and submodules without exposing remote credentials.
+- Inspect shared NuGet preflights, select exact publisher scopes and distinguish login, verification and push evidence.
+- Retry transient GitHub reads within a bounded budget and retain the monitored release after an interruption.
+
 ## [0.33.3] - 2026-12-29
 
 ### Fixed
