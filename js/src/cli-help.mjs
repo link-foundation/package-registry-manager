@@ -9,6 +9,8 @@ Commands:
   setup --registry <registry>     Bootstrap or attach trusted publishing
   setup --all                     Set up every publishable package in one session
   status                          Show live release jobs and registry versions
+  status --ci-health              Include independent default branch checks
+  status --verify-release         Verify targeted NuGet logs, tags and downloads
 
 Global options:
   -h, --help                      Print this help

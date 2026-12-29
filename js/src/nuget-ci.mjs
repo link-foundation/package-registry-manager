@@ -1,3 +1,4 @@
+import { releaseChain, cachedRead, uploadMethods } from "./nuget-proof.mjs";
 import {
   diagnoseAttempt,
   nugetStages,
@@ -83,6 +84,30 @@ export async function verifyNugetRelease(session) {
     )
     .sort((a, b) => b.id - a.id);
   const current = runs.find((run) => run.head_sha === revision.sha);
+  const cache = session.options.evidenceCache ?? new Map();
+  const selectedId = Number(session.values?.run_id);
+  const candidate = runs.find(
+    (r) =>
+      (!selectedId || r.id === selectedId) &&
+      r.status === "completed" &&
+      r.conclusion === "success",
+  );
+  let chain = null;
+  if (
+    candidate &&
+    candidate.head_sha !== revision.sha &&
+    (!current || selectedId)
+  ) {
+    chain = await releaseChain({
+      slug,
+      workflow: publisher.workflow,
+      tip: revision.sha,
+      trigger: candidate.head_sha,
+      pkg: session.plan.package,
+      read: (url) => cachedRead(cache, url, () => github.rest.request(url)),
+    });
+  }
+  const historical = chain?.length ? candidate : null;
   const failed = runs.find((run) => run.conclusion === "failure");
   const changes =
     session.options.recoveryChanges?.get(`${slug}:${publisher.workflow}`) ?? [];
@@ -102,6 +127,7 @@ export async function verifyNugetRelease(session) {
     }
   }
   if (
+    !historical &&
     !session.values?.run_id &&
     failed &&
     changes.length &&
@@ -188,7 +214,9 @@ export async function verifyNugetRelease(session) {
       );
     }
   }
-  const id = Number(session.values?.run_id) || (result?.runId ?? current?.id);
+  const id =
+    Number(session.values?.run_id) ||
+    (result?.runId ?? current?.id ?? historical?.id);
   if (!id) {
     throw new Error(
       "NuGet current-main release has not executed; PR checks and settings readback do not verify publication",
@@ -217,7 +245,11 @@ export async function verifyNugetRelease(session) {
         { cause: error },
       );
     }
-    if (run.id !== id || run.head_sha !== revision.sha) {
+    if (
+      run.id !== id ||
+      run.head_sha !== (historical?.head_sha ?? revision.sha) ||
+      (historical && run.run_attempt !== historical.run_attempt)
+    ) {
       throw new Error(
         "NuGet run or revision changed. Inspect before resuming.",
       );
@@ -280,7 +312,8 @@ export async function verifyNugetRelease(session) {
     }
   }
   if (
-    run.head_sha !== revision.sha ||
+    run.head_sha !== (historical?.head_sha ?? revision.sha) ||
+    (historical && run.run_attempt !== historical.run_attempt) ||
     run.status !== "completed" ||
     run.conclusion !== "success" ||
     !jobs.length ||
@@ -294,7 +327,7 @@ export async function verifyNugetRelease(session) {
     ? required.slice(pkg.workflow_jobs?.length ?? 0)
     : required;
   const methods = [];
-  const expected = pkg.expected_version ?? pkg.version;
+
   for (const job of jobs.filter(
     (job) =>
       job.conclusion === "success" &&
@@ -310,72 +343,15 @@ export async function verifyNugetRelease(session) {
               .some((name) => matchesJob(job, name)))
         : relevantJob(job)),
   )) {
-    const source = await github.runs.jobLog(slug, job.id);
-    if (typeof source !== "string") {
-      continue;
-    }
-    if (
-      expected &&
-      /Run NuGet\/login@/i.test(source) &&
-      /dotnet nuget push/i.test(source) &&
-      !/already exists|Conflict|skipping duplicate|login failed/i.test(source)
-    ) {
-      const filename = `${pkg.name}.${expected}.nupkg`;
-      if (
-        source
-          .split("\n")
-          .some((line) =>
-            ["api.nuget.org/", "www.nuget.org/"].some((host) =>
-              line
-                .toLowerCase()
-                .includes(
-                  `pushing ${filename.toLowerCase()} to 'https://${host}`,
-                ),
-            ),
-          ) &&
-        /Your package was pushed\./i.test(source) &&
-        (source.match(/Pushing .*?\.nupkg/gi) ?? []).length === 1
-      ) {
-        methods.push({
-          job: job.name,
-          package_id: pkg.name,
-          version: expected,
-          publication: "accepted",
-          selected_method: "trusted-publishing",
-        });
-      }
-    }
-    for (const line of source.split("\n")) {
-      const start = line.indexOf("{");
-      if (start < 0) {
-        continue;
-      }
-      try {
-        const evidence = JSON.parse(line.slice(start));
-        if (
-          ["trusted-publishing", "token-fallback"].includes(
-            evidence.selected_method,
-          ) &&
-          evidence.publication === "accepted" &&
-          (!expected || expected === evidence.version) &&
-          evidence.package_id?.toLowerCase() ===
-            session.plan.package.name.toLowerCase() &&
-          /^[0-9][0-9a-z.+-]*$/i.test(evidence.version ?? "")
-        ) {
-          methods.push({
-            job: job.name,
-            selected_method: evidence.selected_method,
-            publication: "accepted",
-            package_id: pkg.name,
-            version: evidence.version,
-          });
-        }
-      } catch {
-        /* Invalid or unavailable logs cannot establish a method. */
-      }
-    }
+    const source = await cachedRead(cache, `log:${slug}:${job.id}`, () =>
+      github.runs.jobLog(slug, job.id),
+    );
+    methods.push(...uploadMethods(source, pkg, job));
   }
-  if (!methods.length) {
+  if (
+    !methods.length ||
+    new Set(methods.map((m) => m.selected_method)).size !== 1
+  ) {
     throw new Error(
       "NuGet authentication method and actual upload are unverified; require a publishing job with an accepted package/version record or NuGet/login and a unique successful NuGet.org push (duplicate skips are not uploads)",
     );
@@ -383,7 +359,7 @@ export async function verifyNugetRelease(session) {
   const fresh = await github.rest.request(
     `/repos/${slug}/commits/${encodeURIComponent(repo.default_branch)}`,
   );
-  if (fresh.sha !== run.head_sha) {
+  if (fresh.sha !== revision.sha) {
     throw new Error(
       "main advanced during NuGet verification; follow its new run before claiming completion",
     );
@@ -424,6 +400,9 @@ export async function verifyNugetRelease(session) {
       run_id: id,
       attempt: run.run_attempt,
       sha: run.head_sha,
+      head_sha: revision.sha,
+      fresh_head: !historical,
+      release_commits: chain ?? [],
       jobs,
       authentication: methods,
     },

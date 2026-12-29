@@ -185,9 +185,33 @@ impl Session<'_> {
         }
         let runs = crate::release_runs::eligible_release_runs(runs, branch);
         let current = runs.iter().find(|run| run["headSha"] == sha);
+        let selected = self.values.get("run_id");
+        let mut chain = Value::Null;
+        let mut trigger = sha;
+        let mut historical = None;
+        if let Some(run) = runs
+            .iter()
+            .find(|r| {
+                r["conclusion"] == "success"
+                    && selected.is_none_or(|id| *id == json_text(&r["databaseId"]))
+            })
+            .filter(|r| {
+                (current.is_none() || selected.is_some())
+                    && r["headSha"] != sha
+                    && slug.eq_ignore_ascii_case("linksplatform/memory")
+            })
+        {
+            chain=crate::provider_driver::run(serde_json::json!({"operation":"chain","slug":slug,"tip":sha,"trigger":run["headSha"],"workflow":workflow,"pkg":self.plan.package}),true).await?;
+            if chain.as_array().is_some_and(|list| !list.is_empty()) {
+                trigger = run["headSha"].as_str().context("Missing trigger")?;
+                historical = Some(run);
+            }
+        }
         let failed = runs.iter().find(|run| run["conclusion"] == "failure");
         let id = if let Some(run) = self.values.get("run_id") {
             Some(run.clone())
+        } else if let Some(run) = historical {
+            Some(json_text(&run["databaseId"]))
         } else if let Some(failed) = failed.filter(|_| {
             self.values.contains_key("verified_recovery_change")
                 && current.is_none_or(|run| run["conclusion"] == "failure")
@@ -321,7 +345,9 @@ impl Session<'_> {
                 ])
                 .await.with_context(||format!("Run {id} attempt {} at {sha} unavailable. Resume with status --run {id} --wait. Do not redispatch.",last["attempt"]))?;
             let run: Value = serde_json::from_str(&output)?;
-            if run["headSha"] != sha {
+            if run["headSha"] != trigger
+                || historical.is_some_and(|r| r["attempt"] != run["attempt"])
+            {
                 bail!("NuGet revision changed. Inspect before resuming.");
             }
             if run["status"] == "completed" {
@@ -360,7 +386,8 @@ impl Session<'_> {
                 &mut required,
             )?;
         }
-        if run["headSha"] != sha
+        if run["headSha"] != trigger
+            || historical.is_some_and(|r| r["attempt"] != run["attempt"])
             || run["status"] != "completed"
             || run["conclusion"] != "success"
             || jobs.is_empty()
@@ -408,6 +435,18 @@ impl Session<'_> {
                     "--log",
                 ])
                 .await?;
+            let lower = source.to_lowercase();
+            if [
+                "already exists",
+                "conflict",
+                "skipping duplicate",
+                "login failed",
+            ]
+            .iter()
+            .any(|marker| lower.contains(marker))
+            {
+                continue;
+            }
             if let Some(version) = expected {
                 let log = source.to_lowercase();
                 let marker =
@@ -540,7 +579,7 @@ impl Session<'_> {
         }
         println!(
             "{}",
-            serde_json::json!({"status":"verified","url":run["url"],"ci":{"run_id":id,"attempt":run["attempt"],"sha":sha,"jobs":jobs,"authentication":methods},"public_version":version,"consumer":if self.plan.package.manifest.to_lowercase().ends_with(".nuspec"){"native-archive-verified"}else{"passed"}})
+            serde_json::json!({"status":"verified","url":run["url"],"ci":{"run_id":id,"attempt":run["attempt"],"sha":trigger,"head_sha":sha,"fresh_head":historical.is_none(),"release_commits":chain,"jobs":jobs,"authentication":methods},"public_version":version,"consumer":if self.plan.package.manifest.to_lowercase().ends_with(".nuspec"){"native-archive-verified"}else{"passed"}})
         );
         self.values
             .insert("nuget_release_verified".into(), "true".into());
