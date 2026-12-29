@@ -42,7 +42,7 @@ pub struct Options {
 }
 
 impl Options {
-    fn selected(&self) -> bool {
+    const fn selected(&self) -> bool {
         self.onboard || self.audit_provider.is_some() || self.publish_conan
     }
 }

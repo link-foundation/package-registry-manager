@@ -124,7 +124,10 @@ export async function publishRecipe(input, io) {
   if (recipes.length !== 1) {
     return blocked("select-package");
   }
-  const pkg = recipes[0];
+  const pkg = { ...recipes[0] };
+  if (input.contribution && !pkg.version) {
+    pkg.version = input.version;
+  }
   if (!safeName.test(pkg.name) || !pkg.version || !safeName.test(pkg.version)) {
     return blocked("exact-version-required");
   }
@@ -203,7 +206,15 @@ export async function publishRecipe(input, io) {
 }
 
 const command = (args, options) =>
-  invoke("conan", [...args, "-cc", "core:non_interactive=True"], options);
+  invoke("conan", [...args, "-cc", "core:non_interactive=True"], {
+    ...options,
+    env: {
+      ...(process.env.CONAN_HOME
+        ? { CONAN_HOME: path.resolve(process.env.CONAN_HOME) }
+        : {}),
+      ...options?.env,
+    },
+  });
 const json = async (args, options) =>
   JSON.parse(await command([...args, "--format=json"], options));
 const credentials = ["CONAN_LOGIN_USERNAME", "CONAN_PASSWORD"];
@@ -230,13 +241,33 @@ export async function remoteRuntime(input, github, load) {
       ) {
         return { status: "blocked", reason: "remote-mismatch" };
       }
-      return destination(
+      const selected = destination(
         await native(),
         input.remote ??
           process.env.PRM_CONAN_REMOTE ??
           pkg.distribution?.remote_name,
         urls[0],
       );
+      // Only a user-selected native remote or an explicit user URL can
+      // receive credentials from this process. Repository data is not consent.
+      if (
+        !selected.status &&
+        selected.channel === "remote" &&
+        secrets.CONAN_PASSWORD &&
+        !(
+          input.remote ||
+          process.env.PRM_CONAN_REMOTE ||
+          process.env.CONAN_REMOTE_URL
+        )
+      ) {
+        return {
+          status: "blocked",
+          reason: "confirm-remote",
+          choices: [selected.name],
+          resume: "--conan-remote NAME",
+        };
+      }
+      return selected;
     },
     async login(remote) {
       const users = async () =>
@@ -297,7 +328,11 @@ export async function remoteRuntime(input, github, load) {
       ) {
         throw new Error("test-package-required");
       }
-      return json(["create", ".", "--build=missing"], { cwd, timeout: 900000 });
+      const args = ["create", ".", "--build=missing"];
+      if (input.contribution) {
+        args.push(`--name=${pkg.name}`, `--version=${pkg.version}`);
+      }
+      return json(args, { cwd, timeout: 900000 });
     },
     list: (remote, ref) => json(["list", `${ref}#*:*#*`, "-r", remote.name]),
     async permission(remote, target) {
@@ -354,6 +389,33 @@ export async function remoteRuntime(input, github, load) {
           status: "unknown",
           action: "configure-reviewed-upload-workflow",
         };
+      }
+      for (const { workflow } of workflows) {
+        if (!/^[\w.-]+\.ya?ml$/.test(workflow)) {
+          return { status: "blocked", reason: "invalid-workflow" };
+        }
+        const active = await github.rest.request(
+          `/repos/${slug}/actions/workflows/${workflow}`,
+        );
+        if (
+          active.state !== "active" ||
+          active.path !== `.github/workflows/${workflow}`
+        ) {
+          return { status: "blocked", reason: "enable-upload-workflow" };
+        }
+        const file = await github.rest.request(
+          `/repos/${slug}/contents/${active.path}`,
+        );
+        const source = await invoke("git", ["show", `HEAD:${active.path}`], {
+          cwd: root,
+        });
+        if (
+          !file.content ||
+          Buffer.from(file.content, "base64").toString("utf8") !== source ||
+          !/conan\s+upload/.test(source)
+        ) {
+          return { status: "blocked", reason: "align-upload-workflow" };
+        }
       }
       const names = credentials.filter((name) =>
         workflows.some((w) => w.credential_names?.includes(name)),
@@ -446,6 +508,18 @@ export async function remoteRuntime(input, github, load) {
       ) {
         return blocked;
       }
+      const branch = await github.rest.request(
+        `/repos/${slug}/branches/${encodeURIComponent(input.contribution)}`,
+      );
+      const local = async (args) =>
+        (await invoke("git", args, { cwd: root })).trim();
+      if (
+        !branch.commit?.sha ||
+        (await local(["rev-parse", "HEAD"])) !== branch.commit.sha ||
+        (await local(["status", "--porcelain"]))
+      ) {
+        return { ...blocked, reason: "unverified-checkout" };
+      }
       const head = `${slug.split("/")[0]}:${input.contribution}`;
       const pulls = `/repos/${repo}/pulls`;
       const existing = await github.rest.request(
@@ -460,6 +534,15 @@ export async function remoteRuntime(input, github, load) {
       }
       if (!binary(await io.create(pkg), ref)) {
         return { ...blocked, reason: "unverified-build" };
+      }
+      const current = await github.rest.request(
+        `/repos/${slug}/branches/${encodeURIComponent(input.contribution)}`,
+      );
+      if (
+        current.commit?.sha !== branch.commit.sha ||
+        (await local(["status", "--porcelain", "--untracked-files=no"]))
+      ) {
+        return { ...blocked, reason: "branch-changed" };
       }
       const pr = await github.rest.request(pulls, {
         method: "POST",
@@ -478,7 +561,10 @@ export async function remoteRuntime(input, github, load) {
     },
   };
   try {
-    return await publishRecipe(input, io);
+    return await publishRecipe(
+      { ...input, version: process.env.PRM_CONAN_VERSION },
+      io,
+    );
   } catch (error) {
     return {
       status: "blocked",

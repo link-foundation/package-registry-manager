@@ -110,14 +110,16 @@ async function verifyPublic(pkg, version) {
 export async function providerOperation(input, github) {
   if (["describe", "setup"].includes(input.operation)) {
     const { describe, providerSetup } = await import("./provider-setup.mjs");
+    const load = (name) =>
+      input.client ? client(input.client, name) : import(name);
     if (input.operation === "describe") {
-      return describe(input);
+      return describe(input, () => github ?? services(input.client), load);
     }
     try {
       return await providerSetup(
         input,
         () => github ?? services(input.client, input),
-        (name) => (input.client ? client(input.client, name) : import(name)),
+        load,
       );
     } catch (error) {
       return (

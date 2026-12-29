@@ -152,6 +152,10 @@ export function capabilities(registry, items = [], account) {
   const settings = all((p) => p.publisher_settings_verified === true);
   const workflow = all((p) => p.workflow);
   const actions = [];
+  const mismatch = enabled.some((p) => p.ci_verified === false);
+  if (mismatch) {
+    actions.push(trusted ? "match-workflow-to-publisher" : "repair-workflow");
+  }
   if (enabled.length && !workflow) {
     actions.push("configure-workflow");
   }
@@ -168,7 +172,9 @@ export function capabilities(registry, items = [], account) {
     trusted &&
     rows.some((p) => p.configured_publishers?.length && !p.workflow)
   ) {
-    actions.push("match-workflow-to-publisher");
+    if (!mismatch) {
+      actions.push("match-workflow-to-publisher");
+    }
   }
   return {
     registry,
@@ -217,7 +223,11 @@ export function capabilities(registry, items = [], account) {
       ),
       ci: result(
         "GitHub Actions",
-        workflow ? "verified" : enabled.length ? "blocked" : "unknown",
+        all((p) => p.ci_verified === true)
+          ? "verified"
+          : mismatch || (!workflow && enabled.length)
+            ? "blocked"
+            : "unknown",
       ),
       release: result(
         mechanism,
@@ -348,14 +358,11 @@ export async function accountFlow(input, io) {
     !native.accounts?.includes(selected.account) &&
     !native.stale &&
     !native.verified;
+  const registration = authority === "remote" ? identity.signup : signup;
   const endpoint =
     authority === "remote"
-      ? creating
-        ? identity.signup
-        : identity.login
-      : creating && signup
-        ? signup
-        : login;
+      ? (identity.login ?? (creating ? registration : null))
+      : login;
   if (!endpoint) {
     return {
       status: "blocked",
@@ -378,23 +385,42 @@ export async function accountFlow(input, io) {
   ) {
     return { status: "blocked", reason: "unsafe-endpoint" };
   }
+  const target = creating && registration ? new URL(registration) : null;
+  if (
+    target &&
+    (target.protocol !== "https:" ||
+      target.username ||
+      target.password ||
+      target.search ||
+      target.hash)
+  ) {
+    return { status: "blocked", reason: "unsafe-endpoint" };
+  }
   let browser;
   try {
     browser = await io.open(url.href);
     let focused = false,
       attempted = false,
-      submitted = false;
+      submitted = false,
+      navigated = false,
+      picked = false;
     for (let i = 0; i < (io.limit ?? 120); i++) {
       await io.unlock();
       const observation = await browser.inspect(url.origin);
       if (observation.choices?.length) {
-        const pick = chooseAccount(observation.choices, choice);
+        const pick =
+          selected.account && observation.choices.includes(selected.account)
+            ? selected
+            : chooseAccount(observation.choices, choice);
         if (pick.status) {
           return pick;
         }
-        if (!attempted) {
+        if (!picked) {
+          if (selected.account && selected.account !== pick.account) {
+            return { status: "blocked", reason: "account-mismatch" };
+          }
           await browser.choose(pick.account);
-          attempted = true;
+          picked = true;
         }
       }
       if (observation.verified) {
@@ -417,6 +443,17 @@ export async function accountFlow(input, io) {
       }
       if (observation.denied) {
         return { status: "blocked", reason: "access-denied" };
+      }
+      if (
+        !attempted &&
+        target &&
+        !navigated &&
+        !observation.signup &&
+        observation.method === "direct"
+      ) {
+        await browser.navigate(target.href);
+        navigated = true;
+        continue;
       }
       if (!attempted && observation.signup && creating) {
         if (!identity.email) {

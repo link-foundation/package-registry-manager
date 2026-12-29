@@ -10,7 +10,11 @@ import {
   accountFlow,
   capabilities,
 } from "../src/provider-accounts.mjs";
-import { auditResult, baseEnvironment } from "../src/conan-runtime.mjs";
+import {
+  auditResult,
+  lockedReferences,
+  baseEnvironment,
+} from "../src/conan-runtime.mjs";
 import { auditVerdict } from "../src/branch-health.mjs";
 import {
   inventory,
@@ -265,6 +269,15 @@ test("PR inventory cannot verify main or replay a release or a stale audit", asy
           posts++;
           return;
         }
+        if (url.endsWith("/actions/jobs/2")) {
+          return {
+            run_id: 1,
+            run_attempt: 1,
+            head_sha: "tip",
+            name: "Native provider audit",
+            conclusion: "failure",
+          };
+        }
         if (url.includes("organization-secrets")) {
           return { secrets: [{ name: integration.secret }] };
         }
@@ -388,4 +401,79 @@ test("remote selection, read-only and expired logins, binary repair and clean re
   assert.deepEqual([uploads, installs], [1, 2]);
   io.list = async () => ({ a: { [ref]: { revisions: { different: {} } } } });
   assert.equal((await run()).reason, "revision-conflict");
+});
+
+test("a partial provider response cannot clear the lockfile", async () => {
+  const [, audit] = await inventory(root);
+  const refs = await lockedReferences(root, audit.locks);
+  assert.deepEqual(refs, ["zlib/1.3.1"]);
+  const response = {
+    data: { [refs[0]]: { vulnerabilities: { totalCount: 0 } } },
+  };
+  assert.equal(auditResult(response, refs), "clean");
+  assert.equal(auditResult(response, [...refs, "tool/1"]), "unavailable");
+});
+
+test("compare CI with publisher intent once per workflow, without modifying either", async () => {
+  const packages = ["a", "b"].map((name) => ({
+    name,
+    registry: "npm",
+    workflow: "ci.yml",
+    workflow_jobs: ["publish"],
+    publisher_settings_verified: true,
+  }));
+  const input = {
+    operation: "describe",
+    capabilities: true,
+    registries: ["npm"],
+    packages,
+    root,
+    slug: "org/repo",
+  };
+  let requests = 0;
+  const api = {
+    rest: {
+      request: async (url) => {
+        requests++;
+        if (url.endsWith("/org/repo")) {
+          return { default_branch: "main" };
+        }
+        if (url.includes("/actions/")) {
+          return { state: "active", path: ".github/workflows/ci.yml" };
+        }
+        return {
+          content: Buffer.from(
+            "jobs:\n  publish:\n    permissions: {contents: read}",
+          ).toString("base64"),
+        };
+      },
+    },
+  };
+  const [row] = (await providerOperation(input, api)).provider_capabilities;
+  assert.equal(requests, 3);
+  assert.equal(row.steps.ci.status, "blocked");
+  assert.ok(row.actions.includes("match-workflow-to-publisher"));
+});
+
+test("a browser identity picker after delegated login requires a choice", async () => {
+  let clicks = 0;
+  const result = await accountFlow(
+    { registry: "jsr" },
+    {
+      session: async () => ({}),
+      identity: async () => ({}),
+      state: { pending: async () => false },
+      open: async () => ({
+        inspect: async () =>
+          clicks ? { choices: ["first", "second"] } : { method: "github" },
+        signIn: async () => clicks++,
+        close: async () => {},
+      }),
+      pause: async () => {},
+      unlock: async () => {},
+      limit: 2,
+    },
+  );
+  assert.equal(result.reason, "selection-required");
+  assert.equal(clicks, 1);
 });

@@ -147,6 +147,7 @@ export async function inventory(root, items = []) {
       provider,
       secret: tokenPrefix + provider,
       sources: [...sources].sort(),
+      locks: files.filter((f) => f.endsWith("conan.lock")).sort(),
       workflows: [...matches].sort(),
       status: "unknown",
       registration:
@@ -297,6 +298,19 @@ export async function retryAudit(
   ) {
     return false;
   }
+  const actual = await github.rest.request(
+    `/repos/${slug}/actions/jobs/${job}`,
+  );
+  if (
+    actual.run_id !== run ||
+    actual.run_attempt !== attempt ||
+    actual.head_sha !== sha ||
+    actual.conclusion !== "failure" ||
+    !/^(?:Native provider audit|Conan audit|Audit Conan)$/i.test(actual.name) ||
+    !(target.name ?? key).toLowerCase().includes(actual.name.toLowerCase())
+  ) {
+    return false;
+  }
   await before();
   await github.rest.request(`/repos/${slug}/actions/jobs/${job}/rerun`, {
     method: "POST",
@@ -363,8 +377,13 @@ export async function setupAudit(integration, io, options = {}) {
     }
     await io.clear();
   }
+  const scan = io.scan;
+  const scope = delivered ? (await io.effective()).scope : effective.scope;
   if ((delivered || newer) && (await io.retry(current))) {
-    return response("verification-pending", { job: current.job });
+    return response("verification-pending", { job: current.job, scan, scope });
+  }
+  if (scan) {
+    return response(scan.status, { scope, scan, evidence: current });
   }
   return response(
     delivered
@@ -373,7 +392,7 @@ export async function setupAudit(integration, io, options = {}) {
         ? "verification-pending"
         : current.status,
     {
-      scope: delivered ? (await io.effective()).scope : effective.scope,
+      scope,
       evidence: current,
     },
   );

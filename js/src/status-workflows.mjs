@@ -116,13 +116,17 @@ export async function workflowReport(inspection, options) {
   ) {
     Object.assign(
       report,
-      await providerOperation({
-        operation: "describe",
-        root: inspection.repository.root,
-        registries: options.registries,
-        capabilities: options.capabilities,
-        packages: report.packages,
-      }),
+      await providerOperation(
+        {
+          operation: "describe",
+          slug: !options.offline && options.capabilities ? slug : null,
+          root: inspection.repository.root,
+          registries: options.registries,
+          capabilities: options.capabilities,
+          packages: report.packages,
+        },
+        options.github,
+      ),
     );
   }
   if (slug && !options.offline && (options.ciHealth || options.verifyRelease)) {

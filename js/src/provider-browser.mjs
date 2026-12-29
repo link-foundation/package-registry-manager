@@ -4,6 +4,7 @@ import { promisify } from "node:util";
 import { setTimeout as pause } from "node:timers/promises";
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
+import { homedir } from "node:os";
 import {
   stateRoot,
   identityFor,
@@ -18,7 +19,17 @@ const execute = promisify(execFile);
 const unlock = () => waitForScreenUnlock({ wake: async () => {} });
 const passkey =
   /^(?:use|sign in with|log in with) (?:a |your )?(?:passkey|security key)$/i;
-const delegated = /^(?:continue|sign in|log in) with GitHub$/i;
+const delegated = {
+  github: /^(?:(?:continue|sign in|log in|login) with )?GitHub$/i,
+  microsoft:
+    /^(?:(?:continue|sign in|log in|login) with )?Microsoft(?: account)?$/i,
+  google: /^(?:(?:continue|sign in|log in|login) with )?Google$/i,
+};
+const identityOrigins = {
+  github: ["https://github.com"],
+  microsoft: ["https://login.live.com", "https://login.microsoftonline.com"],
+  google: ["https://accounts.google.com"],
+};
 const fieldNames = {
   email: "input[type=email], input[name=email]",
   username:
@@ -73,9 +84,22 @@ async function openPage(url, input, commander) {
     process.off("SIGTERM", cancel);
     await close();
   };
-  const origin = new URL(url).origin;
+  let origin = new URL(url).origin;
+  const authority = providers[input.registry]?.[1];
+  const idp = authority === "direct" ? "github" : authority;
+  const trusted = () =>
+    new URL(page.url()).origin === origin ||
+    identityOrigins[idp]?.includes(new URL(page.url()).origin);
+  const control = (name) =>
+    page
+      .getByRole("button", { name })
+      .or(page.getByRole("link", { name }))
+      .filter({ visible: true });
   try {
-    await page.waitForLoadState("domcontentloaded", { timeout: 15000 });
+    await page.waitForURL(/^https:\/\//, {
+      waitUntil: "domcontentloaded",
+      timeout: 15000,
+    });
     if (!page.url().startsWith("https://")) {
       throw new Error("Navigation unavailable");
     }
@@ -88,7 +112,17 @@ async function openPage(url, input, commander) {
     close: dispose,
     focus: () => page.bringToFront(),
     fill: (approved) => fill(page, origin, approved),
+    async navigate(target) {
+      await page.goto(target, {
+        waitUntil: "domcontentloaded",
+        timeout: 15000,
+      });
+      origin = new URL(target).origin;
+    },
     async choose(account) {
+      if (!trusted()) {
+        throw new Error("unexpected identity provider");
+      }
       const buttons = page.locator(
         "[data-identifier]:visible,[data-account-name]:visible",
       );
@@ -104,6 +138,9 @@ async function openPage(url, input, commander) {
       throw new Error("stale account selection");
     },
     async inspect() {
+      if (!trusted()) {
+        return {};
+      }
       const choices = await page
         .locator("[data-identifier]:visible,[data-account-name]:visible")
         .evaluateAll((nodes) =>
@@ -118,19 +155,18 @@ async function openPage(url, input, commander) {
       if (choices.length) {
         return { choices };
       }
-      if (new URL(page.url()).origin !== origin) {
-        const challenge =
-          (await page.locator("input:visible, [role=dialog]:visible").count()) >
-          0;
-        return { challenge };
-      }
+
       const visible = (selector) => page.locator(selector).first().isVisible();
-      const verified = await visible(
-        'a[href*="logout"], a[href*="sign_out"], form[action*="logout"], [data-testid="user-menu"]',
-      );
-      const signup = await visible(
-        'input[autocomplete="new-password"],form[action*="register"],form[action*="signup"]',
-      );
+      const verified =
+        new URL(page.url()).origin === origin &&
+        (await visible(
+          'a[href*="logout"], a[href*="sign_out"], form[action*="logout"], [data-testid="user-menu"]',
+        ));
+      const signup =
+        new URL(page.url()).origin === origin &&
+        (await visible(
+          'input[autocomplete="new-password"],form[action*="register"],form[action*="signup"]',
+        ));
       const direct = await visible(
         "input[type=password], input[autocomplete=username], input[type=email]",
       );
@@ -141,13 +177,12 @@ async function openPage(url, input, commander) {
           'input[autocomplete=one-time-code],iframe[src*="captcha"],[role=dialog],input[type=checkbox]',
         ));
       const method =
-        (await page.getByRole("button", { name: passkey }).count()) === 1
+        (await control(passkey).count()) === 1
           ? "passkey"
           : direct
             ? "direct"
-            : (await page.getByRole("button", { name: delegated }).count()) ===
-                1
-              ? "github"
+            : delegated[idp] && (await control(delegated[idp]).count()) === 1
+              ? idp
               : null;
       const active = verified
         ? await page
@@ -159,26 +194,18 @@ async function openPage(url, input, commander) {
       return { verified, signup, challenge, method, active };
     },
     async signIn(method, login) {
-      if (new URL(page.url()).origin !== origin) {
+      if (!trusted()) {
         return;
       }
       if (method === "direct") {
-        return fill(page, origin, {
+        return fill(page, new URL(page.url()).origin, {
           username: login,
           email: login?.includes("@") ? login : undefined,
         });
       }
-      if (
-        method === "github" &&
-        !["direct", "github"].includes(providers[input.registry][1])
-      ) {
-        return;
-      }
-      await page
-        .getByRole("button", {
-          name: method === "github" ? delegated : passkey,
-        })
-        .click({ timeout: 3000 });
+      await control(method === "passkey" ? passkey : delegated[method]).click({
+        timeout: 3000,
+      });
     },
   };
 }
@@ -195,7 +222,7 @@ async function nativeSession(registry, github) {
       const { stdout } = await execute(
         "npm",
         ["whoami", "--registry=https://registry.npmjs.org/"],
-        { cwd: stateRoot(), timeout: 10000 },
+        { cwd: homedir(), timeout: 10000 },
       );
       const active = stdout.trim();
       if (/^[\w.-]+$/.test(active)) {
@@ -238,7 +265,7 @@ export async function onboard(input, github, commander) {
             "--json",
             "--registry=https://registry.npmjs.org/",
           ],
-          { cwd: stateRoot(), timeout: 10000 },
+          { cwd: homedir(), timeout: 10000 },
         );
         const level = JSON.parse(stdout)[native.active];
         if (["read-only", "read-write"].includes(level)) {

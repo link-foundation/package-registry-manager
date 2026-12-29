@@ -1,6 +1,6 @@
 import { setTimeout as pause } from "node:timers/promises";
 import { execFile } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, readFile, writeFile } from "node:fs/promises";
 import { tmpdir, homedir } from "node:os";
 import path from "node:path";
 import { checkpoint, digest, identityFor } from "./provider-accounts.mjs";
@@ -89,7 +89,7 @@ async function vault(op, key, value) {
   }
 }
 
-export function auditResult(doc) {
+export function auditResult(doc, expected = []) {
   if (doc.conan_error || doc.error) {
     return auditVerdict(
       { name: "provider" },
@@ -99,8 +99,12 @@ export function auditResult(doc) {
   const rows = Object.values(doc.data ?? {});
   if (
     !rows.length ||
+    expected.some((ref) => !Object.hasOwn(doc.data, ref)) ||
     rows.some(
-      (r) => r.error || !Number.isSafeInteger(r.vulnerabilities?.totalCount),
+      (r) =>
+        r.error ||
+        !Number.isSafeInteger(r.vulnerabilities?.totalCount) ||
+        r.vulnerabilities.totalCount < 0,
     )
   ) {
     return "unavailable";
@@ -110,19 +114,55 @@ export function auditResult(doc) {
     : "clean";
 }
 
-async function probe(integration, value) {
+// Conan's --lockfile reads only requires. Include build and Python requirements
+// without evaluating any project code in the credential-bearing process.
+export async function lockedReferences(root, locks = []) {
+  const refs = new Set();
+  for (const file of locks) {
+    const lock = JSON.parse(await readFile(path.join(root, file), "utf8"));
+    for (const key of [
+      "requires",
+      "build_requires",
+      "python_requires",
+      "config_requires",
+    ]) {
+      for (const item of lock[key] ?? []) {
+        const ref = item.split(/[<#@]/)[0];
+        if (!/^[a-z0-9_+.-]+\/[a-z0-9_+.-]+$/i.test(ref)) {
+          throw new Error("invalid-lock");
+        }
+        refs.add(ref);
+      }
+    }
+  }
+  return [...refs].sort();
+}
+
+async function probe(integration, value, refs, io) {
   return isolated(async (cwd) => {
     const env = { [integration.secret]: value };
     if (integration.provider === "CONANCENTER") {
       env.CONAN_HOME = cwd;
     }
     try {
+      const args = refs.length ? ["--sbom", "locked.json"] : ["zlib/1.3.1"];
+      if (refs.length) {
+        await writeFile(
+          path.join(cwd, "locked.json"),
+          JSON.stringify({
+            bomFormat: "CycloneDX",
+            components: refs.map((ref) => ({
+              purl: `pkg:conan/${ref.replace("/", "@")}`,
+            })),
+          }),
+        );
+      }
       const result = await invoke(
         "conan",
         [
           "audit",
           "list",
-          "zlib/1.3.1",
+          ...args,
           "-p",
           integration.provider.toLowerCase(),
           "-f",
@@ -130,7 +170,14 @@ async function probe(integration, value) {
         ],
         { cwd, env },
       );
-      const status = auditResult(JSON.parse(result));
+      const status = auditResult(JSON.parse(result), refs);
+      if (refs.length && ["findings", "clean"].includes(status)) {
+        io.scan = {
+          status,
+          references: refs.length,
+          source: "local-lockfiles",
+        };
+      }
       return ["findings", "clean"].includes(status) ? "activated" : status;
     } catch (error) {
       return ["rate-limited", "access-denied", "activation-pending"].includes(
@@ -190,14 +237,15 @@ export async function executeAudit(input, integration, github, load) {
       );
     },
     verify: async (value) => {
-      let result = await probe(integration, value);
+      const refs = await lockedReferences(input.root, integration.locks);
+      let result = await probe(integration, value, refs, io);
       if (value !== replacement && (await state.pending())) {
         for (const wait of [2000, 5000, 10000]) {
           if (!["access-denied", "activation-pending"].includes(result)) {
             break;
           }
           await pause(wait);
-          result = await probe(integration, value);
+          result = await probe(integration, value, refs, io);
         }
       }
       return result === "access-denied" && (await state.pending())
