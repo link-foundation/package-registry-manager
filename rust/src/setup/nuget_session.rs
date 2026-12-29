@@ -91,7 +91,14 @@ impl Session<'_> {
         let targets = if config["nuget"].is_null() {
             expected["suggest"] = json!(true);
             expected["package_ids"] = json!([self.plan.package.name]);
-            expected["version"] = json!(self.plan.package.version);
+            expected["version"] = self
+                .plan
+                .package
+                .audit
+                .get("latest_version")
+                .filter(|v| v.is_string())
+                .cloned()
+                .unwrap_or_else(|| json!(self.plan.package.version));
             vec![expected]
         } else {
             crate::nuget_policy::targets(&expected, &config["nuget"], &self.plan.package)?

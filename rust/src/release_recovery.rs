@@ -71,7 +71,22 @@ pub fn plan_recovery(plan: &mut SetupPlan, version: &str, authorize: Option<&str
             "--allow-release-push requires the full reviewed commit SHA"
         );
     }
-    let step=SetupStep::new("recover-release",&format!("Verify release of {}@{version}",plan.package.name),StepKind::Command,if plan.registry==crate::Registry::NuGet && repository_slug(&plan.repository).is_some_and(|s|s.eq_ignore_ascii_case("linksplatform/memory")){"Review before approval. Preflight and push are unknown. With waiting=true, new fragments can enqueue additional releases after recovery. Check the current head, trigger the reviewed workflow and verify the exact public version."}else{"Check the current head, trigger the reviewed workflow and verify the exact public version."}).detail("version",json!(version)).detail("authorize",json!(authorize));
+    let warning = if plan.registry == crate::Registry::NuGet
+        && repository_slug(&plan.repository)
+            .is_some_and(|s| s.eq_ignore_ascii_case("linksplatform/memory"))
+    {
+        "Review before approval. Preflight and push are unknown. With waiting=true, new fragments can enqueue additional releases after recovery. "
+    } else {
+        ""
+    };
+    let step = SetupStep::new(
+        "recover-release",
+        &format!("Verify release of {}@{version}", plan.package.name),
+        StepKind::Command,
+        format!("{warning}Check the current head, trigger the reviewed workflow and verify the exact public version."),
+    )
+    .detail("version",json!(version))
+    .detail("authorize",json!(authorize));
     plan.steps.retain(|s| {
         !matches!(
             s.id.as_str(),

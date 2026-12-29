@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { retryingGithubFetch } from "../src/github.mjs";
-import { waitForReleaseStatus } from "../src/status.mjs";
+import { packageStatuses, waitForReleaseStatus } from "../src/status.mjs";
 
 const timeout = () =>
   Object.assign(new TypeError("fetch failed"), {
@@ -99,4 +99,19 @@ test("monitor stays on one attempt through queue and unavailable responses", asy
   assert.equal(result.run.head_sha, "abc");
   assert.equal(waits[1], 2);
   assert.equal(n, 6);
+  const [row] = packageStatuses(
+    [
+      {
+        name: "A.Lib",
+        workflow: "ci.yml",
+        version: "1.0.0",
+        registry: "nuget",
+        publishable: true,
+        expected_version_exists: true,
+      },
+    ],
+    result,
+  );
+  assert.equal(row.state, "published");
+  assert.equal(row.expected_version_exists, true);
 });

@@ -41,7 +41,8 @@ export async function nugetSetupPolicy(session, github) {
       expected: {
         suggest: true,
         package_ids: [session.plan.package.name],
-        version: session.plan.package.version,
+        version:
+          session.plan.package.latest_version ?? session.plan.package.version,
       },
       route: "auto",
     };

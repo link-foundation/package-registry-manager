@@ -187,7 +187,7 @@ pub fn output_plans(plans: &[SetupPlan], format: OutputFormat) -> Result<()> {
                         .as_ref()
                         .map_or_default(|when| format!(" [when {when}]"));
                     writeln!(output, "  {}. {}{when}", index + 1, step.title)?;
-                    if step.id == "publish-container" {
+                    if matches!(step.id.as_str(), "publish-container" | "recover-release") {
                         writeln!(output, "     {}", step.description)?;
                     }
                     if let Some(command) = &step.command {

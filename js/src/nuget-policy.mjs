@@ -261,6 +261,11 @@ export function nugetTargets(base, settings, pkg) {
           package_ids: [pkg.name],
         },
       ];
+  if (logins.length > 1 && !Array.isArray(policies)) {
+    throw new Error(
+      `Review nuget.policies for each discovered login before resuming setup: ${JSON.stringify(logins)}`,
+    );
+  }
   const targets = logins.map((login) => {
     const configured = policies?.filter(
       (p) =>
@@ -275,7 +280,7 @@ export function nugetTargets(base, settings, pkg) {
     const entry = configured?.[0] ?? defaults;
     const ids = entry.package_ids ?? [pkg.name];
     if (
-      (policies || logins.length > 1 || login.package_ids.length > 1) &&
+      (policies || pkg.nuget_logins?.length) &&
       JSON.stringify([...ids].sort()) !==
         JSON.stringify([...login.package_ids].sort())
     ) {

@@ -280,6 +280,12 @@ pub(crate) fn targets(base: &Value, settings: &Value, pkg: &crate::Package) -> R
         .and_then(Value::as_array)
         .filter(|l| !l.is_empty())
         .map_or(fallback.as_slice(), Vec::as_slice);
+    if logins.len() > 1 && !settings["policies"].is_array() {
+        bail!(
+            "Review nuget.policies for each discovered login before resuming setup: {}",
+            json!(logins)
+        );
+    }
     for login in logins {
         let mut expected = base.clone();
         if let Some(map) = expected.as_object_mut() {
@@ -319,7 +325,7 @@ pub(crate) fn targets(base: &Value, settings: &Value, pkg: &crate::Package) -> R
         validate(&expected)?;
         let ids = expected["package_ids"].as_array().expect("validated");
         let required = login["package_ids"].as_array().expect("discovered");
-        if (!settings["policies"].is_null() || logins.len() > 1 || required.len() > 1)
+        if (!settings["policies"].is_null() || pkg.audit.contains_key("nuget_logins"))
             && (required.len() != ids.len() || required.iter().any(|id| !ids.contains(id)))
         {
             bail!("Review exact nuget.policies scope {login} before resuming setup");

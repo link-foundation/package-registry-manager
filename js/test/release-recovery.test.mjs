@@ -447,3 +447,17 @@ test("lost dispatch acknowledgement never causes another write", async () => {
   );
   assert.equal(count, 1);
 });
+
+test("Memory recovery warns about downstream releases before approval", () => {
+  const plan = {
+    registry: "nuget",
+    package: { name: "Platform.Memory" },
+    repository: { github_owner: "linksplatform", github_repository: "Memory" },
+    steps: [],
+  };
+  planRecovery(plan, "1.0.0");
+  assert.match(
+    plan.steps[0].description,
+    /waiting=true.*new fragments.*additional releases/,
+  );
+});

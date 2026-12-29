@@ -161,7 +161,10 @@ async function listRuns({ slug, workflow, capture }) {
     };
   }
   try {
-    return { runs: JSON.parse(String(result.stdout || "[]")) };
+    const runs = JSON.parse(result.stdout);
+    return Array.isArray(runs)
+      ? { runs }
+      : { error: "gh returned invalid release run history" };
   } catch {
     return { error: "gh returned invalid release run history" };
   }
@@ -231,7 +234,10 @@ async function readRun({ slug, runId, capture }) {
   }
   try {
     if (!Array.isArray(details?.jobs)) {
-      return { error: `Incomplete job evidence for run ${runId}` };
+      return {
+        run: { ...details, id: runId },
+        error: `Incomplete job evidence for run ${runId}`,
+      };
     }
     return {
       run: normalizedRun({
@@ -333,7 +339,7 @@ export async function collectReleaseStatus(options) {
     return releaseRecord({
       workflow,
       branch,
-      run: latest ?? { id: selected },
+      run: details.run ?? latest ?? { id: selected },
       error: details.error,
     });
   }
@@ -366,11 +372,11 @@ export async function waitForReleaseStatus(options) {
     branch ??= status.default_branch;
     const transient =
       status.error &&
-      /invalid details|invalid release run history|timeout|timed out|ECONNRESET|temporar|HTTP (?:429|5\d\d)|network is unreachable/i.test(
+      /invalid details|invalid release run history|incomplete job evidence|timeout|timed out|ECONNRESET|temporar|HTTP (?:429|5\d\d)|network is unreachable/i.test(
         status.error,
       );
     failures = transient ? failures + 1 : 0;
-    if (status.run && !status.error) {
+    if (status.run && (!status.error || !previous)) {
       queued =
         status.run.status === "queued" &&
         previous?.run?.status === "queued" &&
