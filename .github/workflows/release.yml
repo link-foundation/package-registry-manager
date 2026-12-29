@@ -1529,11 +1529,8 @@ jobs:
             --tag "${DOCKERHUB_IMAGE}:${RELEASE_VERSION}" \
             "${digests[@]}"
 
-      - name: Verify manifest platforms
-        run: |
-          manifest="$(docker buildx imagetools inspect "${DOCKERHUB_IMAGE}:${RELEASE_VERSION}")"
-          grep -F 'linux/amd64' <<< "$manifest"
-          grep -F 'linux/arm64' <<< "$manifest"
+      - name: Verify linux/amd64 and linux/arm64 on both manifest tags
+        run: bash scripts/verify-manifest.sh
 
   # === MANUAL CHANGELOG PR ===
   changelog-pr:

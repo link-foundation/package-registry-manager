@@ -61,7 +61,7 @@ export function extractFailureSections(content) {
     const heading = /^(#+)\s+(.+?)\s*$/.exec(line);
     if (heading && /per input$/.test(heading[2])) hasSections = true;
     if (heading && depth && heading[1].length <= depth) depth = 0;
-    if (heading && /^(Errors|Timeouts) per input$/.test(heading[2])) {
+    if (heading && /^(Errors|Timeouts|Unknown) per input$/.test(heading[2])) {
       depth = heading[1].length;
     } else if (depth) {
       sections.push(line);
@@ -72,6 +72,19 @@ export function extractFailureSections(content) {
 
 // Preserve the exported helper name for callers adopting this template.
 export const extractErrorsSection = extractFailureSections;
+
+// Use the same URL for report validation, retries and archive lookups.
+// Angle brackets delimit the complete URL, including parentheses and punctuation.
+export function failureEntries(section) {
+  const pattern =
+    /^[ \t]*[*-][ \t]+\[(4\d\d|5\d\d|ERROR|TIMEOUT|UNKNOWN)\][ \t]+(?:<([^<>\r\n]+)>|([^\s<>|]+))(?:[ \t]+\(at [^)\r\n]*\))?[ \t]*\|?[ \t]*([^\r\n]*)\r?$/gim;
+  const entries = [];
+  for (const [, marker, autolink, bare, detail] of section.matchAll(pattern)) {
+    const url = autolink ?? bare.replace(/[.,;!?]+$/, '');
+    if (url.trim()) entries.push({ marker, url, detail: detail.trim() });
+  }
+  return entries;
+}
 
 /**
  * Extract broken links from lychee markdown output.
@@ -88,18 +101,7 @@ export function extractBrokenLinks(content) {
   const urls = [];
   const others = [];
 
-  // One bullet per broken link; the status marker is always present, so it
-  // anchors the match. Any link shape then qualifies, including the non-HTTP
-  // failures (a missing local file, an unresolvable root-relative link) that
-  // the Wayback Machine cannot answer.
-  const entryPattern =
-    /^\s*(?:\*|-)\s+\[(?:4\d\d|5\d\d|ERROR|TIMEOUT|UNKNOWN)\]\s+<?([^\s>|)]+)>?/gim;
-  let match;
-  while ((match = entryPattern.exec(section)) !== null) {
-    const link = match[1].trim().replace(/[.,;!?]+$/, '');
-    if (!link) {
-      continue;
-    }
+  for (const { url: link } of failureEntries(section)) {
     if (/^https?:\/\//i.test(link)) {
       if (!urls.includes(link)) {
         urls.push(link);
@@ -205,9 +207,9 @@ export async function checkWaybackMachine(url, {
 /** Validate before either archive or recovery code emits a successful verdict. */
 export function validateLycheeReport(content, exitCode = process.env.LYCHEE_EXIT_CODE) {
   const section = extractFailureSections(content);
-  const entries = [...section.matchAll(/^\s*(?:\*|-)\s+\[(?:4\d\d|5\d\d|ERROR|TIMEOUT|UNKNOWN)\]\s+<?[^\s>|)]+>?/gim)];
+  const entries = failureEntries(section);
   const bullets = [...section.matchAll(/^\s*(?:\*|-)\s+\[/gm)];
-  const counts = [...content.matchAll(/\|[^|\n]*(?:Errors|Timeouts)\s*\|\s*(\d+)\s*\|/g)];
+  const counts = [...content.matchAll(/\|[^|\n]*(?:Errors|Timeouts|Unknown)\s*\|\s*(\d+)\s*\|/g)];
   const reported = counts.length ? counts.reduce((sum, row) => sum + Number(row[1]), 0) : undefined;
   const failed = exitCode !== undefined && exitCode !== '0';
   if (failed && exitCode !== '2') {
