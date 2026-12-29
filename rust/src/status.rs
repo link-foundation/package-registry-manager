@@ -468,7 +468,14 @@ impl Options {
                 }
                 updated.audit.insert("registry_state_reason".into(),json!("No exact npm publication in this run. Check the successful publishing job log."));
             }
-            if !args.offline && authentication_blocked(item, release) && !excluded(item) {
+            if !args.offline
+                && item.registry == Registry::NuGet
+                && !excluded(item)
+                && (authentication_blocked(item, release)
+                    || stages(release["jobs"].as_array().map_or(&[], Vec::as_slice), "")
+                        ["package_verify"]
+                        == "failure")
+            {
                 if let Some(name) = &slug {
                     let state = providers::nuget_user(
                         item,
@@ -867,6 +874,11 @@ fn render(report: &Value) -> Result<()> {
             row["state"],
             row["readiness"]["state"]
         ))?;
+        if row["registry"] == "nuget" {
+            if let Some(action) = row["action"].as_str().filter(|s| *s != "none") {
+                write_stdout(&format!("  next: {action}\n"))?;
+            }
+        }
     }
     Ok(())
 }
@@ -890,6 +902,36 @@ mod tests {
         assert_eq!(job_state(&pkg, &release), Some("succeeded"));
         pkg.workflow_jobs = vec!["lint".into()];
         assert_eq!(job_state(&pkg, &release), Some("failed"));
+    }
+
+    #[test]
+    fn memory_release_attempts_use_failed_steps() {
+        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../tests/fixtures/nuget-preflight-attempts.json");
+        let cases: Vec<Value> = serde_json::from_slice(&std::fs::read(fixture).unwrap()).unwrap();
+        for case in cases {
+            let mut pkg = Package::new(
+                Registry::NuGet,
+                case["package"].as_str().unwrap().into(),
+                None,
+                "manifest".into(),
+            );
+            pkg.workflow = Some(case["workflow"].as_str().unwrap().into());
+            pkg.audit
+                .insert("nuget_user_state".into(), json!("configured"));
+            let release =
+                json!({"state":"failed","workflow":case["workflow"],"jobs":[case["job"]]});
+            let row = package_status(&pkg, case["version"].as_str(), Some(false), &release);
+            let mismatch = case["job"]["id"] == 162_184_830_274_u64;
+            assert_eq!(authentication_blocked(&pkg, &release), mismatch);
+            assert_eq!(row["nuget_user_state"], "configured");
+            assert_eq!(row["nuget_preflight"]["push"], "unknown");
+            if !mismatch {
+                assert_eq!(row["nuget_preflight"]["exchange"], "success");
+                assert_eq!(row["nuget_preflight"]["package_verify"], "failure");
+                assert!(row["action"].as_str().unwrap().contains("static-key path"));
+            }
+        }
     }
 
     #[test]

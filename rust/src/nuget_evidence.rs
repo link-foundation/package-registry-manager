@@ -2,7 +2,7 @@
 use serde_json::{json, Value};
 
 /// Targeted review plan for an unproven verification gate.
-pub const REMEDIATION: &str = "PackageVerify blocked the release. Push permission and the provider reason are unknown. Do not repeat the probe, rotate, widen or derive a key. Review separating scripts/check-nuget.sh from publication in prepare-release.yml. Keep fail-closed NuGet/login, exact publisher and package checks, validated artifact push, public version download and consumer tests. Update experiments/release-automation/test_workflow.py and changelog.d/README.md together. After review, check the saved version and resume setup --recover-release VERSION on the new revision.";
+pub const REMEDIATION: &str = "PackageVerify blocked the release. Push permission and the provider reason are unknown. Do not repeat the probe, rotate, widen or derive a key. Review prepare-release.yml and restrict scripts/check-nuget.sh to the static-key path. After OIDC login, skip verifykey against old versions. Keep fail-closed NuGet/login, exact publisher and package checks, validated artifact push, public version download and consumer tests. Update experiments/release-automation/test_workflow.py and changelog.d/README.md together. After review, check the new head for queued runs and the exact saved version. Only if both are absent, resume setup --execute --registry nuget --package ID --recover-release VERSION.";
 
 /// Preserve exchange success even if a subsequent verification request failed.
 #[must_use]

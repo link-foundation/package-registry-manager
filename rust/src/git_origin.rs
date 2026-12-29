@@ -1,7 +1,7 @@
 //! Read only the selected checkout's fetch URLs. Never forward raw Git output.
 use std::{path::Path, process::Command};
 
-pub(crate) fn origin(root: &Path) -> Result<Option<String>, &'static str> {
+pub fn origin(root: &Path) -> Result<Option<String>, &'static str> {
     if !root.join(".git").exists() {
         return Ok(None);
     }

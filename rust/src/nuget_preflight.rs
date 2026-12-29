@@ -131,7 +131,7 @@ impl Audit {
     }
 }
 
-pub(crate) fn audit(root: &Path, workflows: &[Workflow], packages: &mut [Package]) {
+pub fn audit(root: &Path, workflows: &[Workflow], packages: &mut [Package]) {
     if !packages.iter().any(|p| p.registry == Registry::NuGet) {
         return;
     }

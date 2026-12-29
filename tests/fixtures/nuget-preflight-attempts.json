@@ -1,0 +1,83 @@
+[
+  {
+    "package": "Platform.Memory.TemplateLibrary",
+    "version": "0.10.0",
+    "workflow": "deploy-cpp.yml",
+    "job": {
+      "conclusion": "failure",
+      "head_sha": "5e4717698852420781c2cfcec7d3dcb09beb6217",
+      "id": 162184830274,
+      "name": "prepare-release / authenticate",
+      "run_attempt": 1,
+      "run_id": 52429390447,
+      "steps": [
+        {
+          "conclusion": "failure",
+          "name": "Check Trusted Publishing before saving a release"
+        },
+        {
+          "conclusion": "failure",
+          "name": "Require a successful NuGet token exchange"
+        },
+        {
+          "conclusion": "skipped",
+          "name": "Check package push scope before saving a release"
+        }
+      ]
+    }
+  },
+  {
+    "package": "Platform.Memory.TemplateLibrary",
+    "version": "0.10.0",
+    "workflow": "deploy-cpp.yml",
+    "job": {
+      "conclusion": "failure",
+      "head_sha": "5e4717698852420781c2cfcec7d3dcb09beb6217",
+      "id": 162186676671,
+      "name": "prepare-release / authenticate",
+      "run_attempt": 2,
+      "run_id": 52429390447,
+      "steps": [
+        {
+          "conclusion": "success",
+          "name": "Check Trusted Publishing before saving a release"
+        },
+        {
+          "conclusion": "success",
+          "name": "Require a successful NuGet token exchange"
+        },
+        {
+          "conclusion": "failure",
+          "name": "Check package push scope before saving a release"
+        }
+      ]
+    }
+  },
+  {
+    "package": "Platform.Memory",
+    "version": "0.19.0",
+    "workflow": "csharp.yml",
+    "job": {
+      "conclusion": "failure",
+      "head_sha": "5e4717698852420781c2cfcec7d3dcb09beb6217",
+      "id": 162191665344,
+      "name": "prepare-release / authenticate",
+      "run_attempt": 1,
+      "run_id": 52428924134,
+      "steps": [
+        {
+          "conclusion": "success",
+          "name": "Check Trusted Publishing before saving a release"
+        },
+        {
+          "conclusion": "success",
+          "name": "Require a successful NuGet token exchange"
+        },
+        {
+          "conclusion": "failure",
+          "name": "Check package push scope before saving a release"
+        }
+      ]
+    }
+  }
+]

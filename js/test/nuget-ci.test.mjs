@@ -312,3 +312,59 @@ test("a queued current run without jobs supersedes historical repair", async () 
   await assert.rejects(verifyNugetRelease(f.session), /pending/);
   assert.equal(f.retries(), 0);
 });
+
+test("Memory C# and C++ status retain configured user and independent stage results", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const { buildStatusReport } = await import("../src/status.mjs");
+  const { nugetAuthenticationBlocked } =
+    await import("../src/release-runs.mjs");
+  const cases = JSON.parse(
+    await readFile(
+      new URL(
+        "../../tests/fixtures/nuget-preflight-attempts.json",
+        import.meta.url,
+      ),
+      "utf8",
+    ),
+  );
+  for (const { package: name, workflow, version, job } of cases) {
+    const pkg = {
+      registry: "nuget",
+      name,
+      workflow,
+      version,
+      publishable: true,
+      manifest_version_exists: false,
+    };
+    const report = await buildStatusReport(
+      {
+        repository: {
+          github_owner: "linksplatform",
+          github_repository: "Memory",
+        },
+        packages: [pkg],
+      },
+      {
+        expectedVersions: true,
+        release: { state: "failed", workflow, jobs: [job] },
+        github: {
+          variables: () => ({
+            effective: async () => ({ verified: true, value: "profile" }),
+          }),
+        },
+      },
+    );
+    const [row] = report.packages;
+    const mismatch = job.id === 162184830274;
+    assert.equal(nugetAuthenticationBlocked(pkg, [job]), mismatch);
+    assert.equal(row.nuget_user_state, "configured");
+    assert.equal(row.expected_version_exists, false);
+    assert.equal(row.nuget_preflight.push, "unknown");
+    if (!mismatch) {
+      assert.equal(row.nuget_preflight.exchange, "success");
+      assert.equal(row.nuget_preflight.package_verify, "failure");
+      assert.match(row.action, /static-key path/);
+      assert.doesNotMatch(row.action, /authentication check failed/i);
+    }
+  }
+});

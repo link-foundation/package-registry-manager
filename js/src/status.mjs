@@ -904,7 +904,9 @@ export async function buildStatusReport(inspection, options = {}) {
     if (
       !options.offline &&
       !options.probeOptions?.offline &&
-      nugetAuthenticationBlocked(item, current?.jobs ?? [])
+      item.registry === "nuget" &&
+      (nugetAuthenticationBlocked(item, current?.jobs ?? []) ||
+        nugetStages(current?.jobs ?? []).package_verify === "failure")
     ) {
       packages[0] = {
         ...packages[0],
