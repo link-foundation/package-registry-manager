@@ -1,3 +1,4 @@
+import { githubClientVersion } from "./github.mjs";
 import { auditRepository } from "./repository-audit.mjs";
 import { publisherSession } from "./publisher-session.mjs";
 import { probeDocker } from "./container-publish.mjs";
@@ -90,6 +91,11 @@ export async function main(args = process.argv.slice(2)) {
       version: { type: "boolean", short: "V", default: false },
     },
   });
+  if (values.verbose) {
+    console.error(
+      `GitHub client @link-foundation/gh-manager@${githubClientVersion}`,
+    );
+  }
   if (values.help) {
     process.stdout.write(HELP);
     return;

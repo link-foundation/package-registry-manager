@@ -378,6 +378,12 @@ async fn main() -> Result<()> {
 async fn run_cli() -> Result<()> {
     let mut args = Args::parse();
     account_choice::github_actor()?;
+    if args.verbose {
+        eprintln!(
+            "GitHub client {}",
+            package_registry_manager::github::GH_MANAGER_PACKAGE
+        );
+    }
     if matches!(
         &args.command,
         Commands::Setup {

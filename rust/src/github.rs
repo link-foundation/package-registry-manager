@@ -5,7 +5,7 @@ use std::{path::Path, process::Stdio};
 use tokio::{io::AsyncWriteExt, process::Command};
 
 /// Published release shared with the JavaScript CLI.
-pub const GH_MANAGER_PACKAGE: &str = "@link-foundation/gh-manager@1.5.1";
+pub const GH_MANAGER_PACKAGE: &str = "@link-foundation/gh-manager@3.1.0";
 
 /// GitHub command transport, injectable for deterministic discovery tests.
 #[allow(async_fn_in_trait)]
@@ -223,10 +223,10 @@ impl GithubGateway for GhManager {
             .arg("--version")
             .output()
             .await
-            .context("Node.js 22.12 or newer and npm are required for gh-manager")?;
+            .context("Node.js 26.14 or newer and npm are required for gh-manager")?;
         let version = String::from_utf8_lossy(&node.stdout).trim().to_owned();
         if !node.status.success() || !crate::prerequisites::supports_node(&version) {
-            bail!("package-registry-manager needs Node.js 22.12 or newer (found {version})");
+            bail!("package-registry-manager needs Node.js 26.14 or newer (found {version})");
         }
         let read = input.is_none()
             && matches!(

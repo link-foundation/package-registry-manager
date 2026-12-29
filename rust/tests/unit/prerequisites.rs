@@ -123,7 +123,7 @@ fn lists_manual_prerequisites_before_an_npm_plan() {
         render_prerequisites(&items),
         [
             "  prerequisites:",
-            "    - Node.js: v20.19.4; needs >=22.12.0 [action needed]",
+            "    - Node.js: v20.19.4; needs >=26.14.0 [action needed]",
             "    - npm: 10.8.2; needs installed",
             "    - npm for npm trust: npm@^11.10, resolves to 11.21.0; needs npm 11.10 or newer; npm 12 only on Node.js ^22.22.2 || ^24.15.0 || >=26.0.0 [action needed]",
             "    - npm two-factor authentication: off; needs enabled at https://docs.npmjs.com/configuring-two-factor-authentication/; npm trust requires it [action needed]",

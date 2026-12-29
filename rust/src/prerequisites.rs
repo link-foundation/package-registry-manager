@@ -13,12 +13,12 @@ use crate::registry_state::{Endpoints, Lookup, RegistryClient};
 /// The Node.js versions npm 11 runs on.
 pub const NPM_11_ENGINES: &str = "^20.17.0 || >=22.9.0";
 /// Minimum Node.js runtime for the GitHub dependency used by both ports.
-pub const NODE_ENGINES: &str = ">=22.12.0";
+pub const NODE_ENGINES: &str = ">=26.14.0";
 
 /// Whether Node.js can load the installed GitHub dependency.
 #[must_use]
 pub fn supports_node(version: &str) -> bool {
-    parse_version(version).is_some_and(|version| version >= [22, 12, 0])
+    parse_version(version).is_some_and(|version| version >= [26, 14, 0])
 }
 /// The Node.js versions npm 12 runs on.
 pub const NPM_12_ENGINES: &str = "^22.22.2 || ^24.15.0 || >=26.0.0";
