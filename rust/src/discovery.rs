@@ -113,7 +113,16 @@ pub fn inspect_repository_recovering(
         })
         .cloned()
         .collect::<Vec<_>>();
-    let (github_owner, github_repository) = github_coordinates(&root, &coordinate_manifests)?;
+    let remote = crate::git_origin::origin(&root);
+    let (github_owner, github_repository) =
+        if remote.as_ref().is_err_and(|e| e.starts_with("Ambiguous")) {
+            (None, None)
+        } else {
+            github_coordinates(
+                remote.as_ref().ok().and_then(|v| v.as_deref()),
+                &coordinate_manifests,
+            )?
+        };
     let mut publishers = TRUSTED_REGISTRIES
         .iter()
         .map(|registry| (*registry, detect_publisher(&root, &workflows, *registry)))
@@ -258,6 +267,11 @@ pub fn inspect_repository_recovering(
             &right.name,
         ))
     });
+    if let Err(warning) = remote {
+        for item in &mut packages {
+            item.warnings.push(warning.into());
+        }
+    }
     crate::package_coverage::audit_wrappers(&root, &mut packages)?;
     if options.include_skipped {
         skipped.sort_by(|left, right| left.manifest.cmp(&right.manifest));
@@ -819,22 +833,12 @@ fn relative_path(path: &Path, root: &Path) -> String {
 }
 
 fn github_coordinates(
-    root: &Path,
+    remote: Option<&str>,
     manifests: &[PathBuf],
 ) -> Result<(Option<String>, Option<String>)> {
-    let config_path = root.join(".git/config");
-    if let Ok(contents) = fs::read_to_string(&config_path) {
-        if let Some(remote) = Regex::new(r"(?m)^\s*url\s*=\s*(\S+)")?
-            .captures(&contents)
-            .and_then(|captures| captures.get(1))
-            .map(|capture| capture.as_str())
-        {
-            if let Some(coordinates) = parse_github_url(remote) {
-                return Ok(coordinates);
-            }
-        }
+    if let Some(coordinates) = remote.and_then(parse_github_url) {
+        return Ok(coordinates);
     }
-
     for manifest in manifests {
         let contents = read_manifest(manifest)?;
         let repository = match manifest.file_name().and_then(|name| name.to_str()) {
@@ -867,15 +871,7 @@ fn github_coordinates(
 }
 
 fn parse_github_url(remote: &str) -> Option<(Option<String>, Option<String>)> {
-    let normalized = remote
-        .trim_end_matches(".git")
-        .trim_start_matches("git+")
-        .replace("git@github.com:", "https://github.com/")
-        .replace("ssh://git@github.com/", "https://github.com/");
-    let path = normalized.strip_prefix("https://github.com/")?;
-    let mut parts = path.split('/');
-    Some((
-        parts.next().map(str::to_owned),
-        parts.next().map(str::to_owned),
-    ))
+    let pattern = Regex::new(r"(?i)^(?:git\+)?(?:(?:https|ssh)://(?:[^/\s@]+@)?github\.com/|git@github\.com:)([a-z0-9_.-]+)/([a-z0-9_.-]+?)(?:\.git)?/?$").ok()?;
+    let parts = pattern.captures(remote)?;
+    Some((Some(parts[1].to_owned()), Some(parts[2].to_owned())))
 }

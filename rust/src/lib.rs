@@ -23,6 +23,7 @@ pub mod discovery;
 pub mod extra_flows;
 pub mod flows;
 mod gecko;
+mod git_origin;
 pub mod github;
 pub mod gradle_distribution;
 pub mod identity_conflicts;
