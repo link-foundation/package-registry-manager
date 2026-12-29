@@ -49,6 +49,8 @@ export async function auditNuget(root, workflows, packages) {
   if (!items.length) {
     return;
   }
+  // Compare resolved action paths with the same physical checkout, even via a path alias.
+  const checkout = await realpath(root);
   const docs = new Map(workflows.map((w) => [w.name, document(w.contents)]));
   const scopes = new Map();
   for (const item of items) {
@@ -78,7 +80,7 @@ export async function auditNuget(root, workflows, packages) {
           await visit(called);
           continue;
         }
-        const list = await steps(root, job.steps);
+        const list = await steps(checkout, job.steps);
         gate ||= list.some(
           (step) =>
             !step["continue-on-error"] &&

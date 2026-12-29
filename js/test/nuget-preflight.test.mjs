@@ -23,7 +23,7 @@ test("shared preflight and composite login retain exact, separately reviewed sco
     }),
   );
   await auditNuget(
-    root,
+    `${root}${path.sep}.`,
     [
       ...packages.map(({ workflow: name }) => ({
         name,
