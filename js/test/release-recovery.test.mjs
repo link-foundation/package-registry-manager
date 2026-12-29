@@ -429,3 +429,21 @@ test("npm dispatch explicitly opts into publishing only when the selected releas
   assert.equal(await triggerRelease(options, io), 11);
   assert.deepEqual(io.writes[0].body.inputs, { publish: true });
 });
+
+test("lost dispatch acknowledgement never causes another write", async () => {
+  const io = mock();
+  const send = io.request;
+  let count = 0;
+  io.request = async (path, init) => {
+    if (init.method === "POST") {
+      count++;
+      throw new Error("connection reset");
+    }
+    return send(path, init);
+  };
+  await assert.rejects(
+    triggerRelease(options, io),
+    /acknowledgement.*do not redispatch/i,
+  );
+  assert.equal(count, 1);
+});

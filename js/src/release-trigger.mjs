@@ -211,7 +211,7 @@ async function savedRelease(options, document, branch, parent, api) {
   const inputs = dispatch?.inputs ?? {};
   requireEvidence(
     nugetReady === true,
-    "Verify both Memory NuGet policies and effective NUGET_USER before saved-release recovery.",
+    "Verify both Memory caller policies, the shared NuGet preflight policy and effective NUGET_USER before saved-release recovery.",
   );
   requireEvidence(
     branch === "main" &&
@@ -337,6 +337,30 @@ export async function triggerRelease(options, io) {
     ),
     "A release is in progress. Wait for it before triggering another.",
   );
+  const previous = recent.workflow_runs.find(
+    (r) =>
+      ["push", "workflow_dispatch"].includes(r.event) && r.head_sha === parent,
+  );
+  if (registry === "nuget" && previous?.conclusion === "failure") {
+    const path = `/actions/runs/${previous.id}${previous.run_attempt ? `/attempts/${previous.run_attempt}` : ""}/jobs`;
+    const failedJobs = await (
+      io.pages ?? (await import("./github-pages.mjs")).githubPages
+    )(api, path);
+    requireEvidence(
+      failedJobs.length,
+      "Prior job evidence unavailable. Inspect this run before retrying.",
+    );
+    requireEvidence(
+      !failedJobs.some((job) =>
+        job.steps?.some(
+          (step) =>
+            step.conclusion === "failure" &&
+            /push scope|verifykey|PackageVerify|check-nuget/i.test(step.name),
+        ),
+      ),
+      "PackageVerify blocked publication. Review the workflow and separate the probe from push before retrying. Do not widen or rotate credentials.",
+    );
+  }
   if (version) {
     const before = await probe();
     requireEvidence(
@@ -384,21 +408,30 @@ export async function triggerRelease(options, io) {
     );
   } else {
     await guard();
-    const response = await api(`${workflowPath}/dispatches`, "POST", {
-      ref: branch,
-      ...saved,
-      ...(inputs ? { inputs } : {}),
-      return_run_details: true,
-    });
+    let response;
+    try {
+      response = await api(`${workflowPath}/dispatches`, "POST", {
+        ref: branch,
+        ...saved,
+        ...(inputs ? { inputs } : {}),
+        return_run_details: true,
+      });
+    } catch {
+      throw new Error(
+        `Lost dispatch acknowledgement for ${workflow} at ${sha}. Inspect Actions and use status --run ID --wait. Do not redispatch.`,
+      );
+    }
     id = response?.workflow_run_id;
     requireEvidence(
       Number.isSafeInteger(id) && id > 0,
-      "Dispatch returned no run ID. Check Actions before retrying.",
+      "Dispatch returned no run ID. Check Actions and use status --run ID --wait. Do not redispatch.",
     );
   }
+  let queued = 0,
+    runAttempt;
   for (let attempt = 0; attempt < 240; attempt++) {
     if (attempt) {
-      await sleep(5000);
+      await sleep(5000 * 2 ** Math.min(queued, 3));
     }
     if (!id) {
       const runs = (
@@ -410,9 +443,19 @@ export async function triggerRelease(options, io) {
       requireEvidence(runs.length === 1, "Ambiguous push run.");
       id = runs[0].id;
     }
-    const run = await api(`/actions/runs/${id}`);
+    let run;
+    try {
+      run = await api(`/actions/runs/${id}`);
+    } catch {
+      throw new Error(
+        `Run ${id} attempt ${runAttempt ?? "unknown"} at ${sha} unavailable. Resume with status --run ${id} --wait. Do not redispatch.`,
+      );
+    }
+    runAttempt ??= run.run_attempt;
+    queued = run.status === "queued" ? queued + 1 : 0;
     requireEvidence(
       run.id === id &&
+        run.run_attempt === runAttempt &&
         run.head_sha === sha &&
         run.head_branch === branch &&
         run.event === event &&
@@ -431,7 +474,10 @@ export async function triggerRelease(options, io) {
     );
     const finished = await (
       io.pages ?? (await import("./github-pages.mjs")).githubPages
-    )(api, `/actions/runs/${id}/jobs`);
+    )(
+      api,
+      `/actions/runs/${id}${runAttempt ? `/attempts/${runAttempt}` : ""}/jobs`,
+    );
     const passed = finished.filter(
       (job) =>
         job.conclusion === "success" &&

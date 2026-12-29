@@ -3,6 +3,7 @@ mod providers;
 pub mod web;
 use super::{write_stdout, Args, Inspection, OutputFormat, Registry, RegistryClient};
 use anyhow::{bail, Result};
+use package_registry_manager::nuget_evidence::{stages, REMEDIATION};
 use package_registry_manager::{repository_identity::repository_slug, Package};
 use serde_json::{json, Value};
 use std::{
@@ -85,7 +86,7 @@ async fn poll(
         "--repo",
         slug,
         "--json",
-        "databaseId,status,conclusion,url,headSha,headBranch,event,createdAt,updatedAt,jobs",
+        "databaseId,attempt,status,conclusion,url,headSha,headBranch,event,createdAt,updatedAt,jobs",
     ])
     .await;
     let run = match details {
@@ -107,6 +108,7 @@ async fn poll(
                 .take();
             for (to, from) in [
                 ("databaseId", "id"),
+                ("attempt", "run_attempt"),
                 ("headSha", "head_sha"),
                 ("headBranch", "head_branch"),
                 ("url", "html_url"),
@@ -151,7 +153,7 @@ async fn poll(
     Ok(json!({
         "state": state,
         "run": {
-            "id": number, "status": run["status"], "conclusion": run["conclusion"],
+            "id": number, "attempt":run["attempt"], "status": run["status"], "conclusion": run["conclusion"],
             "url": run["url"], "head_branch": run["headBranch"], "head_sha": run["headSha"],
             "event": run["event"], "created_at": run["createdAt"], "updated_at": run["updatedAt"]
         },
@@ -213,6 +215,7 @@ impl Options {
         let mut id = self.run;
         let mut record = json!({"run":null,"jobs":[]});
         let mut delay = self.interval_ms;
+        let mut failures = 0;
         loop {
             let remaining = Duration::from_millis(self.timeout_ms).saturating_sub(start.elapsed());
             if remaining.is_zero() {
@@ -224,17 +227,32 @@ impl Options {
                 .unwrap_or(Err("temporary GitHub failure"));
             let retry = match result {
                 Ok(data) => {
+                    failures = 0;
+                    delay = if data["run"]["status"] == "queued"
+                        && data["run"] == record["run"]
+                        && data["job_count"] == record["job_count"]
+                    {
+                        delay
+                            .saturating_mul(2)
+                            .min(self.interval_ms.saturating_mul(16))
+                    } else {
+                        self.interval_ms
+                    };
                     record = data;
-                    delay = self.interval_ms;
                     record["state"] == "missing" || record["state"] == "running"
                 }
                 Err(message) => {
+                    failures += 1;
+                    if record["run"].is_null() && id.is_some() {
+                        record["run"] = json!({"id":id});
+                    }
+                    record["job_count"] = Value::Null;
                     record["state"] = json!("unavailable");
                     record["error"] = json!(message);
                     delay = delay
                         .saturating_mul(2)
                         .min(self.interval_ms.saturating_mul(16));
-                    message == "temporary GitHub failure"
+                    failures < 4 && message == "temporary GitHub failure"
                 }
             };
             if verbose {
@@ -561,25 +579,18 @@ fn excluded(item: &Package) -> bool {
 }
 
 fn authentication_blocked(item: &Package, release: &Value) -> bool {
-    item.registry == Registry::NuGet
-        && release["jobs"].as_array().is_some_and(|jobs| {
-            jobs.iter().any(|job| {
-                job["conclusion"] == "failure"
-                    && (job["name"]
-                        .as_str()
-                        .is_some_and(|name| name.ends_with("prepare-release / authenticate"))
-                        || job["failed_steps"].as_array().is_some_and(|steps| {
-                            steps.iter().any(|s| {
-                                s.as_str().is_some_and(|step| {
-                                    step.starts_with("Check API key authentication")
-                                })
-                            })
-                        }))
-            })
-        })
+    if item.registry != Registry::NuGet {
+        return false;
+    }
+    let evidence = stages(release["jobs"].as_array().map_or(&[], Vec::as_slice), "");
+    evidence["package_verify"] != "failure"
+        && (evidence["exchange"] == "failure" || evidence["authentication"] == "failure")
 }
 
 fn job_state(item: &Package, release: &Value) -> Option<&'static str> {
+    if release["state"] == "unavailable" {
+        return None;
+    }
     if item.registry == Registry::Npm && release["npm_versions"][&item.name].is_string() {
         return Some("succeeded");
     }
@@ -591,7 +602,9 @@ fn job_state(item: &Package, release: &Value) -> Option<&'static str> {
             _ => None,
         };
     };
-    if authentication_blocked(item, release) {
+    if authentication_blocked(item, release)
+        || (item.registry == Registry::NuGet && stages(jobs, "")["package_verify"] == "failure")
+    {
         return Some("failed");
     }
     let mut result = "unknown";
@@ -698,10 +711,11 @@ fn package_status(
         "mismatch"
     } else if cached || item.publisher_settings_verified != Some(true) {
         "inaccessible"
-    } else if !item
-        .publishing_policy
-        .as_deref()
-        .is_some_and(|mode| mode.contains("oidc"))
+    } else if row["nuget_preflight"]["package_verify"] == "unknown"
+        || !item
+            .publishing_policy
+            .as_deref()
+            .is_some_and(|mode| mode.contains("oidc"))
         || (item.authentication_gate.is_some() && !matches!(gate, Some("enabled" | "disabled")))
     {
         "unknown"
@@ -730,6 +744,18 @@ fn package_status(
     });
     if authentication_blocked(item, release) {
         row["action"]=json!("NuGet authentication check failed before push. Verify the publisher and effective NUGET_USER before resuming the saved release. Push authorization is unknown.");
+    }
+    if release["state"] == "unavailable" && state != "published" {
+        row["action"] = json!("Restore release evidence before retrying");
+    }
+    if item.registry == Registry::NuGet {
+        if let Some(jobs) = release["jobs"].as_array().filter(|j| !j.is_empty()) {
+            let evidence = stages(jobs, "");
+            if evidence["package_verify"] == "failure" {
+                row["action"] = json!(REMEDIATION);
+            }
+            row["nuget_preflight"] = evidence;
+        }
     }
     let action = match readiness {
         "verified" => "none",

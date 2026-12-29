@@ -80,11 +80,20 @@ impl Session<'_> {
         )
         .command("gh", args)
         .cwd(".");
-        let result = self.capture(&step).await?;
-        if result.code != 0 {
-            bail!("could not inspect default-branch release runs with gh");
+        for attempt in 0..4 {
+            let result = self.capture(&step).await?;
+            let incomplete =
+                args.contains(&"--json") && serde_json::from_str::<Value>(&result.stdout).is_err();
+            if result.code == 0 && !incomplete {
+                return Ok(result.stdout);
+            }
+            if attempt == 3 || (result.code != 0 && !crate::github::transient_read(&result.stderr))
+            {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(1 << attempt)).await;
         }
-        Ok(result.stdout)
+        bail!("GitHub release evidence unavailable. Resume monitoring the same run without dispatching.")
     }
 
     pub(super) async fn release_history(

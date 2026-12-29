@@ -458,7 +458,7 @@ for (const [reason, result, runId] of [
   ["history error", { code: 1, stderr: "offline" }],
   ["details error", { code: 1, stderr: "offline" }, 42],
 ]) {
-  test(`status returns an empty release on ${reason}`, async () => {
+  test(`status retains known release identity on ${reason}`, async () => {
     const status = await collectReleaseStatus({
       slug: "acme/tool",
       workflow: "release.yml",
@@ -467,7 +467,7 @@ for (const [reason, result, runId] of [
       capture: async () => result,
     });
     assert.equal(status.state, result.code ? "unavailable" : "missing");
-    assert.equal(status.run, null);
+    assert.equal(status.run?.id, runId);
     assert.deepEqual(status.jobs, []);
     assert.equal(status.publish_failure, false);
     if (result.code) {

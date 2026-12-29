@@ -661,6 +661,40 @@ identity. First publication needs explicitly configured `package:push` permissio
 and the exact new package ID; the saved policy is reloaded before CI retry. It never registers
 template placeholders or broadens a policy to work around an incompatible probe.
 
+For a repository with multiple publishing workflows, use one signed-in profile
+and list the reviewed identities in `nuget.policies`. Each entry can override
+`package_owner` and `operations`. Use the exact environment when one is present.
+If discovery offers multiple eligible owners, choose one explicitly and resume
+setup in the same browser profile. For example, Memory uses these scopes.
+
+```json
+{
+  "nuget": {
+    "username": "yourNuGetProfile",
+    "package_owner": "LinksPlatform",
+    "operations": ["package:pushversion"],
+    "policies": [
+      { "workflow": "csharp.yml", "package_ids": ["Platform.Memory"] },
+      { "workflow": "deploy-cpp.yml", "package_ids": ["Platform.Memory.TemplateLibrary"] },
+      { "workflow": "prepare-release.yml", "package_ids": ["Platform.Memory", "Platform.Memory.TemplateLibrary"] }
+    ]
+  }
+}
+```
+
+Status follows local reusable workflows and composite actions. Inspect
+`nuget_logins` and `nuget_preflight` before approval. With
+`oidc-or-static-key`, an unset user selects the static key. A rejected OIDC
+exchange can still stop publication. A successful exchange leaves push
+permission untested. If PackageVerify fails, review the workflow gate and
+keep the exact publisher, artifact, download and consumer checks. Avoid
+widening credentials or repeating the unchanged probe. For Memory,
+`waiting=true` and new fragments may enqueue additional releases.
+
+If GitHub reads remain unavailable after retries, use `status --run ID --wait`
+to follow the same run. If a dispatch response was lost, first locate the run
+for the reviewed revision in Actions. Do not dispatch again.
+
 Generated CI uses official `NuGet/login` first and retains an existing provided
 fallback (`NUGET_TOKEN`, `NUGET_API_KEY` or the workflow's custom name). Only an
 unavailable/rejected trusted path can select fallback. Authentication retries

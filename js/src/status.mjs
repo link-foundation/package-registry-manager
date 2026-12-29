@@ -1,3 +1,4 @@
+import { nugetStages, remediation } from "./nuget-evidence.mjs";
 import { githubPages } from "./github-pages.mjs";
 import {
   failedPublishingJob,
@@ -12,7 +13,7 @@ import { repositorySlug } from "./repository-identity.mjs";
 import { probePackage } from "./registry-state.mjs";
 const execute = promisify(execFile);
 export const STATUS_RUN_FIELDS =
-  "databaseId,status,conclusion,url,headSha,headBranch,event,createdAt,updatedAt";
+  "databaseId,attempt,status,conclusion,url,headSha,headBranch,event,createdAt,updatedAt";
 export const STATUS_DETAIL_FIELDS = `${STATUS_RUN_FIELDS},jobs`;
 const FAILED_CONCLUSIONS = new Set([
   "action_required",
@@ -99,6 +100,7 @@ function normalizedRun(run) {
   }
   return {
     id: Number(run.databaseId ?? run.id),
+    attempt: run.attempt ?? run.run_attempt ?? null,
     status: run.status ?? "unknown",
     conclusion: run.conclusion ?? null,
     url: run.url ?? run.html_url ?? null,
@@ -309,6 +311,7 @@ export async function collectReleaseStatus(options) {
     });
   }
   let selected = runId;
+  let latest;
   if (selected === undefined) {
     const history = await listRuns({ slug, workflow, capture });
     if (history.error) {
@@ -319,14 +322,20 @@ export async function collectReleaseStatus(options) {
       });
     }
     const eligible = eligibleStatusRuns(history.runs, branch);
-    selected = eligible[0]?.databaseId ?? eligible[0]?.id;
+    latest = eligible[0];
+    selected = latest?.databaseId ?? latest?.id;
   }
   if (selected === undefined) {
     return releaseRecord({ workflow, branch });
   }
   const details = await readRun({ slug, runId: selected, capture });
   if (details.error) {
-    return releaseRecord({ workflow, branch, error: details.error });
+    return releaseRecord({
+      workflow,
+      branch,
+      run: latest ?? { id: selected },
+      error: details.error,
+    });
   }
   return releaseRecord({
     workflow,
@@ -349,25 +358,38 @@ export async function waitForReleaseStatus(options) {
   let runId = options.runId;
   let branch = options.branch;
   let previous;
-  let failures = 0;
+  let failures = 0,
+    queued = 0;
   for (;;) {
+    options.signal?.throwIfAborted();
     let status = await collectReleaseStatus({ ...options, branch, runId });
     branch ??= status.default_branch;
     const transient =
       status.error &&
-      /timeout|timed out|ECONNRESET|temporar|HTTP (?:429|5\d\d)|network is unreachable/i.test(
+      /invalid details|invalid release run history|timeout|timed out|ECONNRESET|temporar|HTTP (?:429|5\d\d)|network is unreachable/i.test(
         status.error,
       );
     failures = transient ? failures + 1 : 0;
-    if (status.run) {
+    if (status.run && !status.error) {
+      queued =
+        status.run.status === "queued" &&
+        previous?.run?.status === "queued" &&
+        status.run.attempt === previous.run.attempt &&
+        status.run.updated_at === previous.run.updated_at &&
+        status.job_count === previous.job_count
+          ? queued + 1
+          : 0;
       previous = status;
     }
     if (status.error && previous) {
-      status = { ...previous, state: "unavailable", error: status.error };
+      status = { ...status, run: previous.run, version: previous.version };
     }
     onPoll?.(status);
     runId ??= status.run?.id;
-    if (!transient && !["running", "missing"].includes(status.state)) {
+    if (
+      failures >= 4 ||
+      (!transient && !["running", "missing"].includes(status.state))
+    ) {
       return { ...status, waited_ms: Date.now() - started };
     }
     const remaining = timeoutMs - (Date.now() - started);
@@ -379,7 +401,10 @@ export async function waitForReleaseStatus(options) {
       };
     }
     await sleep(
-      Math.max(1, Math.min(intervalMs * 2 ** Math.min(failures, 4), remaining)),
+      Math.max(
+        1,
+        Math.min(intervalMs * 2 ** Math.min(failures || queued, 4), remaining),
+      ),
     );
   }
 }
@@ -527,12 +552,19 @@ function matchingRelease(item, release) {
     return null;
   }
   if (
+    release?.state === "unavailable" ||
     !release ||
     !release.jobs?.length ||
     (item.registry === "npm" &&
       typeof release.npm_versions?.[item.name] === "string")
   ) {
     return release;
+  }
+  if (
+    item.registry === "nuget" &&
+    nugetStages(release.jobs).package_verify === "failure"
+  ) {
+    return { ...release, state: "failed", verification_blocked: true };
   }
   if (nugetAuthenticationBlocked(item, release.jobs)) {
     return { ...release, state: "failed", authentication_blocked: true };
@@ -626,6 +658,9 @@ export function packageStatuses(packages, release) {
     }
     return {
       ...packageInfo,
+      ...(packageInfo.registry === "nuget" && related?.jobs?.length
+        ? { nuget_preflight: nugetStages(related.jobs) }
+        : {}),
       expected_version: expected,
       state,
       action:
@@ -652,13 +687,15 @@ export function packageStatuses(packages, release) {
                 ? "Check manifest and release tag version drift. Do not republish"
                 : related?.state === "unavailable" && state !== "published"
                   ? "Restore release evidence before retrying"
-                  : related?.authentication_blocked
-                    ? "NuGet authentication check failed before push. Verify the publisher and effective NUGET_USER before resuming the saved release. Push authorization is unknown."
-                    : state === "excluded"
-                      ? reason
-                      : state === "staged"
-                        ? "check staging and approve public release"
-                        : ACTIONS[state],
+                  : related?.verification_blocked
+                    ? remediation
+                    : related?.authentication_blocked
+                      ? "NuGet authentication check failed before push. Verify the publisher and effective NUGET_USER before resuming the saved release. Push authorization is unknown."
+                      : state === "excluded"
+                        ? reason
+                        : state === "staged"
+                          ? "check staging and approve public release"
+                          : ACTIONS[state],
       readiness: readiness(packageInfo),
       capabilities: {
         publisher_settings: ["npm", "crates-io", "pypi", "nuget"].includes(

@@ -28,7 +28,11 @@ const read=async()=>JSON.parse((await lines.next()).value);
 const ask=async message=>{console.log(JSON.stringify(message));return read();};
 try{
  const options=await read();
- const request=(endpoint,{method,body})=>ask({endpoint,method,body});
+ const request=async(endpoint,{method,body})=>{
+ const reply=await ask({endpoint,method,body});
+ if(reply?.prmUnavailable)throw new Error('GitHub release evidence unavailable. Inspect Actions before any further writes.');
+ return reply;
+ };
  const id=await triggerRelease(options,{pages:githubPages,
  request, parse:source=>ask({source}),
  probe:()=>recoveryEvidence(options,{request,probe:()=>ask({probe:true})}),
@@ -67,7 +71,7 @@ pub fn plan_recovery(plan: &mut SetupPlan, version: &str, authorize: Option<&str
             "--allow-release-push requires the full reviewed commit SHA"
         );
     }
-    let step=SetupStep::new("recover-release",&format!("Verify release of {}@{version}",plan.package.name),StepKind::Command,"Check the current head, trigger the reviewed workflow and verify the exact public version.").detail("version",json!(version)).detail("authorize",json!(authorize));
+    let step=SetupStep::new("recover-release",&format!("Verify release of {}@{version}",plan.package.name),StepKind::Command,if plan.registry==crate::Registry::NuGet && repository_slug(&plan.repository).is_some_and(|s|s.eq_ignore_ascii_case("linksplatform/memory")){"Review before approval. Preflight and push are unknown. With waiting=true, new fragments can enqueue additional releases after recovery. Check the current head, trigger the reviewed workflow and verify the exact public version."}else{"Check the current head, trigger the reviewed workflow and verify the exact public version."}).detail("version",json!(version)).detail("authorize",json!(authorize));
     plan.steps.retain(|s| {
         !matches!(
             s.id.as_str(),
@@ -223,7 +227,47 @@ pub async fn trigger(
             data["trusted"] = json!(state.trusted);
             data
         } else {
-            github(&request, &slug, root).await?
+            github(&request, &slug, root)
+                .await
+                .unwrap_or_else(|_| json!({"prmUnavailable":true}))
         };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    #[test]
+    fn lost_acknowledgement_stops_after_one_dispatch() {
+        let mut child = Command::new("node")
+            .args(["--input-type=module", "--eval", super::ENGINE])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut input = child.stdin.take().unwrap();
+        let head = json!({"sha":"a".repeat(40)});
+        let repo = json!({"default_branch":"main"});
+        for line in [
+            json!({"slug":"org/project","workflow":"release.yml","registry":"npm","jobs":["release"]}),
+            repo.clone(),
+            head.clone(),
+            json!({"content":""}),
+            json!({"on":{"workflow_dispatch":{}},"jobs":{"release":{"steps":[{"run":"npm publish"}]}}}),
+            json!({"workflow_runs":[]}),
+            repo,
+            head,
+            json!({"prmUnavailable":true}),
+        ] {
+            writeln!(input, "{line}").unwrap();
+        }
+        drop(input);
+        let result = child.wait_with_output().unwrap();
+        let log = String::from_utf8(result.stdout).unwrap();
+        assert_eq!(log.matches("dispatches").count(), 1, "{log}");
+        assert!(log.contains("Do not redispatch"), "{log}");
     }
 }

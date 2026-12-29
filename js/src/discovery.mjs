@@ -1,3 +1,4 @@
+import { auditNuget } from "./nuget-preflight.mjs";
 import { gitOrigin } from "./git-origin.mjs";
 import { reviewPath } from "./readiness.mjs";
 import { credentialRequirements } from "./credential-requirements.mjs";
@@ -328,6 +329,7 @@ export async function inspectRepository(repository, options = {}) {
       (item.warnings ??= []).push(warning);
     }
   }
+  await auditNuget(root, workflows, packages);
   await auditWrappers(root, packages);
   const inspection = {
     schema_version: 1,

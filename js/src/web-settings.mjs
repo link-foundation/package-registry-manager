@@ -34,26 +34,37 @@ export async function webSettings(page, item, repo, options) {
     throw new Error("NuGet settings unavailable");
   }
   const slug = repositorySlug(repo);
-  const { workflow } = nugetWorkflowIdentity({ workflow: item.workflow }, item);
+  const logins = item.nuget_logins?.length
+    ? item.nuget_logins
+    : [
+        {
+          ...nugetWorkflowIdentity(
+            { workflow: item.workflow, environment: item.environment },
+            item,
+          ),
+          package_ids: [item.name],
+        },
+      ];
   const relevant = snapshot.policies.filter(
     (p) =>
       `${p.organization}/${p.repository}`.toLowerCase() ===
         slug.toLowerCase() &&
-      (p.workflow === workflow ||
+      (logins.some((login) => login.workflow === p.workflow) ||
         p.package_ids.some(
           (id) => id.toLowerCase() === item.name.toLowerCase(),
         )),
   );
   // Gallery evaluates policies in creation order, before checking scopes.
-  const candidates = relevant
-    .filter(
-      (p) =>
-        p.workflow === workflow &&
-        (p.environment ?? "") === (item.environment ?? ""),
-    )
-    .sort((a, b) => a.evaluation_order - b.evaluation_order);
-  const policy =
-    candidates.find((p) => p.activation !== "inactive") ?? candidates[0];
+  const policies = logins.map((login) => {
+    const candidates = relevant
+      .filter(
+        (p) =>
+          p.workflow === login.workflow &&
+          (p.environment ?? "") === (login.environment ?? ""),
+      )
+      .sort((a, b) => a.evaluation_order - b.evaluation_order);
+    return candidates.find((p) => p.activation !== "inactive") ?? candidates[0];
+  });
   const result = {
     configured_publishers: relevant.map((p) => ({
       repository: slug,
@@ -66,7 +77,7 @@ export async function webSettings(page, item, repo, options) {
     })),
     publisher_settings_verified: false,
   };
-  if (!policy) {
+  if (policies.some((p) => !p)) {
     return result;
   }
   const output = await identityCommand(
@@ -81,16 +92,22 @@ export async function webSettings(page, item, repo, options) {
     return result;
   }
   const ids = JSON.parse(output);
-  result.publisher_settings_verified =
-    Boolean(policy.package_owner) &&
-    ["active", "temporarily-active"].includes(policy.activation) &&
-    policy.owner_id === String(ids[0]) &&
-    policy.repository_id === String(ids[1]) &&
-    policy.package_ids.some(
-      (id) => id.toLowerCase() === item.name.toLowerCase(),
-    ) &&
-    policy.operations.some((op) =>
-      ["package:push", "package:pushversion"].includes(op),
-    );
+  result.publisher_settings_verified = policies.every(
+    (policy, index) =>
+      Boolean(policy.package_owner) &&
+      ["active", "temporarily-active"].includes(policy.activation) &&
+      policy.owner_id === String(ids[0]) &&
+      policy.repository_id === String(ids[1]) &&
+      policy.package_ids.length === logins[index].package_ids.length &&
+      logins[index].package_ids.every((id) =>
+        policy.package_ids.some(
+          (actual) => actual.toLowerCase() === id.toLowerCase(),
+        ),
+      ) &&
+      policy.operations.length === 1 &&
+      policy.operations.some((op) =>
+        ["package:push", "package:pushversion"].includes(op),
+      ),
+  );
   return result;
 }

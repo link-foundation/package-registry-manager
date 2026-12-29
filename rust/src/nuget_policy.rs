@@ -160,7 +160,7 @@ pub fn verification_evidence(
         diagnostic = diagnostic.replace(secret, "[REDACTED]");
     }
     diagnostic = diagnostic.chars().take(4000).collect();
-    json!({"http_status":status,"diagnostic":diagnostic,"authentication":if [401,403].contains(&status){"rejected-by-verification-endpoint"}else if (200..300).contains(&status){"accepted-by-verification-endpoint"}else{"unknown"},"authorization":"unknown","publication":"unverified","reason":if derived_key{"derived verification key changes the subject; original policy package scope is unproven"}else if status==400{"PackageVerify may require package:verify; a push-only key is not proven invalid"}else{"verification endpoint evidence is separate from actual push acceptance"}})
+    json!({"http_status":status,"diagnostic":diagnostic,"authentication":if [401,403].contains(&status){"rejected-by-verification-endpoint"}else if (200..300).contains(&status){"accepted-by-verification-endpoint"}else{"unknown"},"authorization":"unknown","publication":"unverified","reason":if derived_key{"derived verification key changes the subject; original policy package scope is unproven"}else if status==400{"PackageVerify rejection cause unknown. A push-only key is not proven invalid"}else{"verification endpoint evidence is separate from actual push acceptance"}})
 }
 /// Secret values deliberately have no Debug/Serialize implementation.
 pub struct Login {
@@ -267,4 +267,102 @@ pub fn workflow_identity(
         anyhow::bail!("ambiguous NuGet publishing workflow or environment; select an exact publishing identity");
     }
     Ok(workflows.first().copied().unwrap_or(caller).to_owned())
+}
+
+pub(crate) fn targets(base: &Value, settings: &Value, pkg: &crate::Package) -> Result<Vec<Value>> {
+    let mut result = Vec::new();
+    let fallback = [
+        json!({"workflow":base["workflow"],"environment":base["environment"],"package_ids":[pkg.name]}),
+    ];
+    let logins = pkg
+        .audit
+        .get("nuget_logins")
+        .and_then(Value::as_array)
+        .filter(|l| !l.is_empty())
+        .map_or(fallback.as_slice(), Vec::as_slice);
+    for login in logins {
+        let mut expected = base.clone();
+        if let Some(map) = expected.as_object_mut() {
+            map.remove("policies");
+        }
+        expected["workflow"] = login["workflow"].clone();
+        expected["environment"] = login["environment"].clone();
+        if expected["environment"]
+            .as_str()
+            .is_some_and(|s| s.contains("${{"))
+        {
+            bail!("Resolve the NuGet environment before setup");
+        }
+        if !settings["policies"].is_null() {
+            let entries = settings["policies"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|p| {
+                    p["workflow"] == login["workflow"]
+                        && p["environment"].as_str().unwrap_or_default()
+                            == login["environment"].as_str().unwrap_or_default()
+                })
+                .collect::<Vec<_>>();
+            let [entry] = entries.as_slice() else {
+                bail!("Review exactly one nuget.policies entry for {login}. Resume setup with the same signed-in profile.");
+            };
+            for key in ["operations", "package_owner", "package_ids"] {
+                if !entry[key].is_null() {
+                    expected[key] = entry[key].clone();
+                }
+            }
+        }
+        if expected["package_ids"].is_null() {
+            expected["package_ids"] = json!([pkg.name]);
+        }
+        validate(&expected)?;
+        let ids = expected["package_ids"].as_array().expect("validated");
+        let required = login["package_ids"].as_array().expect("discovered");
+        if (!settings["policies"].is_null() || logins.len() > 1 || required.len() > 1)
+            && (required.len() != ids.len() || required.iter().any(|id| !ids.contains(id)))
+        {
+            bail!("Review exact nuget.policies scope {login} before resuming setup");
+        }
+        if !ids.iter().any(|id| {
+            id.as_str()
+                .is_some_and(|s| s.eq_ignore_ascii_case(&pkg.name))
+        }) {
+            bail!("selected package is outside configured NuGet policy IDs");
+        }
+        result.push(expected);
+    }
+    Ok(result)
+}
+
+pub(crate) fn memory_ready(snapshot: &Value, expected: &Value, account: &str) -> Result<bool> {
+    if expected["environment"]
+        .as_str()
+        .is_some_and(|v| !v.is_empty())
+    {
+        return Ok(false);
+    }
+    let ids = ["Platform.Memory", "Platform.Memory.TemplateLibrary"];
+    for (workflow, packages) in [
+        ("csharp.yml", &ids[..1]),
+        ("deploy-cpp.yml", &ids[1..]),
+        ("prepare-release.yml", &ids[..]),
+    ] {
+        let mut check = expected.clone();
+        check["workflow"] = json!(workflow);
+        check["package_ids"] = json!(packages);
+        check["operations"] = json!(["package:pushversion"]);
+        if state(
+            snapshot["policies"]
+                .as_array()
+                .ok_or_else(|| anyhow::anyhow!("Missing policies"))?,
+            &check,
+            account,
+        )?["verified"]
+            != true
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }

@@ -11,6 +11,16 @@ export function publishingPolicy(contents, registry, grantOverride, native) {
       (grantOverride ??
         /id-token:\s*write|permissions:\s*write-all/.test(text)) &&
       /NuGet\/login@/.test(text);
+    if (
+      oidc &&
+      /(?:inputs\.nuget-user|vars\.NUGET_USER)\s*!=\s*['"]{2}/i.test(text) &&
+      /outputs\.NUGET_API_KEY\s*\|\|\s*(?:\((?:inputs\.nuget-user|vars\.NUGET_USER)\s*==\s*['"]{2}\s*&&\s*)?(?:inputs|secrets)\.[\w-]+/i.test(
+        text,
+      ) &&
+      !/continue-on-error:\s*true/.test(text)
+    ) {
+      return "oidc-or-static-key";
+    }
     const fallback = /PRM_NUGET_FALLBACK:\s*\$\{\{\s*secrets\.[\w]+/.test(text);
     return oidc &&
       ((fallback && /continue-on-error:\s*true/.test(text)) ||
