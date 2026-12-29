@@ -7,14 +7,39 @@ directory.
 
 The full tracked trees were compared against these upstream snapshots:
 
-- [`rust-ai-driven-development-pipeline-template` at `73cf342`](https://github.com/link-foundation/rust-ai-driven-development-pipeline-template/tree/73cf342)
-- [`js-ai-driven-development-pipeline-template` at `72a3856`](https://github.com/link-foundation/js-ai-driven-development-pipeline-template/tree/72a3856)
-- [`python-ai-driven-development-pipeline-template` at `d22a817`](https://github.com/link-foundation/python-ai-driven-development-pipeline-template/tree/d22a817)
+- [`rust-ai-driven-development-pipeline-template` at `fd2360a`](https://github.com/link-foundation/rust-ai-driven-development-pipeline-template/tree/fd2360a303c49fbc7d665995f39765dbeede90eb)
+- [`js-ai-driven-development-pipeline-template` at `454b633`](https://github.com/link-foundation/js-ai-driven-development-pipeline-template/tree/454b633e495d842b9911106d26b712f3a43e50f6)
+- [`python-ai-driven-development-pipeline-template` at `d22a817`](https://github.com/link-foundation/python-ai-driven-development-pipeline-template/tree/d22a817e26884b15314a2244057d44caa358c09f)
 - [`command-stream` at `be6773b`](https://github.com/link-foundation/command-stream/tree/be6773b), the current Rust/JavaScript monorepo precedent
 
-## Adopted and adapted practices
+## Release audit for issue #270
 
-See the [comparison and run evidence](../../dev/log/issues/130/pulls/131/README.md) for all three trees. The Python template contributes lockfile inventory and workflow practices. Python helpers ship inside the Rust package and have no independent PyPI release.
+The recursive Git trees contained 456 Rust, 657 JavaScript and 387 Python
+entries. The comparison covered every file under `.github/` and `scripts/`
+plus the pre-commit configuration where present (95, 108 and 63 files
+respectively). Compare shared helpers at the root and package-specific
+helpers under `rust/scripts/` and `js/scripts/`. The JavaScript template's
+status-gate checker accounted for all 35 jobs feeding the seven final gates.
+
+| Area | Evidence from the reported runs | Result |
+| --- | --- | --- |
+| Release | `52396578631` lines 18369–18381, 24710–24715 and 25007–25015 | Seven files exceeded the warning threshold. The checkout built, but Cargo omitted `src/provider-outcome.js` from 0.33.2. The upload failed and blocked npm. |
+| Link and security evidence | `52396578552`, `52396578489` | Both passed. Regression tests now cover truncated Lychee autolinks and positive npm vulnerability counts with no advisory evidence. |
+| Workflow lint and dependency updates | `52132395462`, `52396578555`, `52306277247` | Workflow lint, upstream checks and the Dependabot update passed. The Dependabot runner's certificate-store message came from its managed environment. |
+| Follow-up jobs | `52401899251`, `52401871215` | Recovery and desktop checks passed. Neither establishes that a registry upload succeeded. |
+
+The release gate now compares tracked sources with both package file lists,
+checks the actual crate archive and compiles it before versioning. Cargo
+also verifies the staged version before publication. Keeping a single Rust
+changelog fragment synchronizes the JavaScript version. Python helpers
+ship inside the Rust package and have no independent PyPI release.
+
+The Docker check uses the Rust template's manifest validation for both
+the version and `latest`. The link checks share a parser that preserves
+delimited URLs, following the JavaScript and Python templates. For the
+original comparison see the [earlier audit](../../dev/log/issues/130/pulls/131/README.md).
+
+## Adopted and adapted practices
 
 | Template area | This repository | Decision |
 | --- | --- | --- |
