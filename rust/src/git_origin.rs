@@ -87,12 +87,10 @@ mod tests {
             "upstream",
             "git@github.com:fork/library.git",
         ]);
-        git(&[
-            "remote",
-            "add",
-            "origin",
-            "https://user:private-value@github.com/acme/library.git",
-        ]);
+        let mut remote = reqwest::Url::parse("https://github.com/acme/library.git").unwrap();
+        remote.set_username("user").unwrap();
+        remote.set_password(Some("private-value")).unwrap();
+        git(&["remote", "add", "origin", remote.as_str()]);
         git(&["worktree", "add", "--detach", "linked", "HEAD"]);
         git(&[
             "-c",

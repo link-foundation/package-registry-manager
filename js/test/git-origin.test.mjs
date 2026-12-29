@@ -29,13 +29,10 @@ test("Git directories, worktrees and submodules use only the unambiguous origin"
   );
   assert.equal((await inspectRepository(root)).repository.github_owner, null);
   git(root, "remote", "add", "upstream", "git@github.com:fork/library.git");
-  git(
-    root,
-    "remote",
-    "add",
-    "origin",
-    "https://user:private-value@github.com/acme/library.git",
-  );
+  const remote = new URL("https://github.com/acme/library.git");
+  remote.username = "user";
+  remote.password = "private-value";
+  git(root, "remote", "add", "origin", remote.href);
   git(root, "worktree", "add", "--detach", "linked", "HEAD");
   git(
     root,
