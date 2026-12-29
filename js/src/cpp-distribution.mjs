@@ -75,7 +75,9 @@ export async function cppDistribution(
       data["version-string"] ??
       data["version-date"];
   } else if (registry === "conan") {
-    name = /^\s*name\s*=\s*["']([^"']+)/m.exec(contents)?.[1] ?? name;
+    name =
+      /^\s*name\s*=\s*["']([^"']+)/m.exec(contents)?.[1] ??
+      (/def\s+set_name\s*\(/.test(contents) ? name : undefined);
     version = /^\s*version\s*=\s*["']([^"']+)/m.exec(contents)?.[1] ?? version;
   }
   if (
@@ -157,7 +159,7 @@ export function cppPlan(item) {
       kind: "manual",
       description:
         item.registry === "conan"
-          ? "Read CONAN_REMOTE_URL and credential health for CONAN_LOGIN_USERNAME/CONAN_PASSWORD through gh-manager at the effective repository/environment scope. Choose the exact remote, validate conan create and consumer tests in reviewed CI, then configure narrowly scoped existing credentials. No public registry state or permission is established by a recipe."
+          ? "Read CONAN_REMOTE_URL and credential health for CONAN_LOGIN_USERNAME/CONAN_PASSWORD through gh-manager at the effective repository/environment scope. Use setup --registry conan --publish-conan to check permissions, create and test, upload missing binaries and verify a clean install. Use --audit-provider separately for dependency audits. No public registry state or permission is established by a recipe."
           : `Review ${item.registry === "vcpkg" ? "the chosen vcpkg registry repository, baseline, port and version database" : "CMake install/export, package config, CPack and GitHub Release workflow"}; validate installation and a consumer in CI. Provider lookup/setup is unsupported until the destination is explicitly configured; publication remains unverified.`,
     },
   ];

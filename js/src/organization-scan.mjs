@@ -24,6 +24,8 @@ export const SCAN_MATCHES = [
   ...[
     "CMakeLists.txt",
     "conanfile.py",
+    "conanfile.txt",
+    "conan.lock",
     "vcpkg.json",
     "package.json",
     "Cargo.toml",

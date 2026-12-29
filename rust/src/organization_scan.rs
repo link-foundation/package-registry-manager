@@ -17,6 +17,8 @@ pub fn scan_matches() -> Vec<String> {
     let mut patterns: Vec<_> = [
         "CMakeLists.txt",
         "conanfile.py",
+        "conanfile.txt",
+        "conan.lock",
         "vcpkg.json",
         "package.json",
         "Cargo.toml",

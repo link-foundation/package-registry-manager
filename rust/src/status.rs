@@ -34,6 +34,15 @@ pub struct Options {
     no_release: bool,
     #[arg(long)]
     require_published: bool,
+    /// Show independent default branch jobs and their revisions.
+    #[arg(long)]
+    ci_health: bool,
+    /// Show the provider and evidence for each setup step.
+    #[arg(long)]
+    capabilities: bool,
+    /// Check targeted `NuGet` logs, release ancestry and public downloads.
+    #[arg(long)]
+    verify_release: bool,
     #[arg(long)]
     require_ready: bool,
 }
@@ -539,6 +548,30 @@ impl Options {
             .await;
         }
         summarize(&mut report, &packages, false);
+        if self.capabilities
+            || self.registry.contains(&Registry::Conan)
+            || self.ci_health
+            || self.registry.is_empty()
+        {
+            let online = self.capabilities && !args.offline && slug.is_some();
+            let input = json!({"operation":"describe","slug":slug.as_ref().filter(|_| online),"root":std::path::absolute(&inspection.repository.root)?,"registries":self.registry,"packages":packages,"capabilities":self.capabilities});
+            let result = package_registry_manager::provider_driver::run(input, online).await;
+            if self.capabilities || self.registry.contains(&Registry::Conan) || result.is_ok() {
+                for (key, value) in result?.as_object().into_iter().flatten() {
+                    report[key] = value.clone();
+                }
+            }
+        }
+        if let Some(name) =
+            slug.filter(|_| !args.offline && (self.ci_health || self.verify_release))
+        {
+            let input = json!({"operation":"status","slug":name,"report":report,"health":self.ci_health,"verify":self.verify_release && !self.no_release,"runId":self.run});
+            if let Ok(result) = package_registry_manager::provider_driver::run(input, true).await {
+                report = result;
+            } else if self.ci_health {
+                report["ci_health"] = json!({"state":"unavailable"});
+            }
+        }
         Ok(report)
     }
     pub fn output(&self, report: &Value, format: OutputFormat) -> Result<()> {
@@ -848,6 +881,14 @@ pub fn summarize(report: &mut Value, packages: &[Value], errors: bool) {
 
 fn render(report: &Value) -> Result<()> {
     write_stdout(&format!("Repository {}\n", report["repository"]["root"]))?;
+    for key in ["provider_capabilities", "integrations"] {
+        for item in report[key].as_array().into_iter().flatten() {
+            write_stdout(&format!("{item}\n"))?;
+        }
+    }
+    if let Some(health) = report.get("ci_health") {
+        write_stdout(&format!("Branch CI {health}\n"))?;
+    }
     if let Some(summary) = report["branch_protection"]["summary"].as_str() {
         write_stdout(&format!("{summary}\n"))?;
     }
@@ -866,6 +907,9 @@ fn render(report: &Value) -> Result<()> {
         }
     }
     for row in report["packages"].as_array().into_iter().flatten() {
+        if let Some(proof) = row["release_evidence"].get("artifact") {
+            write_stdout(&format!("  NuGet artifact {proof}\n"))?;
+        }
         write_stdout(&format!(
             "{} {} {} {} publisher {}\n",
             row["registry"],
@@ -884,98 +928,4 @@ fn render(report: &Value) -> Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn unrelated_job_failure_does_not_override_successful_publisher() {
-        let mut pkg = Package::new(
-            Registry::Npm,
-            "demo".into(),
-            Some("1".into()),
-            "manifest".into(),
-        );
-        pkg.workflow_jobs.push("publish".into());
-        let release = json!({"state":"failed","jobs":[
-            {"name":"lint","conclusion":"failure"},
-            {"name":"Publish (linux)","conclusion":"success"}
-        ]});
-        assert_eq!(job_state(&pkg, &release), Some("succeeded"));
-        pkg.workflow_jobs = vec!["lint".into()];
-        assert_eq!(job_state(&pkg, &release), Some("failed"));
-    }
-
-    #[test]
-    fn memory_release_attempts_use_failed_steps() {
-        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../tests/fixtures/nuget-preflight-attempts.json");
-        let cases: Vec<Value> = serde_json::from_slice(&std::fs::read(fixture).unwrap()).unwrap();
-        for case in cases {
-            let mut pkg = Package::new(
-                Registry::NuGet,
-                case["package"].as_str().unwrap().into(),
-                None,
-                "manifest".into(),
-            );
-            pkg.workflow = Some(case["workflow"].as_str().unwrap().into());
-            pkg.audit
-                .insert("nuget_user_state".into(), json!("configured"));
-            let release =
-                json!({"state":"failed","workflow":case["workflow"],"jobs":[case["job"]]});
-            let row = package_status(&pkg, case["version"].as_str(), Some(false), &release);
-            let mismatch = case["job"]["id"] == 162_184_830_274_u64;
-            assert_eq!(authentication_blocked(&pkg, &release), mismatch);
-            assert_eq!(row["nuget_user_state"], "configured");
-            assert_eq!(row["nuget_preflight"]["push"], "unknown");
-            if !mismatch {
-                assert_eq!(row["nuget_preflight"]["exchange"], "success");
-                assert_eq!(row["nuget_preflight"]["package_verify"], "failure");
-                assert!(row["action"].as_str().unwrap().contains("static-key path"));
-            }
-        }
-    }
-
-    #[test]
-    fn unavailable_monitor_preserves_public_registry_result() {
-        let pkg = Package::new(
-            Registry::NuGet,
-            "A.Lib".into(),
-            Some("1.0.0".into()),
-            "a.csproj".into(),
-        );
-        let release = json!({"state":"unavailable","run":{"id":42,"attempt":2,"head_sha":"abc"},"job_count":null,"jobs":[]});
-        let row = package_status(&pkg, Some("1.0.0"), Some(true), &release);
-        assert_eq!(row["state"], "published");
-        assert_eq!(row["expected_version_exists"], true);
-    }
-
-    #[test]
-    fn provider_contract_separates_publication_and_readiness() {
-        // This shared test fixture lives outside the distributable crate.
-        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../tests/fixtures/status-contract.json");
-        let contract: Value = serde_json::from_slice(&std::fs::read(fixture).unwrap()).unwrap();
-        for registry in Registry::ALL {
-            let pkg = Package::new(
-                registry,
-                "demo".into(),
-                Some("1.0.0".into()),
-                "manifest".into(),
-            );
-            let row = package_status(&pkg, Some("1.0.0"), Some(true), &Value::Null);
-            let group = contract
-                .as_object()
-                .unwrap()
-                .iter()
-                .find(|(_, list)| list.as_array().unwrap().contains(&row["registry"]))
-                .unwrap()
-                .0;
-            assert_eq!(
-                row["capabilities"]["publisher_settings"],
-                group == "settings"
-            );
-            assert_eq!(row["capabilities"]["publication"] == "tag", group == "tag");
-            assert_eq!(row["state"], "published");
-            assert_ne!(row["readiness"]["state"], "verified");
-        }
-    }
-}
+mod tests;

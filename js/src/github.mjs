@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { githubPages } from "./github-pages.mjs";
 import { setTimeout as pause } from "node:timers/promises";
 import { retryDelay } from "./request-policy.mjs";
@@ -12,6 +13,16 @@ import {
   createVariableManager,
   createRepairVerifier,
 } from "@link-foundation/gh-manager";
+
+export const githubClientVersion = JSON.parse(
+  readFileSync(
+    new URL(
+      "../package.json",
+      import.meta.resolve("@link-foundation/gh-manager"),
+    ),
+    "utf8",
+  ),
+).version;
 
 /** GitHub-only operations, supplied by the installed gh-manager library. */
 export function githubServices(options = {}) {

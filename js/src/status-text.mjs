@@ -2,6 +2,13 @@ function packageLine(packageInfo, verbose) {
   const lines = [
     `- ${packageInfo.registry}: ${packageInfo.name} (${packageInfo.state})`,
   ];
+  if (packageInfo.release_evidence?.artifact) {
+    lines.push(
+      `  NuGet artifact ${JSON.stringify(
+        packageInfo.release_evidence.artifact,
+      )}`,
+    );
+  }
   if (packageInfo.expected_version) {
     const manifest =
       packageInfo.version &&
@@ -82,6 +89,15 @@ export function renderStatusText(report, options = {}) {
   const lines = [];
   const repository = report.repository;
   lines.push(`Repository: ${repository.name ?? repository.root}`);
+  for (const item of [
+    ...(report.provider_capabilities ?? []),
+    ...(report.integrations ?? []),
+  ]) {
+    lines.push(JSON.stringify(item));
+  }
+  if (report.ci_health) {
+    lines.push(`Branch CI ${JSON.stringify(report.ci_health)}`);
+  }
   if (report.branch_protection) {
     lines.push(report.branch_protection.summary);
   }
@@ -156,7 +172,7 @@ export function renderStatusText(report, options = {}) {
     }
   }
   lines.push("Packages:");
-  if (!report.packages.length) {
+  if (!report.packages.length && !report.integrations?.length) {
     lines.push("  no matching packages");
   }
   for (const packageInfo of report.packages) {

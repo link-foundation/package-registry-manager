@@ -185,11 +185,39 @@ impl Session<'_> {
         }
         let runs = crate::release_runs::eligible_release_runs(runs, branch);
         let current = runs.iter().find(|run| run["headSha"] == sha);
+        let selected = self.values.get("run_id");
+        let mut chain = Value::Null;
+        let mut trigger = sha;
+        let mut historical = None;
+        if let Some(run) = runs
+            .iter()
+            .find(|r| {
+                r["conclusion"] == "success"
+                    && selected.is_none_or(|id| *id == json_text(&r["databaseId"]))
+            })
+            .filter(|r| {
+                (current.is_none() || selected.is_some())
+                    && r["headSha"] != sha
+                    && slug.eq_ignore_ascii_case("linksplatform/memory")
+            })
+        {
+            chain=crate::provider_driver::run(serde_json::json!({"operation":"chain","slug":slug,"tip":sha,"trigger":run["headSha"],"workflow":workflow,"pkg":self.plan.package}),true).await?;
+            if chain.as_array().is_some_and(|list| !list.is_empty()) {
+                trigger = run["headSha"].as_str().context("Missing trigger")?;
+                historical = Some(run);
+            }
+        }
         let failed = runs.iter().find(|run| run["conclusion"] == "failure");
         let id = if let Some(run) = self.values.get("run_id") {
             Some(run.clone())
+        } else if let Some(run) = historical {
+            Some(json_text(&run["databaseId"]))
         } else if let Some(failed) = failed.filter(|_| {
             self.values.contains_key("verified_recovery_change")
+                && self.plan.package.audit.get("manifest_version_exists")
+                    != Some(&Value::Bool(true))
+                && self.plan.package.audit.get("expected_version_exists")
+                    != Some(&Value::Bool(true))
                 && current.is_none_or(|run| run["conclusion"] == "failure")
         }) {
             let run_id = json_text(&failed["databaseId"]);
@@ -321,7 +349,9 @@ impl Session<'_> {
                 ])
                 .await.with_context(||format!("Run {id} attempt {} at {sha} unavailable. Resume with status --run {id} --wait. Do not redispatch.",last["attempt"]))?;
             let run: Value = serde_json::from_str(&output)?;
-            if run["headSha"] != sha {
+            if run["headSha"] != trigger
+                || historical.is_some_and(|r| r["attempt"] != run["attempt"])
+            {
                 bail!("NuGet revision changed. Inspect before resuming.");
             }
             if run["status"] == "completed" {
@@ -360,7 +390,8 @@ impl Session<'_> {
                 &mut required,
             )?;
         }
-        if run["headSha"] != sha
+        if run["headSha"] != trigger
+            || historical.is_some_and(|r| r["attempt"] != run["attempt"])
             || run["status"] != "completed"
             || run["conclusion"] != "success"
             || jobs.is_empty()
@@ -408,8 +439,20 @@ impl Session<'_> {
                     "--log",
                 ])
                 .await?;
+            let lower = source.to_lowercase();
+            if [
+                "already exists",
+                "conflict",
+                "skipping duplicate",
+                "login failed",
+            ]
+            .iter()
+            .any(|marker| lower.contains(marker))
+            {
+                bail!("NuGet upload unverified due to conflicting job evidence");
+            }
             if let Some(version) = expected {
-                let log = source.to_lowercase();
+                let log = lower;
                 let marker =
                     format!("pushing {}.{version}.nupkg to 'https://", pkg.name).to_lowercase();
                 if log.contains("run nuget/login@")
@@ -425,14 +468,6 @@ impl Session<'_> {
                             .any(|host| s.contains(&format!("{marker}{host}")))
                     })
                     && log.contains("your package was pushed.")
-                    && ![
-                        "already exists",
-                        "conflict",
-                        "skipping duplicate",
-                        "login failed",
-                    ]
-                    .iter()
-                    .any(|s| log.contains(s))
                 {
                     methods.push(serde_json::json!({"job":job["name"],"evidence":{"selected_method":"trusted-publishing","package_id":pkg.name,"version":version,"publication":"accepted"}}));
                 }
@@ -463,7 +498,11 @@ impl Session<'_> {
                 }
             }
         }
-        if methods.is_empty() {
+        if methods.is_empty()
+            || methods.iter().any(|m| {
+                m["evidence"]["selected_method"] != methods[0]["evidence"]["selected_method"]
+            })
+        {
             bail!("NuGet authentication method and actual upload are unverified; use the reviewed publication controller in current-main CI");
         }
         let fresh = self
@@ -517,6 +556,21 @@ impl Session<'_> {
         if result.code != 0 {
             bail!("exact NuGet public download and consumer restore/build remain unverified");
         }
+        if historical.is_some() {
+            let latest = GhManager
+                .rest(
+                    &format!("repos/{slug}/actions/runs/{id}"),
+                    self.options.repository,
+                )
+                .await?
+                .context("Run unavailable")?;
+            if latest["head_sha"] != trigger
+                || latest["run_attempt"] != attempt
+                || latest["conclusion"] != "success"
+            {
+                bail!("NuGet release attempt changed");
+            }
+        }
         let temporary = self
             .values
             .iter()
@@ -540,7 +594,7 @@ impl Session<'_> {
         }
         println!(
             "{}",
-            serde_json::json!({"status":"verified","url":run["url"],"ci":{"run_id":id,"attempt":run["attempt"],"sha":sha,"jobs":jobs,"authentication":methods},"public_version":version,"consumer":if self.plan.package.manifest.to_lowercase().ends_with(".nuspec"){"native-archive-verified"}else{"passed"}})
+            serde_json::json!({"status":"verified","url":run["url"],"ci":{"run_id":id,"attempt":run["attempt"],"sha":trigger,"head_sha":sha,"fresh_head":historical.is_none(),"release_commits":chain,"jobs":jobs,"authentication":methods},"public_version":version,"consumer":if self.plan.package.manifest.to_lowercase().ends_with(".nuspec"){"native-archive-verified"}else{"passed"}})
         );
         self.values
             .insert("nuget_release_verified".into(), "true".into());

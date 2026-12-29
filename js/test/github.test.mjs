@@ -103,7 +103,7 @@ test("installed gh-manager library accepts repository scopes and verifies org-re
   assert.ok(!JSON.stringify(result).includes("private-value"));
 });
 
-test("installed gh-manager 1.5.1 encrypts a Central pair and exposes actual expiry to health", async () => {
+test("installed gh-manager 3.1.0 encrypts a Central pair and exposes actual expiry to health", async () => {
   await sodium.ready;
   const keys = sodium.crypto_box_keypair();
   const secrets = new Map();
@@ -191,4 +191,39 @@ test("installed gh-manager 1.5.1 encrypts a Central pair and exposes actual expi
     assert.equal(state.expiresAt, expiry);
     assert.ok(!JSON.stringify(result).includes(value));
   }
+});
+
+test("resolved client matches the portable lock and supports selected actors, variables, repairs and logs", async () => {
+  const { githubClientVersion } = await import("../src/github.mjs");
+  const { packages } = JSON.parse(
+    await readFile(new URL("../package-lock.json", import.meta.url)),
+  );
+  assert.equal(githubClientVersion, "3.1.0");
+  assert.equal(
+    packages["node_modules/@link-foundation/gh-manager"].version,
+    githubClientVersion,
+  );
+  assert.ok(
+    !Object.keys(packages).some((key) => key.endsWith("/prebuild-install")),
+  );
+  let selected;
+  const service = githubServices({
+    actor: "chosen",
+    env: {},
+    readCliToken: (actor) => {
+      selected = actor;
+      return "fixture";
+    },
+    rest: { text: async (path) => path },
+  });
+  assert.equal(selected, "chosen");
+  assert.equal(
+    typeof service.variables({ repo: "team/project" }).effective,
+    "function",
+  );
+  assert.equal(typeof service.repair.verify, "function");
+  assert.equal(
+    await service.runs.jobLog("team/project", 1),
+    "/repos/team/project/actions/jobs/1/logs",
+  );
 });

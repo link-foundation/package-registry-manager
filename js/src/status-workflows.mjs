@@ -1,3 +1,5 @@
+import { providerOperation } from "./provider-driver.mjs";
+import { githubServices } from "./github.mjs";
 import { distributionEvidence } from "./distribution-evidence.mjs";
 import { resolveRunVersions } from "./npm-release.mjs";
 import { auditRepository } from "./repository-audit.mjs";
@@ -105,6 +107,46 @@ export async function workflowReport(inspection, options) {
         .filter((r) => r.run?.conclusion === "failure")
         .map((r) => r.run.id),
     });
+  }
+  if (
+    options.capabilities ||
+    options.registries?.includes("conan") ||
+    options.ciHealth ||
+    options.registries?.length === 0
+  ) {
+    Object.assign(
+      report,
+      await providerOperation(
+        {
+          operation: "describe",
+          slug: !options.offline && options.capabilities ? slug : null,
+          root: inspection.repository.root,
+          registries: options.registries,
+          capabilities: options.capabilities,
+          packages: report.packages,
+        },
+        options.github,
+      ),
+    );
+  }
+  if (slug && !options.offline && (options.ciHealth || options.verifyRelease)) {
+    try {
+      return await providerOperation(
+        {
+          operation: "status",
+          report,
+          slug,
+          health: options.ciHealth,
+          verify: options.verifyRelease && !options.noRelease,
+          runId: options.runId,
+        },
+        options.github ?? githubServices(options),
+      );
+    } catch {
+      if (options.ciHealth) {
+        report.ci_health = { state: "unavailable" };
+      }
+    }
   }
   return report;
 }

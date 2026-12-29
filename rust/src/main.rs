@@ -25,6 +25,7 @@ mod cli_output;
 mod default_scope;
 mod live_settings;
 mod organization_cli;
+mod provider_cli;
 mod status;
 
 fn browser_channel_help() -> String {
@@ -156,6 +157,8 @@ enum Commands {
     },
     /// Bootstrap or attach trusted publishing for one package or the whole repository.
     Setup {
+        #[command(flatten)]
+        provider: provider_cli::Options,
         #[arg(long, value_parser = parse_registry, required_unless_present = "all")]
         registry: Option<Registry>,
 
@@ -378,6 +381,12 @@ async fn main() -> Result<()> {
 async fn run_cli() -> Result<()> {
     let mut args = Args::parse();
     account_choice::github_actor()?;
+    if args.verbose {
+        eprintln!(
+            "GitHub client {}",
+            package_registry_manager::github::GH_MANAGER_PACKAGE
+        );
+    }
     if matches!(
         &args.command,
         Commands::Setup {
@@ -443,6 +452,7 @@ async fn run_cli() -> Result<()> {
         bail!("--token-expiry-days requires an online account scan");
     }
     if args.repository.is_empty()
+        && !matches!(&args.command, Commands::Setup {provider,..} if provider.selected())
         && args.bootstrap_ref.is_none()
         && args.org.is_none()
         && args.user.is_none()
@@ -453,6 +463,7 @@ async fn run_cli() -> Result<()> {
     if let Commands::Status(options) = &args.command {
         options.validate(&args)?;
     }
+    provider_cli::validate(&args)?;
     if args.org.is_some() || args.user.is_some() {
         return Box::pin(organization_cli::run(&args)).await;
     }
@@ -488,6 +499,9 @@ async fn run_cli() -> Result<()> {
     };
     if let Commands::Status(options) = &args.command {
         options.select(&mut discovered, args.container.tag.as_deref());
+    }
+    if provider_cli::setup(&args, &discovered).await? {
+        return Ok(());
     }
     let mut inspection = if args.offline {
         discovered
@@ -612,6 +626,7 @@ async fn run_cli() -> Result<()> {
             all,
             package,
             dry_run: _,
+            provider: _,
             execute,
             verify_release,
             recover_release,

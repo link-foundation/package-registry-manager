@@ -179,7 +179,8 @@ pub fn cpp(root: &Path, manifest: &Path, relative: String, text: &str) -> Result
             )
         }
         Registry::Conan => (
-            capture(text, r#"(?m)^\s*name\s*=\s*['"]([^'"]+)"#).or_else(|| project.clone()),
+            capture(text, r#"(?m)^\s*name\s*=\s*['"]([^'"]+)"#)
+                .or_else(|| project.clone().filter(|_| text.contains("def set_name("))),
             capture(text, r#"(?m)^\s*version\s*=\s*['"]([^'"]+)"#).or(project_version),
         ),
         _ => (project.clone(), project_version),

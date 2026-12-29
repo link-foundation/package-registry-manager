@@ -216,12 +216,11 @@ Failed storage or uncertain verification leaves existing credentials active.
 
 ## Dependency and registry lookup limits
 
-The scoped npm release is still unavailable. Both ports pin gh-manager to source
-commit `29808e088ac8fd8374361920bbebab07a4d63ac6`, which implements repository/run
-discovery and generic secret health/ensure/test APIs from gh-manager#13. JavaScript
-installs it as `@link-foundation/gh-manager`; Rust resolves the same immutable source
-archive through `npx`, so Node.js 22.12+ and npm are required for account scans and
-token setup. An ambient `gh-manager` executable is no longer required.
+Both CLIs pin `@link-foundation/gh-manager` 3.1.0. The JavaScript distribution
+installs the package directly and Rust resolves it through `npx`. Use Node.js
+26.14 or newer and npm for account scans and token setup. No separate
+gh-manager installation is needed. See [provider workflows](provider-workflows.md)
+for account selection, Conan and release evidence.
 
 Public existence probes cover npm, crates.io, PyPI, Docker Hub, NuGet, RubyGems
 and JSR. NuGet, RubyGems and JSR public metadata does not establish configured
