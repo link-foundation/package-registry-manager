@@ -67,11 +67,12 @@ function once(fn) {
 describe('lychee report classification', () => {
   it('retries and archives the exact autolink and rejects incomplete evidence', () => {
     const url = 'https://example.com/page_(one)?q=what!?';
-    const report = `| Errors | 1 |\r\n* [ERROR] <${url}> (at 1:3) | reset\r\n`;
+    const truncated = `| Errors | 1 |\r\n* [ERROR] <${url}`;
+    const report = `${truncated}> (at 1:3) | reset\r\n`;
     validateLycheeReport(report, '2');
     assert.deepEqual(extractBrokenUrls(report), [url]);
     assert.equal(parseLycheeFailures(report)[0].url, url);
-    assert.throws(() => validateLycheeReport(report.replace('>', ''), '2'));
+    assert.throws(() => validateLycheeReport(truncated, '2'));
     assert.throws(() => validateLycheeReport('| Errors | 0 |\n| Unknown | 1 |', '0'));
   });
 
