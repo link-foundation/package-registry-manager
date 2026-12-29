@@ -30,10 +30,50 @@ async function client(version, dependency) {
   throw new Error("Pinned GitHub client missing");
 }
 
-async function services(version) {
-  const gh = await client(version);
-  const { token } = gh.resolveToken();
-  const rest = gh.createRestClient({ token });
+async function services(version, input) {
+  const gh = version
+    ? await client(version)
+    : await import("@link-foundation/gh-manager");
+  let rest;
+  if (input) {
+    const [resume, choice] = input.githubAccount?.split(":") ?? [];
+    const selected = await gh.resolveActor({
+      operation: JSON.stringify([
+        input.root,
+        input.slug,
+        input.registry,
+        input.auditProvider,
+        input.publish,
+        input.environment,
+        input.remote,
+      ]),
+      resume,
+      choice,
+    });
+    if (selected.status === "selection_required") {
+      const pause = new Error("selection-required");
+      pause.selection = {
+        ok: false,
+        reason: "select-github-account",
+        choices: selected.choices.map(({ label, number }) => ({
+          label,
+          reference: `${selected.resume}:${number}`,
+        })),
+        resume: "--github-account REFERENCE",
+      };
+      throw pause;
+    }
+    if (!selected.token?.token) {
+      if (input.onboarding) {
+        return null;
+      }
+      throw new Error("GitHub login required");
+    }
+    rest =
+      selected.rest ?? gh.createRestClient({ token: selected.token.token });
+  } else {
+    rest = gh.createRestClient({ token: gh.resolveToken().token });
+  }
   const context = { rest, log: { debug() {} } };
   return {
     rest,
@@ -58,7 +98,7 @@ async function verifyPublic(pkg, version) {
     [
       "-I",
       fileURLToPath(new URL("./nuget-publish.py", import.meta.url)),
-      /\.nuspec$/i.test(pkg.manifest) ? "--verify-native" : "--verify-public",
+      /\.nuspec$/i.test(pkg.manifest) ? "--verify-native" : "--verify-download",
       pkg.name,
       version,
     ],
@@ -76,15 +116,19 @@ export async function providerOperation(input, github) {
     try {
       return await providerSetup(
         input,
-        () =>
-          github ??
-          (input.client
-            ? services(input.client)
-            : import("./github.mjs").then((m) => m.githubServices())),
+        () => github ?? services(input.client, input),
         (name) => (input.client ? client(input.client, name) : import(name)),
       );
-    } catch {
-      return { ok: false, reason: "provider-unavailable" };
+    } catch (error) {
+      return (
+        error.selection ?? {
+          ok: false,
+          reason:
+            error.message === "GitHub login required"
+              ? "github-login-required"
+              : "provider-unavailable",
+        }
+      );
     }
   }
   if (input.operation === "chain") {
@@ -117,9 +161,11 @@ if (
     for await (const chunk of process.stdin) {
       source += chunk;
     }
-    process.stdout.write(
-      JSON.stringify(await providerOperation(JSON.parse(source))),
-    );
+    const input = JSON.parse(source);
+    if (input.operation === "setup" && input.execute) {
+      process.chdir((await import("node:os")).homedir());
+    }
+    process.stdout.write(JSON.stringify(await providerOperation(input)));
   } catch {
     process.exitCode = 1;
   }

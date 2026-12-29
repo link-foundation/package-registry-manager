@@ -7,6 +7,7 @@ import path from "node:path";
 import {
   stateRoot,
   identityFor,
+  identitiesFor,
   checkpoint,
   accountFlow,
   providers,
@@ -46,13 +47,15 @@ async function fill(page, origin, approved) {
 
 async function openPage(url, input, commander) {
   const profile = path.join(stateRoot(), "provider-browser");
-  await mkdir(profile, { mode: 0o700, recursive: true });
+  if (!input.ephemeral) {
+    await mkdir(profile, { mode: 0o700, recursive: true });
+  }
   const connection = await commander.launchRealBrowser({
     engine: "playwright",
     channel: input.channel ?? "chrome",
     headless: false,
-    userDataDir: profile,
-    args: [url],
+    ...(input.ephemeral ? {} : { userDataDir: profile }),
+    args: ["--start-minimized", url],
     verbose: false,
   });
   const page = connection.page;
@@ -85,7 +88,36 @@ async function openPage(url, input, commander) {
     close: dispose,
     focus: () => page.bringToFront(),
     fill: (approved) => fill(page, origin, approved),
+    async choose(account) {
+      const buttons = page.locator(
+        "[data-identifier]:visible,[data-account-name]:visible",
+      );
+      for (const button of await buttons.all()) {
+        if (
+          ((await button.getAttribute("data-identifier")) ??
+            (await button.getAttribute("data-account-name"))) === account
+        ) {
+          await button.click({ timeout: 3000 });
+          return;
+        }
+      }
+      throw new Error("stale account selection");
+    },
     async inspect() {
+      const choices = await page
+        .locator("[data-identifier]:visible,[data-account-name]:visible")
+        .evaluateAll((nodes) =>
+          nodes
+            .map(
+              (n) =>
+                n.getAttribute("data-identifier") ??
+                n.getAttribute("data-account-name"),
+            )
+            .filter((v) => /^[a-z0-9@._+-]{1,120}$/i.test(v)),
+        );
+      if (choices.length) {
+        return { choices };
+      }
       if (new URL(page.url()).origin !== origin) {
         const challenge =
           (await page.locator("input:visible, [role=dialog]:visible").count()) >
@@ -117,14 +149,24 @@ async function openPage(url, input, commander) {
                 1
               ? "github"
               : null;
-      return { verified, signup, challenge, method };
+      const active = verified
+        ? await page
+            .locator('meta[name="user-login"]')
+            .first()
+            .getAttribute("content", { timeout: 500 })
+            .catch(() => null)
+        : null;
+      return { verified, signup, challenge, method, active };
     },
     async signIn(method, login) {
       if (new URL(page.url()).origin !== origin) {
         return;
       }
       if (method === "direct") {
-        return fill(page, origin, { username: login });
+        return fill(page, origin, {
+          username: login,
+          email: login?.includes("@") ? login : undefined,
+        });
       }
       if (
         method === "github" &&
@@ -160,65 +202,110 @@ async function nativeSession(registry, github) {
         return { accounts: [active], active, verified: true };
       }
     }
-  } catch {
-    return { stale: true };
+  } catch (error) {
+    return { stale: !/ENEEDAUTH|not logged in/i.test(error.stderr ?? "") };
   }
   return {};
 }
 
 export async function onboard(input, github, commander) {
-  const identity = await identityFor(input.registry);
-  const state = await checkpoint([
-    input.registry,
-    identity.email,
-    identity.signup,
-  ]);
-  return accountFlow(input, {
-    identity: async () => identity,
-    state,
-    session: () => nativeSession(input.registry, github),
+  const identities = await identitiesFor(input.registry);
+  const id = (row) => row.username ?? row.email;
+  const native = await nativeSession(input.registry, github);
+  const result = await accountFlow(input, {
+    identities: identities.map(id),
+    identity: async (name) => identities.find((row) => id(row) === name) ?? {},
+    checkpoint: (identity) =>
+      checkpoint([input.registry, identity.email, identity.signup]),
+    session: async () => native,
     open: (url) => openPage(url, input, commander),
     unlock,
   });
+  if (result.via === "native" && input.registry === "npm") {
+    for (const pkg of input.packages) {
+      if (!/^(?:@[a-z0-9_.-]+\/)?[a-z0-9][a-z0-9_.-]*$/i.test(pkg.name)) {
+        continue;
+      }
+      try {
+        const { stdout } = await execute(
+          "npm",
+          [
+            "access",
+            "list",
+            "collaborators",
+            pkg.name,
+            native.active,
+            "--json",
+            "--registry=https://registry.npmjs.org/",
+          ],
+          { cwd: stateRoot(), timeout: 10000 },
+        );
+        const level = JSON.parse(stdout)[native.active];
+        if (["read-only", "read-write"].includes(level)) {
+          pkg.publish_permission = level === "read-write";
+        }
+      } catch {
+        /* Private or new namespaces may not expose collaborators. */
+      }
+    }
+  }
+  return result;
 }
 
 export async function auditRegistration(input, commander, state, stage) {
   const approved = await identityFor("conan-audit");
-  if (
-    !["firstName", "lastName", "country", "email"].every((k) => approved[k])
-  ) {
+  const resume = await state.pending();
+  const fields =
+    resume || input.recover
+      ? ["email"]
+      : ["firstName", "lastName", "country", "email"];
+  if (!fields.every((key) => approved[key])) {
     throw new Error("approved-identity-required");
   }
-  const url = "https://conan.io/audit/register";
-  const browser = await openPage(url, input, commander);
+  const url =
+    resume || input.recover
+      ? "https://conan.io/audit/recover"
+      : "https://conan.io/audit/register";
+  const browser = await openPage(url, { ...input, ephemeral: true }, commander);
   try {
-    const page = browser.page;
+    const { page } = browser;
     if (new URL(page.url()).origin !== "https://conan.io") {
-      return;
+      throw new Error("unavailable");
     }
-    await browser.fill(approved);
-    if (!(await page.locator("#legal-agree").isVisible())) {
-      return;
+    if (!resume) {
+      await browser.fill(approved);
+      const prompt = page.locator(
+        input.recover ? "#audit-recover-email" : "#legal-agree",
+      );
+      if (!(await prompt.isVisible())) {
+        throw new Error("unavailable");
+      }
+      // Only the user can consent and submit. Never re-submit on restart.
+      await state.begin();
     }
-    // Consent and final submission stay with the person. Record intent before
-    // exposing the form and never submit again after an uncertain response.
-    await state.begin();
+    process.stderr.write(
+      resume
+        ? "Open the activation link in this Conan tab.\n"
+        : "Review the Conan form, then open the activation link in the same tab.\n",
+    );
     await browser.focus();
     for (let i = 0; i < 300; i++) {
       await unlock();
       if (new URL(page.url()).origin !== "https://conan.io") {
         return;
       }
-      const token = await page.evaluate(() => {
-        if (globalThis.location.origin !== "https://conan.io") {
-          return null;
-        }
-        const element = globalThis.document.querySelector(
-          'input[readonly][id*="token" i], [data-testid*="token"], #audit-token, .token-value, code, pre',
-        );
-        const value = (element?.value ?? element?.textContent ?? "").trim();
-        return /^[a-zA-Z0-9._~+/-]{20,}={0,2}$/.test(value) ? value : null;
-      });
+      const token = await page
+        .evaluate(() => {
+          if (globalThis.location.origin !== "https://conan.io") {
+            return null;
+          }
+          const element = globalThis.document.querySelector(
+            '.codebox.token pre, input[readonly][id*="token" i], #audit-token, .token-value',
+          );
+          const value = (element?.value ?? element?.textContent ?? "").trim();
+          return /^[a-zA-Z0-9._~+/-]{20,}={0,2}$/.test(value) ? value : null;
+        })
+        .catch(() => null);
       if (token) {
         await stage(token);
         return token;

@@ -63,8 +63,10 @@ export async function main(args = process.argv.slice(2)) {
       capabilities: { type: "boolean" },
       onboard: { type: "boolean" },
       register: { type: "boolean" },
+      "github-account": { type: "string" },
       account: { type: "string" },
       "audit-provider": { type: "string" },
+      "recover-audit": { type: "boolean" },
       "replace-audit": { type: "boolean" },
       "publish-conan": { type: "boolean" },
       "configure-conan": { type: "boolean" },
@@ -266,8 +268,10 @@ async function runCommand(values, command, browserOptions, probeOptions) {
     );
   }
   if (
-    ((values.register || values.account) && !special) ||
-    (values["replace-audit"] && !values["audit-provider"]) ||
+    ((values.register || values.account || values["github-account"]) &&
+      !special) ||
+    ((values["replace-audit"] || values["recover-audit"]) &&
+      !values["audit-provider"]) ||
     (values["audit-provider"] !== undefined &&
       !/^[a-z0-9_]+$/i.test(values["audit-provider"])) ||
     (!values["publish-conan"] &&
@@ -460,8 +464,10 @@ async function runCommand(values, command, browserOptions, probeOptions) {
       onboarding: values.onboard,
       register: values.register,
       choice: values.account,
+      githubAccount: values["github-account"],
       auditProvider: values["audit-provider"],
       replace: values["replace-audit"],
+      recover: values["recover-audit"],
       publish: values["publish-conan"],
       configure: values["configure-conan"],
       remote: values["conan-remote"],

@@ -128,6 +128,8 @@ export async function verifyNugetRelease(session) {
   }
   if (
     !historical &&
+    session.plan.package.manifest_version_exists !== true &&
+    session.plan.package.expected_version_exists !== true &&
     !session.values?.run_id &&
     failed &&
     changes.length &&

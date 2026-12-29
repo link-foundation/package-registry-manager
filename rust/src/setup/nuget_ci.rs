@@ -214,6 +214,10 @@ impl Session<'_> {
             Some(json_text(&run["databaseId"]))
         } else if let Some(failed) = failed.filter(|_| {
             self.values.contains_key("verified_recovery_change")
+                && self.plan.package.audit.get("manifest_version_exists")
+                    != Some(&Value::Bool(true))
+                && self.plan.package.audit.get("expected_version_exists")
+                    != Some(&Value::Bool(true))
                 && current.is_none_or(|run| run["conclusion"] == "failure")
         }) {
             let run_id = json_text(&failed["databaseId"]);

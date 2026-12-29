@@ -7,7 +7,7 @@ export function auditVerdict(job, log = "") {
   if (job.conclusion === "skipped") {
     return "skipped";
   }
-  if (/429|rate limit/i.test(log)) {
+  if (/\b429\b|rate limit/i.test(log)) {
     return "rate-limited";
   }
   if (
@@ -58,7 +58,7 @@ export function branchReader(github, slug, cache = new Map()) {
   return { read, log, history, jobs };
 }
 
-export async function ciHealth({ reader, branch, tip, releases = [] }) {
+export async function ciHealth({ reader, slug, branch, tip, releases = [] }) {
   const latest = new Map();
   const runs = await reader.history(branch);
   const paths = new Set(releases.map((r) => r.workflow));
@@ -115,11 +115,71 @@ export async function ciHealth({ reader, branch, tip, releases = [] }) {
       result.jobs.push(item);
     }
   }
-  const onTip = checks.filter((c) => c.sha === tip);
+  // PR-only inventory cannot satisfy the main-branch provider gate.
+  const inventory = [];
+  const seen = new Set();
+  const auditPaths = new Set(
+    checks
+      .filter((check) => check.jobs.some((job) => job.audit))
+      .map((check) => check.workflow),
+  );
+  const inspectPR = auditPaths.size > 0;
+  const pullRequests =
+    inspectPR && !runs.some((r) => r.event === "pull_request")
+      ? await reader.history(undefined, "pull_request").catch(() => [])
+      : runs;
+  for (const run of pullRequests) {
+    if (
+      run.event !== "pull_request" ||
+      !auditPaths.has(run.path?.split("/").at(-1)) ||
+      seen.has(run.path) ||
+      seen.size >= 3
+    ) {
+      continue;
+    }
+    seen.add(run.path);
+    const jobs = await reader.jobs(run).catch(() => []);
+    for (const job of jobs.filter((j) => /inventory only/i.test(j.name))) {
+      inventory.push({
+        run_id: run.id,
+        sha: run.head_sha,
+        workflow: run.path,
+        job: job.id,
+        state: job.conclusion,
+        audit: "inventory-only",
+      });
+    }
+  }
+  const onTip = runs.filter(
+    (r) =>
+      r.head_sha === tip &&
+      r.event !== "pull_request" &&
+      r.head_branch === branch,
+  );
+  let tipState = onTip.length
+    ? onTip.every((r) => r.conclusion === "skipped")
+      ? "skipped"
+      : "checks"
+    : "no-checks";
+  if (!onTip.length && runs.length === 100) {
+    const result = await reader
+      .read(`/repos/${slug}/commits/${tip}/check-runs?per_page=100`)
+      .catch(() => null);
+    tipState = !Array.isArray(result?.check_runs)
+      ? "unknown"
+      : result.total_count === 0
+        ? "no-checks"
+        : result.check_runs.length &&
+            result.check_runs.every((c) => c.conclusion === "skipped") &&
+            result.total_count === result.check_runs.length
+          ? "skipped"
+          : "checks";
+  }
   return {
     branch,
     sha: tip,
-    tip: onTip.length ? "checks" : "no-checks",
+    tip: tipState,
+    pull_request_inventory: inventory,
     checks,
     limited: runs.length === 100 || latest.size > 30,
   };
@@ -184,7 +244,14 @@ export async function artifactEvidence({
   const fresh = await github.rest.request(
     `/repos/${slug}/commits/${encodeURIComponent(branch)}`,
   );
-  if (fresh.sha !== tip) {
+  const attempt = await github.runs.get(slug, run.id);
+  if (
+    fresh.sha !== tip ||
+    attempt.head_sha !== run.head_sha ||
+    attempt.run_attempt !== run.run_attempt ||
+    attempt.status !== "completed" ||
+    attempt.conclusion !== "success"
+  ) {
     return null;
   }
   return {

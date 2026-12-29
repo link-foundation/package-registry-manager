@@ -66,6 +66,20 @@ export async function releaseChain({
     const changed = file?.patch
       ?.split("\n")
       .filter((line) => line.startsWith("+"));
+    // A bot-authored commit can still carry unrelated edits, including
+    // changes inside the manifest. Only version and release notes may vary.
+    const edits =
+      file?.patch?.split("\n").filter((line) => /^[+-]/.test(line)) ?? [];
+    const validEdits = ["+", "-"].every((sign) => {
+      const body = edits
+        .filter((line) => line.startsWith(sign))
+        .map((line) => line.slice(1))
+        .join("\n");
+      return !body
+        .replace(/<(releaseNotes|PackageReleaseNotes)>[^<]*<\/\1>/gi, "")
+        .replace(/<(version|VersionPrefix)>\d+\.\d+\.\d+<\/\1>/gi, "")
+        .trim();
+    });
     const versions = changed
       ?.map(
         (line) =>
@@ -75,6 +89,7 @@ export async function releaseChain({
     if (
       c.commit.message !==
         `Release ${label} ${version}\n\nMemory-Release: ${kind}/${version}` ||
+      !validEdits ||
       versions?.length !== 1 ||
       versions[0] !== version ||
       file.status !== "modified" ||

@@ -189,7 +189,11 @@ export function capabilities(registry, items = [], account) {
       login: result(auth, absent ?? session),
       namespace: result(
         tag ? "GitHub" : provider,
-        all((p) => p.owner_verified === true) ? "verified" : "unknown",
+        all((p) => p.owner_verified === true)
+          ? "verified"
+          : rows.some((p) => p.owner_verified === false)
+            ? "blocked"
+            : "unknown",
       ),
       permissions: result(
         provider,
@@ -224,7 +228,11 @@ export function capabilities(registry, items = [], account) {
       publication: result(
         provider,
         all(
-          (p) => p.state === "published" || p.manifest_version_exists === true,
+          (p) =>
+            p.state === "published" ||
+            p.expected_version_exists === true ||
+            (p.expected_version_exists === undefined &&
+              p.manifest_version_exists === true),
         )
           ? "verified"
           : "unknown",
@@ -242,8 +250,15 @@ export function capabilities(registry, items = [], account) {
 }
 
 export async function identityFor(registry) {
+  const rows = await identitiesFor(registry);
+  if (rows.length > 1) {
+    throw new Error("Select one approved registration identity");
+  }
+  return rows[0] ?? {};
+}
+export async function identitiesFor(registry) {
   if (!process.env.PRM_IDENTITY_FILE) {
-    return {};
+    return [];
   }
   const file = path.resolve(process.env.PRM_IDENTITY_FILE);
   const stat = await lstat(file);
@@ -255,12 +270,24 @@ export async function identityFor(registry) {
   ) {
     throw new Error("Use a private user-owned identity file");
   }
-  const data = JSON.parse(await readFile(file, "utf8"))[registry] ?? {};
-  return Object.fromEntries(
-    ["email", "username", "firstName", "lastName", "country", "signup", "login"]
-      .filter((k) => typeof data[k] === "string" && data[k].trim())
-      .map((k) => [k, data[k]]),
-  );
+  const record = JSON.parse(await readFile(file, "utf8"))[registry] ?? [];
+  return [record]
+    .flat()
+    .map((data) =>
+      Object.fromEntries(
+        [
+          "email",
+          "username",
+          "firstName",
+          "lastName",
+          "country",
+          "signup",
+          "login",
+        ]
+          .filter((k) => typeof data[k] === "string" && data[k].trim())
+          .map((k) => [k, data[k]]),
+      ),
+    );
 }
 
 export function chooseAccount(candidates, choice) {
@@ -276,7 +303,7 @@ export function chooseAccount(candidates, choice) {
   if (index >= 0) {
     return { account: unique[index] };
   }
-  if (unique.length > 1 || choice) {
+  if (unique.length > 1 || (choice && unique.length)) {
     return {
       status: "blocked",
       reason: "selection-required",
@@ -295,7 +322,10 @@ export async function accountFlow(input, io) {
     return { status: "not-applicable" };
   }
   const native = await io.session();
-  const selected = chooseAccount(native.accounts ?? [], choice);
+  const selected = chooseAccount(
+    [...(native.accounts ?? []), ...(io.identities ?? [])],
+    choice,
+  );
   if (selected.status) {
     return selected;
   }
@@ -309,12 +339,13 @@ export async function accountFlow(input, io) {
   if (native.denied) {
     return { status: "blocked", reason: "access-denied" };
   }
-  const identity = await io.identity();
-  const pending = await io.state.pending();
+  const identity = await io.identity(selected.account);
+  const state = io.state ?? (await io.checkpoint(identity));
+  const pending = await state.pending();
   const creating =
     register &&
     !pending &&
-    !selected.account &&
+    !native.accounts?.includes(selected.account) &&
     !native.stale &&
     !native.verified;
   const endpoint =
@@ -351,19 +382,37 @@ export async function accountFlow(input, io) {
   try {
     browser = await io.open(url.href);
     let focused = false,
-      attempted = false;
+      attempted = false,
+      submitted = false;
     for (let i = 0; i < (io.limit ?? 120); i++) {
       await io.unlock();
       const observation = await browser.inspect(url.origin);
+      if (observation.choices?.length) {
+        const pick = chooseAccount(observation.choices, choice);
+        if (pick.status) {
+          return pick;
+        }
+        if (!attempted) {
+          await browser.choose(pick.account);
+          attempted = true;
+        }
+      }
       if (observation.verified) {
-        if (pending || attempted) {
-          await io.state.finish();
+        if (
+          selected.account &&
+          observation.active &&
+          selected.account !== observation.active
+        ) {
+          return { status: "blocked", reason: "account-mismatch" };
+        }
+        if (pending || submitted) {
+          await state.finish();
         }
         return {
           status: "verified",
           via: "browser",
-          registered: pending || attempted,
-          confirmed: pending || attempted,
+          registered: pending || submitted,
+          confirmed: pending || submitted,
         };
       }
       if (observation.denied) {
@@ -373,7 +422,8 @@ export async function accountFlow(input, io) {
         if (!identity.email) {
           return { status: "blocked", reason: "approved-identity-required" };
         }
-        await io.state.begin();
+        await state.begin();
+        submitted = true;
         attempted = true;
         await browser.fill(identity);
       } else if (!attempted && observation.method) {
@@ -391,9 +441,7 @@ export async function accountFlow(input, io) {
     }
     return {
       status: "blocked",
-      reason: (await io.state.pending())
-        ? "activation-pending"
-        : "login-pending",
+      reason: (await state.pending()) ? "activation-pending" : "login-pending",
     };
   } catch {
     return { status: "blocked", reason: "navigation-unavailable" };

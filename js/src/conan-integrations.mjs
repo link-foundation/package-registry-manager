@@ -318,7 +318,6 @@ export async function setupAudit(integration, io, options = {}) {
   const complete = ["clean", "findings", "completed"].includes(current.status);
   const newer = Date.parse(effective.updated) > Date.parse(current.completed);
   if (complete && !newer && effective.scope !== "missing" && !options.replace) {
-    await io.clear();
     return response(current.status, {
       scope: effective.scope,
       evidence: current,
@@ -328,7 +327,7 @@ export async function setupAudit(integration, io, options = {}) {
   let delivered = false;
   if (effective.scope === "missing" || options.replace || staged) {
     if (!staged) {
-      if (options.replace && !options.replacement) {
+      if (options.replace && !options.replacement && !options.recover) {
         return response("replacement-required");
       }
       staged = options.replacement;
@@ -336,7 +335,7 @@ export async function setupAudit(integration, io, options = {}) {
         if (!options.register || integration.provider !== "CONANCENTER") {
           return response("missing-token");
         }
-        if (await io.pending()) {
+        if ((await io.pending()) && !io.resume) {
           return response("activation-pending");
         }
         staged = await io.register();
@@ -344,7 +343,9 @@ export async function setupAudit(integration, io, options = {}) {
       if (!staged) {
         return response("activation-pending");
       }
-      await io.stage(staged);
+      if (options.replacement || !io.resume) {
+        await io.stage(staged);
+      }
     }
     const verdict = await io.verify(staged);
     if (verdict !== "activated") {

@@ -11,7 +11,7 @@ Commands:
   status                          Show live release jobs and registry versions
   status --capabilities           Show the provider and evidence for each step
   setup --onboard                 Check the selected registry account (--register, --account REFERENCE)
-  setup --audit-provider NAME     Verify or provision Conan Audit (--register, --replace-audit)
+  setup --audit-provider NAME     Verify or provision Conan Audit (--register, --recover-audit, --replace-audit)
   setup --publish-conan           Test and publish a recipe (--conan-remote NAME, --configure-conan, --conan-contribution BRANCH)
                                   Provider changes require --registry NAME --execute --yes
   status --ci-health              Include independent default branch checks

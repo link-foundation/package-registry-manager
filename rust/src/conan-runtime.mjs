@@ -1,3 +1,4 @@
+import { setTimeout as pause } from "node:timers/promises";
 import { execFile } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir, homedir } from "node:os";
@@ -148,7 +149,11 @@ export async function executeAudit(input, integration, github, load) {
   }
   const { secret, provider } = integration;
   const identity = await identityFor("conan-audit");
-  const state = await checkpoint(["registration", provider, identity.email]);
+  const state = await checkpoint([
+    input.recover ? "recovery" : "registration",
+    provider,
+    identity.email?.toLowerCase(),
+  ]);
   const key = digest([slug, environment, secret]);
   const pending = await checkpoint(["staging", key]);
   const replacement = process.env[secret];
@@ -158,6 +163,7 @@ export async function executeAudit(input, integration, github, load) {
     evidence: () => auditRun(github, slug, integration),
     effective,
     pending: state.pending,
+    resume: !noBrowser,
     staged: async () => ((await pending.pending()) ? vault("read", key) : null),
     stage: async (value) => {
       // Existing credentials are user-managed and remain available on restart.
@@ -184,7 +190,16 @@ export async function executeAudit(input, integration, github, load) {
       );
     },
     verify: async (value) => {
-      const result = await probe(integration, value);
+      let result = await probe(integration, value);
+      if (value !== replacement && (await state.pending())) {
+        for (const wait of [2000, 5000, 10000]) {
+          if (!["access-denied", "activation-pending"].includes(result)) {
+            break;
+          }
+          await pause(wait);
+          result = await probe(integration, value);
+        }
+      }
       return result === "access-denied" && (await state.pending())
         ? "activation-pending"
         : result;
@@ -231,7 +246,8 @@ export async function executeAudit(input, integration, github, load) {
   try {
     return await setupAudit(integration, io, {
       execute: true,
-      register,
+      register: register || input.recover,
+      recover: input.recover,
       replace,
       replacement,
     });
