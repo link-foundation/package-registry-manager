@@ -39,3 +39,14 @@ fn tag_is_created_after_the_push_retry_loop() {
         "the tag push must name the release tag, not every local tag"
     );
 }
+
+#[test]
+fn verify_the_versioned_archive_before_commit_and_after_a_push_race() {
+    let source = script();
+    let verify = "verify_package(&package_manifest_str);";
+    let commit = source.find(r#"&["commit", "-m", &commit_msg]"#).unwrap();
+    let retry = source.find(r#"&["pull", "--rebase", "origin""#).unwrap();
+    let tag = source.find(r#"&["tag", "-a""#).unwrap();
+    assert!(source[..commit].contains(verify));
+    assert!(source[retry..tag].contains(verify));
+}

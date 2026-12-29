@@ -183,7 +183,7 @@ fn release_workflow_jobs_have_explicit_timeouts() {
         // cargo-install of rust-script dominates a cold run. See issue #150.
         ("script-tests", 20),
         ("coverage", 15),
-        ("build", 10),
+        ("build", 20),
         ("auto-release", 60),
         ("manual-release", 60),
         ("javascript-release", 25),

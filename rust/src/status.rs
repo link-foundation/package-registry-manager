@@ -860,9 +860,10 @@ mod tests {
 
     #[test]
     fn provider_contract_separates_publication_and_readiness() {
-        let contract: Value =
-            serde_json::from_str(include_str!("../../tests/fixtures/status-contract.json"))
-                .unwrap();
+        // This shared test fixture lives outside the distributable crate.
+        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../tests/fixtures/status-contract.json");
+        let contract: Value = serde_json::from_slice(&std::fs::read(fixture).unwrap()).unwrap();
         for registry in Registry::ALL {
             let pkg = Package::new(
                 registry,

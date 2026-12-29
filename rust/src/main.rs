@@ -16,7 +16,9 @@ use package_registry_manager::prerequisites::{probe_environment, BrowserDisplay,
 use package_registry_manager::registry_state::{Endpoints, RegistryClient};
 use package_registry_manager::setup::{execute_plans_with_output, BrowserMode, ExecuteOptions};
 use package_registry_manager::sign_in_import::import_sources;
-use package_registry_manager::{inspect_repository_with, InspectOptions, Registry, SetupPlan};
+use package_registry_manager::{
+    inspect_repository_with, InspectOptions, Inspection, Registry, SetupPlan,
+};
 mod account_choice;
 mod branch_audit;
 mod cli_output;
