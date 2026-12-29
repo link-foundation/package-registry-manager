@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 3,
+  "collectedAt": "2026-12-29T01:20:21.132Z",
+  "issueNumber": 270,
+  "prNumber": "271",
+  "branchName": "issue-270-62063260aa1e",
+  "tool": "codex",
+  "sessionId": "01a2bf59-1f28-7d01-8105-f80846a98188",
+  "rawCommand": "/home/box/.nvm/versions/node/v26.15.1/bin/node /home/box/.bun/install/global/node_modules/@link-assistant/hive-mind/src/cli/solve.mjs https://github.com/link-foundation/package-registry-manager/issues/270 --development-log --deep-analysis --auto-merge --think high --attach-logs --verbose --no-tool-check --disable-report-issue --language en",
+  "developmentLogDirectory": "./dev/log/issues/270/pulls/271",
+  "caseStudyDirectory": "./docs/case-studies/issue-270",
+  "artifacts": {
+    "solveLog": "./dev/log/issues/270/pulls/271/sessions/01a2bf59-1f28-7d01-8105-f80846a98188/solve.log",
+    "solveLogRange": {
+      "startByte": 0,
+      "endByte": 643875
+    },
+    "sessionFiles": [
+      "./dev/log/issues/270/pulls/271/sessions/01a2bf59-1f28-7d01-8105-f80846a98188/codex-01a2bf59-1f28-7d01-8105-f80846a98188.jsonl"
+    ]
+  }
+}
