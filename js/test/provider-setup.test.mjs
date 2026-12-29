@@ -1,0 +1,391 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+import { parse } from "yaml";
+import { REGISTRIES } from "../src/model.mjs";
+import { providerOperation } from "../src/provider-driver.mjs";
+import {
+  providers,
+  accountFlow,
+  capabilities,
+} from "../src/provider-accounts.mjs";
+import { auditResult, baseEnvironment } from "../src/conan-runtime.mjs";
+import { auditVerdict } from "../src/branch-health.mjs";
+import {
+  inventory,
+  effectiveSecret,
+  retryAudit,
+  setupAudit,
+  auditRun,
+} from "../src/conan-integrations.mjs";
+import { destination, publishRecipe } from "../src/conan-remote.mjs";
+
+const root = fileURLToPath(
+  new URL("../../tests/fixtures/conan-consumer", import.meta.url),
+);
+test("every registry declares and exercises the full step contract", async () => {
+  assert.deepEqual(Object.keys(providers), REGISTRIES);
+  for (const registry of REGISTRIES) {
+    const record = capabilities(registry);
+    assert.deepEqual(Object.keys(record.steps), [
+      "discovery",
+      "registration",
+      "verification",
+      "login",
+      "namespace",
+      "permissions",
+      "trusted_publishing",
+      "ci",
+      "release",
+      "publication",
+      "recovery",
+    ]);
+    for (const { status, via } of Object.values(record.steps)) {
+      assert.ok(via);
+      assert.ok(["unknown", "unsupported", "not-applicable"].includes(status));
+    }
+    const result = await accountFlow(
+      { registry, noBrowser: true, register: true },
+      {
+        session: async () => ({
+          accounts: ["one"],
+          active: "one",
+          verified: true,
+        }),
+      },
+    );
+    assert.equal(
+      result.status,
+      record.identity === "tag" ? "not-applicable" : "verified",
+    );
+  }
+  const evidence = capabilities("npm", [
+    {
+      registry: "npm",
+      workflow: "ci.yml",
+      publisher_settings_verified: false,
+      publish_permission: false,
+      state: "published",
+    },
+  ]);
+  assert.equal(evidence.steps.publication.status, "verified");
+  assert.equal(evidence.steps.permissions.status, "blocked");
+  assert.ok(evidence.actions.includes("match-publisher-to-workflow"));
+});
+
+test("multiple identities require masked, resumable selection even for three accounts", async () => {
+  const io = {
+    session: async () => ({
+      accounts: ["one", "two", "three"],
+      active: "two",
+      verified: true,
+    }),
+  };
+  const first = await accountFlow({ registry: "npm" }, io);
+  assert.equal(first.choices.length, 3);
+  assert.doesNotMatch(JSON.stringify(first), /one|two|three/);
+  assert.equal(
+    (
+      await accountFlow(
+        { registry: "npm", choice: first.choices[1].reference },
+        io,
+      )
+    ).status,
+    "verified",
+  );
+});
+
+test("one tab, lock and MFA, uncertain registration, restart, bounded navigation failure", async () => {
+  let pending = false,
+    opens = 0,
+    closed = 0,
+    focus = 0,
+    fills = 0,
+    unlocks = 0,
+    confirm = false;
+  const io = {
+    session: async () => ({}),
+    identity: async () => ({ email: "approved@example.invalid" }),
+    state: {
+      pending: async () => pending,
+      begin: async () => {
+        assert.equal(pending, false);
+        pending = true;
+      },
+      finish: async () => {
+        pending = false;
+      },
+    },
+    open: async (url) => {
+      assert.equal(new URL(url).hostname, "pypi.org");
+      opens++;
+      return {
+        inspect: async () => ({
+          signup: true,
+          challenge: true,
+          verified: confirm,
+        }),
+        fill: async () => fills++,
+        focus: async () => focus++,
+        close: async () => closed++,
+      };
+    },
+    unlock: async () => unlocks++,
+    pause: async () => {},
+    limit: 3,
+  };
+  const options = { registry: "pypi", register: true };
+  assert.equal((await accountFlow(options, io)).reason, "activation-pending");
+  assert.deepEqual([opens, closed, focus, fills, unlocks], [1, 1, 1, 1, 3]);
+  confirm = true;
+  assert.equal((await accountFlow(options, io)).status, "verified");
+  assert.equal(pending, false);
+  assert.deepEqual([opens, closed, fills], [2, 2, 1]);
+  io.session = async () => ({ stale: true });
+  io.open = async (url) => {
+    assert.match(url, /login/);
+    throw Error("private challenge");
+  };
+  assert.equal(
+    (await accountFlow(options, io)).reason,
+    "navigation-unavailable",
+  );
+  assert.equal(
+    (await accountFlow({ ...options, noBrowser: true }, io)).reason,
+    "login-required",
+  );
+});
+
+test("offline Memory inventory is independent of packages and cannot upload", async () => {
+  for (const operation of ["describe", "setup"]) {
+    const output = await providerOperation({
+      operation,
+      registry: "conan",
+      root,
+      packages: [],
+      execute: false,
+    });
+    assert.equal(output.integrations[0].channel, "dependency-only");
+    assert.deepEqual(output.integrations[1].workflows, ["quality.yml"]);
+    assert.equal(output.integrations[1].provider, "CONANCENTER");
+  }
+  assert.equal(
+    (await publishRecipe({ packages: [], execute: true }, {})).reason,
+    "no-recipe",
+  );
+  assert.deepEqual(
+    Object.keys(baseEnvironment()).filter((name) => name.includes("CONAN")),
+    [],
+  );
+});
+
+test("Audit activation resumes after interruption, then delivers and reruns exactly once", async () => {
+  const [, integration] = await inventory(root);
+  let staged,
+    registered = 0,
+    writes = 0,
+    retries = 0,
+    activated = false;
+  const io = {
+    effective: async () => ({ scope: writes ? "repository" : "missing" }),
+    evidence: async () => ({
+      status: retries ? "clean" : "missing-token",
+      job: 1,
+    }),
+    pending: async () => !!registered,
+    register: async () => {
+      registered++;
+      return "once-only-value";
+    },
+    staged: async () => staged,
+    stage: async (value) => {
+      staged = value;
+    },
+    clear: async () => {
+      staged = null;
+    },
+    verify: async () => (activated ? "activated" : "activation-pending"),
+    deliver: async () => writes++,
+    retry: async () => ++retries,
+  };
+  const run = () =>
+    setupAudit(integration, io, { execute: true, register: true });
+  assert.equal((await run()).status, "activation-pending");
+  assert.equal(writes, 0);
+  activated = true;
+  const repaired = await run();
+  assert.doesNotMatch(JSON.stringify(repaired), /once-only/);
+  assert.equal(repaired.status, "verification-pending");
+  assert.equal((await run()).status, "clean");
+  assert.deepEqual([registered, writes, retries], [1, 1, 1]);
+  assert.equal(
+    auditResult({ data: { zlib: { vulnerabilities: { totalCount: 1 } } } }),
+    "findings",
+  );
+  assert.equal(
+    auditResult({ data: { zlib: { vulnerabilities: { totalCount: 0 } } } }),
+    "clean",
+  );
+  assert.equal(
+    auditResult({ data: { zlib: { error: "missing" } } }),
+    "unavailable",
+  );
+  assert.equal(
+    auditVerdict({ name: "Native inventory only" }),
+    "inventory-only",
+  );
+  assert.equal(auditVerdict({}, "429"), "rate-limited");
+  assert.equal(auditVerdict({}, "403"), "access-denied");
+});
+
+test("PR inventory cannot verify main or replay a release or a stale audit", async () => {
+  const [, integration] = await inventory(root);
+  const path = ".github/workflows/quality.yml";
+  const run = {
+    id: 1,
+    head_sha: "tip",
+    head_branch: "main",
+    event: "push",
+    run_attempt: 1,
+    status: "completed",
+    conclusion: "failure",
+    path,
+  };
+  const content = await readFile(`${root}/${path}`, "base64");
+  let requests = 0,
+    posts = 0;
+  const github = {
+    secrets: () => ({ getMetadata: async () => null }),
+    rest: {
+      request: async (url, options) => {
+        requests++;
+        if (options?.method === "POST") {
+          assert.match(url, /jobs\/2\/rerun$/);
+          posts++;
+          return;
+        }
+        if (url.includes("organization-secrets")) {
+          return { secrets: [{ name: integration.secret }] };
+        }
+        if (url.includes("contents")) {
+          return { content };
+        }
+        return { sha: "tip", default_branch: "main" };
+      },
+    },
+    runs: {
+      list: async () => [{ ...run, event: "pull_request", id: 3 }, run],
+      get: async () => run,
+      jobs: async (_, id) => {
+        assert.equal(id, 1);
+        return [
+          { id: 2, name: "Native provider audit", conclusion: "failure" },
+        ];
+      },
+      jobLog: async () => `Native audit unavailable. Set ${integration.secret}`,
+    },
+  };
+  const slug = "owner/repo";
+  assert.equal(
+    (await effectiveSecret(github, slug, integration.secret)).scope,
+    "organization",
+  );
+  const evidence = await auditRun(github, slug, integration);
+  assert.equal(evidence.status, "missing-token");
+  assert.equal(
+    await retryAudit(github, slug, integration, evidence, parse),
+    true,
+  );
+  assert.equal(
+    await retryAudit(
+      github,
+      slug,
+      integration,
+      { ...evidence, tip: "new" },
+      parse,
+    ),
+    false,
+  );
+  assert.equal(
+    await retryAudit(github, slug, integration, evidence, (text) => {
+      const doc = parse(text);
+      doc.jobs.publish = { needs: "native-audit" };
+      return doc;
+    }),
+    false,
+  );
+  assert.equal(posts, 1);
+  assert.ok(requests <= 9);
+});
+
+test("remote selection, read-only and expired logins, binary repair and clean re-install", async () => {
+  const one = {
+    name: "a",
+    url: "https://example.invalid",
+    enabled: true,
+    verify_ssl: true,
+  };
+  assert.equal(
+    destination([one, { ...one, name: "b" }]).reason,
+    "select-remote",
+  );
+  assert.equal(
+    destination([{ ...one, url: "https://center2.conan.io" }]).channel,
+    "conan-center-index",
+  );
+  const ref = "example/1.2",
+    revision = "a".repeat(32),
+    id = "b".repeat(40),
+    prev = "c".repeat(32);
+  const graph = {
+    graph: {
+      nodes: { 1: { ref: `${ref}#${revision}`, package_id: id, prev } },
+    },
+  };
+  const packages = [{ registry: "conan", name: "example", version: "1.2" }];
+  let uploads = 0,
+    installs = 0,
+    permission = "read-only",
+    logged = false;
+  const io = {
+    resolve: async () => one,
+    login: async () =>
+      logged
+        ? { status: "verified" }
+        : { status: "blocked", reason: "login-expired" },
+    create: async () => graph,
+    list: async () => ({
+      a: {
+        [ref]: {
+          revisions: {
+            [revision]: {
+              packages: uploads ? { [id]: { revisions: { [prev]: {} } } } : {},
+            },
+          },
+        },
+      },
+    }),
+    permission: async () => permission,
+    reconcile: async () => ({ status: "configured" }),
+    upload: async (_, target) => {
+      assert.equal(target.pattern, `${ref}#${revision}:${id}#${prev}`);
+      uploads++;
+    },
+    install: async () => {
+      installs++;
+      return graph;
+    },
+  };
+  const run = () => publishRecipe({ execute: true, packages }, io);
+  assert.equal((await run()).reason, "login-expired");
+  logged = true;
+  assert.equal((await run()).reason, "read-only");
+  assert.equal(uploads, 0);
+  permission = "verified";
+  assert.equal((await run()).previous, "missing-binary");
+  assert.equal((await run()).status, "verified");
+  assert.deepEqual([uploads, installs], [1, 2]);
+  io.list = async () => ({ a: { [ref]: { revisions: { different: {} } } } });
+  assert.equal((await run()).reason, "revision-conflict");
+});

@@ -15,6 +15,14 @@ pub async fn run(mut input: Value, online: bool) -> Result<Value> {
     }
     ship!(
         "provider-driver.mjs",
+        "provider-setup.mjs",
+        "provider-accounts.mjs",
+        "provider-browser.mjs",
+        "session-lock.mjs",
+        "cleanup.mjs",
+        "conan-integrations.mjs",
+        "conan-remote.mjs",
+        "conan-runtime.mjs",
         "branch-health.mjs",
         "nuget-proof.mjs",
         "nuget-publish.py"
@@ -49,4 +57,30 @@ pub async fn run(mut input: Value, online: bool) -> Result<Value> {
         "Provider operation unavailable (output withheld)"
     );
     Ok(serde_json::from_slice(&output.stdout)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[tokio::test]
+    async fn offline_consumer_and_capability_contract() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../tests/fixtures/conan-consumer");
+        for operation in ["describe", "setup"] {
+            let result = run(json!({"operation":operation,"registry":"conan","root":root,"packages":[],"capabilities":true}),false).await.unwrap();
+            assert_eq!(result["integrations"][0]["channel"], "dependency-only");
+            assert_eq!(result["integrations"][1]["provider"], "CONANCENTER");
+            if operation == "describe" {
+                let providers: Vec<crate::Registry> = result["provider_capabilities"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|row| serde_json::from_value(row["registry"].clone()).unwrap())
+                    .collect();
+                assert_eq!(providers, crate::Registry::ALL);
+            } else {
+                assert_eq!(result["packages"], 0);
+            }
+        }
+    }
 }

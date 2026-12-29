@@ -170,7 +170,19 @@ test("cached upload and independent audit do not change publication or live poli
 });
 
 test("the Rust package ships the tested provider engine", async () => {
-  for (const module of ["branch-health", "nuget-proof", "provider-driver"]) {
+  for (const module of [
+    "branch-health",
+    "nuget-proof",
+    "provider-driver",
+    "provider-setup",
+    "provider-accounts",
+    "provider-browser",
+    "conan-integrations",
+    "conan-runtime",
+    "conan-remote",
+    "session-lock",
+    "cleanup",
+  ]) {
     const source = async (dir) =>
       (
         await readFile(

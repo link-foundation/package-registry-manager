@@ -1,0 +1,13 @@
+name: Repository checks
+on: [push, pull_request]
+jobs:
+  native-audit:
+    name: ${{ github.event_name == 'pull_request' && 'Native inventory only' || 'Native provider audit' }}
+    runs-on: ubuntu-latest
+    steps:
+      - run: test -s cpp/conan.lock
+      - name: Audit all build and runtime references
+        if: github.event_name == 'push'
+        env:
+          CONAN_AUDIT_PROVIDER_TOKEN_CONANCENTER: ${{ secrets.CONAN_AUDIT_PROVIDER_TOKEN_CONANCENTER }}
+        run: sh scripts/audit.sh

@@ -37,7 +37,10 @@ pub struct Options {
     /// Show independent default branch jobs and their revisions.
     #[arg(long)]
     ci_health: bool,
-    /// Check targeted NuGet logs, release ancestry and public downloads.
+    /// Show the provider and evidence for each setup step.
+    #[arg(long)]
+    capabilities: bool,
+    /// Check targeted `NuGet` logs, release ancestry and public downloads.
     #[arg(long)]
     verify_release: bool,
     #[arg(long)]
@@ -545,6 +548,22 @@ impl Options {
             .await;
         }
         summarize(&mut report, &packages, false);
+        if self.capabilities
+            || self.registry.contains(&Registry::Conan)
+            || self.ci_health
+            || self.registry.is_empty()
+                && std::path::Path::new(&inspection.repository.root)
+                    .join(".github")
+                    .is_dir()
+        {
+            let input = json!({"operation":"describe","root":std::path::absolute(&inspection.repository.root)?,"registries":self.registry,"packages":packages,"capabilities":self.capabilities});
+            let result = package_registry_manager::provider_driver::run(input, false).await;
+            if self.capabilities || self.registry.contains(&Registry::Conan) || result.is_ok() {
+                for (key, value) in result?.as_object().into_iter().flatten() {
+                    report[key] = value.clone();
+                }
+            }
+        }
         if let Some(name) =
             slug.filter(|_| !args.offline && (self.ci_health || self.verify_release))
         {
@@ -864,6 +883,11 @@ pub fn summarize(report: &mut Value, packages: &[Value], errors: bool) {
 
 fn render(report: &Value) -> Result<()> {
     write_stdout(&format!("Repository {}\n", report["repository"]["root"]))?;
+    for key in ["provider_capabilities", "integrations"] {
+        for item in report[key].as_array().into_iter().flatten() {
+            write_stdout(&format!("{item}\n"))?;
+        }
+    }
     if let Some(health) = report.get("ci_health") {
         write_stdout(&format!("Branch CI {health}\n"))?;
     }

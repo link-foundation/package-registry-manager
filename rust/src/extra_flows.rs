@@ -190,7 +190,7 @@ pub fn cpp_flow(package: &Package) -> Vec<SetupStep> {
             "Resolve distribution provider and CI configuration",
             StepKind::Manual,
             if package.registry == Registry::Conan {
-                "Read CONAN_REMOTE_URL and credential health for CONAN_LOGIN_USERNAME/CONAN_PASSWORD through gh-manager at effective repository/environment scope. Choose an explicit remote, validate conan create and consumer tests in reviewed CI, and retain existing credentials. A local recipe establishes neither public presence nor permissions."
+                "Read CONAN_REMOTE_URL and credential health for CONAN_LOGIN_USERNAME/CONAN_PASSWORD through gh-manager at effective repository/environment scope. Use setup --registry conan --publish-conan to check permissions, create and test, upload missing binaries and verify a clean install. Use --audit-provider separately for dependency audits. A local recipe establishes neither public presence nor permissions."
             } else {
                 "Review the CMake install/export, package config and CPack release workflow or vcpkg registry repository, baseline, port and version database. Validate installation and consumer tests in CI. Provider lookup/setup is unsupported until a destination is explicitly configured; publication remains unverified."
             },

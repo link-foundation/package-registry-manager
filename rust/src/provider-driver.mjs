@@ -2,12 +2,13 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { readFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { branchEvidence } from "./branch-health.mjs";
 import { releaseChain } from "./nuget-proof.mjs";
 
-async function client(version) {
+async function client(version, dependency) {
   for (const dir of process.env.PATH.split(path.delimiter)) {
     const root = path.resolve(dir, "../@link-foundation/gh-manager");
     try {
@@ -15,7 +16,12 @@ async function client(version) {
         await readFile(path.join(root, "package.json"), "utf8"),
       );
       if (pkg.version === version) {
-        return import(pathToFileURL(path.join(root, "src/index.js")).href);
+        const file = path.join(root, "src/index.js");
+        return import(
+          pathToFileURL(
+            dependency ? createRequire(file).resolve(dependency) : file,
+          ).href
+        );
       }
     } catch {
       /* Skip unrelated PATH entries. */
@@ -62,6 +68,25 @@ async function verifyPublic(pkg, version) {
 }
 
 export async function providerOperation(input, github) {
+  if (["describe", "setup"].includes(input.operation)) {
+    const { describe, providerSetup } = await import("./provider-setup.mjs");
+    if (input.operation === "describe") {
+      return describe(input);
+    }
+    try {
+      return await providerSetup(
+        input,
+        () =>
+          github ??
+          (input.client
+            ? services(input.client)
+            : import("./github.mjs").then((m) => m.githubServices())),
+        (name) => (input.client ? client(input.client, name) : import(name)),
+      );
+    } catch {
+      return { ok: false, reason: "provider-unavailable" };
+    }
+  }
   if (input.operation === "chain") {
     const api = github ?? (await services(input.client));
     return releaseChain({ ...input, read: (path) => api.rest.request(path) });

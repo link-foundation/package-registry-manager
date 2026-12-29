@@ -89,6 +89,12 @@ export function renderStatusText(report, options = {}) {
   const lines = [];
   const repository = report.repository;
   lines.push(`Repository: ${repository.name ?? repository.root}`);
+  for (const item of [
+    ...(report.provider_capabilities ?? []),
+    ...(report.integrations ?? []),
+  ]) {
+    lines.push(JSON.stringify(item));
+  }
   if (report.ci_health) {
     lines.push(`Branch CI ${JSON.stringify(report.ci_health)}`);
   }
@@ -166,7 +172,7 @@ export function renderStatusText(report, options = {}) {
     }
   }
   lines.push("Packages:");
-  if (!report.packages.length) {
+  if (!report.packages.length && !report.integrations?.length) {
     lines.push("  no matching packages");
   }
   for (const packageInfo of report.packages) {

@@ -1,3 +1,5 @@
+import { providerOperation } from "./provider-driver.mjs";
+import { repositorySlug } from "./repository-identity.mjs";
 import { githubClientVersion } from "./github.mjs";
 import { auditRepository } from "./repository-audit.mjs";
 import { publisherSession } from "./publisher-session.mjs";
@@ -58,6 +60,16 @@ export async function main(args = process.argv.slice(2)) {
       "interval-ms": { type: "string" },
       "timeout-ms": { type: "string" },
       "require-ready": { type: "boolean", default: false },
+      capabilities: { type: "boolean" },
+      onboard: { type: "boolean" },
+      register: { type: "boolean" },
+      account: { type: "string" },
+      "audit-provider": { type: "string" },
+      "replace-audit": { type: "boolean" },
+      "publish-conan": { type: "boolean" },
+      "configure-conan": { type: "boolean" },
+      "conan-remote": { type: "string" },
+      "conan-contribution": { type: "string" },
       "ci-health": { type: "boolean" },
       "require-published": { type: "boolean", default: false },
       "no-release": { type: "boolean", default: false },
@@ -225,6 +237,46 @@ async function runCommand(values, command, browserOptions, probeOptions) {
     throw new Error("Repeat --repository with setup --all and no --ref");
   }
   const registries = (values.registry ?? []).map(parseRegistry);
+  const modes = [
+    values.onboard,
+    values["audit-provider"],
+    values["publish-conan"],
+  ].filter((x) => x !== undefined);
+  const special = modes.length > 0;
+  if (
+    special &&
+    (command !== "setup" ||
+      modes.length !== 1 ||
+      registries.length !== 1 ||
+      (!values.onboard && registries[0] !== "conan") ||
+      values.all ||
+      values.user ||
+      values.org ||
+      values.migrate ||
+      values.ref ||
+      values["rotate-token"] ||
+      values["verify-release"] ||
+      values["publisher-only"] ||
+      (values["dry-run"] && values.execute) ||
+      (values.execute && (values.offline || !values.yes)) ||
+      (!values.execute && values.yes))
+  ) {
+    throw new Error(
+      "Select one provider operation on a single checkout. Execution requires online --execute --yes",
+    );
+  }
+  if (
+    ((values.register || values.account) && !special) ||
+    (values["replace-audit"] && !values["audit-provider"]) ||
+    (values["audit-provider"] !== undefined &&
+      !/^[a-z0-9_]+$/i.test(values["audit-provider"])) ||
+    (!values["publish-conan"] &&
+      (values["configure-conan"] ||
+        values["conan-remote"] ||
+        values["conan-contribution"]))
+  ) {
+    throw new Error("Missing or invalid provider operation");
+  }
   const rotateToken = values["rotate-token"];
   if (
     values.migrate &&
@@ -268,6 +320,7 @@ async function runCommand(values, command, browserOptions, probeOptions) {
       "interval-ms",
       "timeout-ms",
       "ci-health",
+      "capabilities",
       "require-published",
       "require-ready",
       "no-release",
@@ -390,6 +443,44 @@ async function runCommand(values, command, browserOptions, probeOptions) {
         includeSkipped: values.verbose,
       })
     : await inspectRepository(repository, { includeSkipped: values.verbose });
+  if (
+    special ||
+    (command === "setup" &&
+      registries.join() === "conan" &&
+      !values.all &&
+      !values.package &&
+      !discovered.packages.some((p) => p.registry === "conan" && p.publishable))
+  ) {
+    const result = await providerOperation({
+      operation: "setup",
+      root: path.resolve(discovered.repository.root),
+      slug: repositorySlug(discovered.repository),
+      packages: selectedPackages(discovered, registries, values.package),
+      registry: registries[0],
+      onboarding: values.onboard,
+      register: values.register,
+      choice: values.account,
+      auditProvider: values["audit-provider"],
+      replace: values["replace-audit"],
+      publish: values["publish-conan"],
+      configure: values["configure-conan"],
+      remote: values["conan-remote"],
+      contribution: values["conan-contribution"],
+      execute: values.execute && special,
+      noBrowser: values["no-browser"],
+      channel: values["browser-channel"],
+      environment: values.environment,
+    });
+    if (!special && values.execute) {
+      result.ok = false;
+      result.reason = "select-audit-provider";
+    }
+    process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+    if (!result.ok) {
+      process.exitCode = 1;
+    }
+    return;
+  }
   const probeSelection =
     command === "status"
       ? selectedInspection(discovered, { registries, package: values.package })
@@ -416,6 +507,8 @@ async function runCommand(values, command, browserOptions, probeOptions) {
   if (command === "status") {
     const report = await workflowReport(inspection, {
       ...probeOptions,
+      registries,
+      capabilities: values.capabilities,
       workflow: await workflowOverride(repository, values.workflow),
       runId,
       wait: values.wait,

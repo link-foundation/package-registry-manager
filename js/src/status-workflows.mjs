@@ -108,6 +108,23 @@ export async function workflowReport(inspection, options) {
         .map((r) => r.run.id),
     });
   }
+  if (
+    options.capabilities ||
+    options.registries?.includes("conan") ||
+    options.ciHealth ||
+    options.registries?.length === 0
+  ) {
+    Object.assign(
+      report,
+      await providerOperation({
+        operation: "describe",
+        root: inspection.repository.root,
+        registries: options.registries,
+        capabilities: options.capabilities,
+        packages: report.packages,
+      }),
+    );
+  }
   if (slug && !options.offline && (options.ciHealth || options.verifyRelease)) {
     try {
       return await providerOperation(
