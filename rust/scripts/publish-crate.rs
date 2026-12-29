@@ -102,6 +102,7 @@ enum FailureKind {
     AlreadyExists,
     AuthFailed,
     RateLimited,
+    Verification,
     Unknown,
 }
 
@@ -111,7 +112,7 @@ impl FailureKind {
             FailureKind::AlreadyExists => "already_exists",
             FailureKind::AuthFailed => "auth_failed",
             FailureKind::RateLimited => "rate_limited",
-            FailureKind::Unknown => "failed",
+            FailureKind::Verification | FailureKind::Unknown => "failed",
         }
     }
 
@@ -135,7 +136,11 @@ impl FailureKind {
 /// 429 body never contains the auth-token markers, while the rate-limit markers
 /// are unambiguous.
 fn classify_failure(combined: &str) -> FailureKind {
-    if combined.contains("already uploaded") || combined.contains("already exists") {
+    // A compiler excerpt can contain registry-related text. Never defer a
+    // broken archive just because the source mentions a rate limit.
+    if combined.contains("failed to verify package tarball") {
+        FailureKind::Verification
+    } else if combined.contains("already uploaded") || combined.contains("already exists") {
         FailureKind::AlreadyExists
     } else if combined.contains("429 Too Many Requests")
         || combined.contains("Too Many Requests")
@@ -235,7 +240,11 @@ fn main() {
     // never on argv.
     let mut cmd = Command::new("cargo");
     cmd.env("CARGO_TERM_COLOR", "never");
-    cmd.arg("publish").arg("--allow-dirty").arg("-p").arg(&name);
+    cmd.arg("publish")
+        .arg("--locked")
+        .arg("--allow-dirty")
+        .arg("-p")
+        .arg(&name);
 
     // For multi-language repos, change to the rust directory
     if needs_cd(&rust_root) {
@@ -256,7 +265,12 @@ fn main() {
     } else {
         let stderr = String::from_utf8_lossy(&output.stderr);
         let stdout = String::from_utf8_lossy(&output.stdout);
-        let combined = format!("{}\n{}", stdout, stderr);
+        let diagnostics = stderr
+            .lines()
+            .map(|line| rust_paths::package_diagnostic(&name, line))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let combined = format!("{}\n{}", stdout, diagnostics);
 
         let kind = classify_failure(&combined);
         match kind {
@@ -319,9 +333,12 @@ fn main() {
                 eprintln!("See: https://crates.io/docs/trusted-publishing");
                 eprintln!();
             }
+            FailureKind::Verification => {
+                eprintln!("Cargo could not compile the packaged crate. Check Cargo.toml includes and run cargo package --locked.");
+                eprintln!("{}", combined.trim());
+            }
             FailureKind::Unknown => {
-                eprintln!("Failed to publish for unknown reason");
-                eprintln!("{}", combined);
+                eprintln!("cargo publish failed:\n{}", combined.trim());
             }
         }
 
@@ -395,6 +412,18 @@ this token does not have the required permissions to perform this action
             BOOTSTRAP_COMMAND,
             "package-registry-manager setup --registry crates-io --execute"
         );
+    }
+
+    #[test]
+    fn archive_verification_is_a_hard_failure_even_with_registry_text() {
+        let body = "error: couldn't read `src/setup/../provider-outcome.js`\n\
+                    error: failed to verify package tarball";
+        for message in [body.to_string(), format!("429 Too Many Requests\n{body}")] {
+            let failure = classify_failure(&message);
+            assert_eq!(failure, FailureKind::Verification);
+            assert_eq!(failure.output_value(), "failed");
+            assert!(!failure.is_deferred());
+        }
     }
 
     #[test]

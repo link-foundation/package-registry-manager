@@ -102,6 +102,26 @@ fn exec(command: &str, args: &[&str]) -> Result<String, String> {
     }
 }
 
+// The build job tested the triggering revision. Version writes and rebases
+// can change the upload, so verify the actual release tree before pushing.
+#[cfg(not(test))]
+fn verify_package(manifest: &str) {
+    if let Err(error) = exec(
+        "cargo",
+        &[
+            "package",
+            "--manifest-path",
+            manifest,
+            "--locked",
+            "--allow-dirty",
+        ],
+    ) {
+        eprintln!("::error::Release package verification failed before push");
+        eprintln!("{error}");
+        exit(1);
+    }
+}
+
 fn exec_check(command: &str, args: &[&str]) -> bool {
     Command::new(command)
         .args(args)
@@ -760,6 +780,8 @@ fn main() {
         return;
     }
 
+    verify_package(&package_manifest_str);
+
     // Commit changes
     let label_suffix = release_label
         .as_ref()
@@ -815,6 +837,7 @@ fn main() {
                             let _ = exec("git", &["rebase", "--abort"]);
                             exit(1);
                         }
+                        verify_package(&package_manifest_str);
                     } else {
                         eprintln!(
                             "Error pushing after {} attempts: {}",

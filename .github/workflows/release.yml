@@ -430,6 +430,9 @@ jobs:
       - name: Install rust-script
         run: ./rust/scripts/install-rust-script.sh
 
+      - name: Check crate source coverage
+        run: python3 scripts/check_package_contents.py rust
+
       - name: Check committed Cargo.lock for binary crates
         run: rust-script rust/scripts/check-cargo-lock.rs
 
@@ -670,7 +673,7 @@ jobs:
 
       - name: Verify JavaScript package contents
         if: matrix.os == 'ubuntu-24.04' && matrix.node == '^26.14.0'
-        run: npm run pack:check --prefix js
+        run: python3 scripts/check_package_contents.py js
 
   # === BROWSER PARITY SMOKE TEST ===
   # Launches the automated profile in installed Google Chrome, exactly as
@@ -887,7 +890,8 @@ jobs:
   build:
     name: Build Package
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    # Budget for both the optimized checkout and a cold Cargo archive build.
+    timeout-minutes: 20
     concurrency:
       group: ${{ github.workflow }}-${{ (github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.ref) || (github.event_name == 'push' && github.sha) || github.run_id }}-build
       cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' }}
@@ -920,13 +924,16 @@ jobs:
             ${{ runner.os }}-cargo-build-
 
       - name: Build release
-        run: cargo build --manifest-path rust/Cargo.toml --release --verbose
+        run: cargo build --manifest-path rust/Cargo.toml --locked --release --verbose
 
-      - name: Check package
-        run: cargo package --manifest-path rust/Cargo.toml --list --allow-dirty
-
-      - name: Check crate package size
-        run: rust-script rust/scripts/check-crate-size.rs
+      # A checkout build cannot catch missing include_str! assets.
+      - name: Check crate package size and compile the unpacked archive
+        env:
+          CARGO_PROFILE_DEV_DEBUG: '0'
+          CARGO_INCREMENTAL: '0'
+        run: |
+          rust-script rust/scripts/check-crate-size.rs --verify
+          python3 scripts/check_package_contents.py rust --archive
 
   # === AUTO RELEASE ===
   # Automatic release on push to main using changelog fragments
@@ -1013,7 +1020,7 @@ jobs:
 
       - name: Build release
         if: steps.check.outputs.should_release == 'true'
-        run: cargo build --manifest-path rust/Cargo.toml --release
+        run: cargo build --manifest-path rust/Cargo.toml --locked --release
 
       - name: Check crate package size
         if: steps.check.outputs.should_release == 'true' && steps.check.outputs.crate_published != 'true'
@@ -1218,7 +1225,7 @@ jobs:
 
       - name: Build release
         if: steps.version.outputs.version_committed == 'true' || steps.version.outputs.already_released == 'true'
-        run: cargo build --manifest-path rust/Cargo.toml --release
+        run: cargo build --manifest-path rust/Cargo.toml --locked --release
 
       - name: Check crate package size
         if: steps.version.outputs.version_committed == 'true' || steps.version.outputs.already_released == 'true'
@@ -1388,6 +1395,9 @@ jobs:
       - name: Install locked JavaScript dependencies
         run: npm ci --engine-strict --ignore-scripts --prefix js
 
+      - name: Check release tarball before upload
+        run: python3 scripts/check_package_contents.py js
+
       - name: Publish and verify npm package
         id: publish
         env:
@@ -1519,11 +1529,8 @@ jobs:
             --tag "${DOCKERHUB_IMAGE}:${RELEASE_VERSION}" \
             "${digests[@]}"
 
-      - name: Verify manifest platforms
-        run: |
-          manifest="$(docker buildx imagetools inspect "${DOCKERHUB_IMAGE}:${RELEASE_VERSION}")"
-          grep -F 'linux/amd64' <<< "$manifest"
-          grep -F 'linux/arm64' <<< "$manifest"
+      - name: Verify linux/amd64 and linux/arm64 on both manifest tags
+        run: bash scripts/verify-manifest.sh
 
   # === MANUAL CHANGELOG PR ===
   changelog-pr:

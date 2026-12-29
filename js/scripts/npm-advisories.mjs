@@ -2,7 +2,21 @@ const severities = new Set(["info", "low", "moderate", "high", "critical"]);
 
 // npm also lists packages affected indirectly, with strings in via that
 // refer to other entries. Require every chain to reach a real advisory.
-export function collectAdvisories(vulnerabilities, failed = false) {
+export function collectAdvisories(
+  vulnerabilities,
+  failed = false,
+  counts = {},
+) {
+  if (
+    !counts ||
+    typeof counts !== "object" ||
+    Array.isArray(counts) ||
+    Object.values(counts).some(
+      (count) => !Number.isSafeInteger(count) || count < 0,
+    )
+  ) {
+    throw new Error("npm audit returned invalid vulnerability counts");
+  }
   const advisories = new Map();
   const visited = new Set();
   function visit(pkg) {
@@ -38,7 +52,10 @@ export function collectAdvisories(vulnerabilities, failed = false) {
   for (const pkg of Object.keys(vulnerabilities)) {
     visit(pkg);
   }
-  if (failed && advisories.size === 0) {
+  if (
+    (failed || Object.values(counts).some(Boolean)) &&
+    advisories.size === 0
+  ) {
     throw new Error("npm audit failed without advisory evidence");
   }
   return advisories;

@@ -1,4 +1,5 @@
 """Small offline checks for the release workflow and its shell helpers."""
+import json
 from pathlib import Path
 import subprocess
 import tempfile
@@ -16,7 +17,7 @@ class ReleaseChecks(unittest.TestCase):
             binary.chmod(0o755)
             return subprocess.run(
                 ["bash", script], cwd=ROOT, timeout=10, text=True, capture_output=True,
-                env=dict(PATH=f"{directory}:/usr/bin:/bin", **env),
+                env=dict(PATH=f"{directory}:/usr/local/bin:/usr/bin:/bin", **env),
             )
 
     def resolve(self, **env):
@@ -75,6 +76,37 @@ esac
         self.assertIn("node: ['^26.14.0']", release)
         self.assertIn("os: ubuntu-24.04, node: '26.14.0'", release)
         self.assertIn("github.event.pull_request.draft", release)
+
+    def test_both_docker_tags_require_distinct_platform_images(self):
+        def image(arch, digest):
+            return {"mediaType": "application/vnd.oci.image.manifest.v1+json",
+                    "digest": "sha256:" + digest * 64,
+                    "platform": {"os": "linux", "architecture": arch}}
+
+        def manifest(*images):
+            return json.dumps({"schemaVersion": 2, "manifests": images})
+
+        amd, arm = image("amd64", "a"), image("arm64", "b")
+        good = manifest(amd, arm)
+        mock = """
+case "$*" in
+  "buildx imagetools inspect --raw demo:1.0") echo "$VERSION" ;;
+  "buildx imagetools inspect --raw demo:latest") echo "$LATEST" ;;
+  *) exit 2 ;;
+esac
+"""
+        def verify(version, latest):
+            return self.invoke("scripts/verify-manifest.sh", "docker", mock,
+                               DOCKERHUB_IMAGE="demo", RELEASE_VERSION="1.0",
+                               VERSION=version, LATEST=latest)
+
+        result = verify(good, good)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        attestation = {"vnd.docker.reference.type": "attestation-manifest"}
+        for bad in (manifest(amd), manifest(amd, image("arm64", "a")),
+                    manifest(amd, {**arm, "annotations": attestation})):
+            self.assertNotEqual(verify(good, bad).returncode, 0)
+            self.assertNotEqual(verify(bad, good).returncode, 0)
 
     def test_clippy_includes_manifest_warnings(self):
         for command, expected in [('echo clean', 0), ('echo warning: unused manifest key >&2', 1),

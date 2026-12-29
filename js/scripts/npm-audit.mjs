@@ -59,7 +59,11 @@ if (
   throw new Error("npm audit returned an invalid vulnerability report");
 }
 const { vulnerabilities } = parsed;
-const advisories = collectAdvisories(vulnerabilities, failed);
+const advisories = collectAdvisories(
+  vulnerabilities,
+  failed,
+  parsed.metadata?.vulnerabilities,
+);
 
 const unhandled = [...advisories].filter(([id]) => !ignored.has(id));
 for (const [id, description] of advisories) {
