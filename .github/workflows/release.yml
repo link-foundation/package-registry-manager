@@ -430,6 +430,9 @@ jobs:
       - name: Install rust-script
         run: ./rust/scripts/install-rust-script.sh
 
+      - name: Check crate source coverage
+        run: python3 scripts/check_package_contents.py rust
+
       - name: Check committed Cargo.lock for binary crates
         run: rust-script rust/scripts/check-cargo-lock.rs
 
@@ -670,7 +673,7 @@ jobs:
 
       - name: Verify JavaScript package contents
         if: matrix.os == 'ubuntu-24.04' && matrix.node == '^26.14.0'
-        run: npm run pack:check --prefix js
+        run: python3 scripts/check_package_contents.py js
 
   # === BROWSER PARITY SMOKE TEST ===
   # Launches the automated profile in installed Google Chrome, exactly as
@@ -922,11 +925,9 @@ jobs:
       - name: Build release
         run: cargo build --manifest-path rust/Cargo.toml --release --verbose
 
-      - name: Check package
-        run: cargo package --manifest-path rust/Cargo.toml --list --allow-dirty
-
-      - name: Check crate package size
-        run: rust-script rust/scripts/check-crate-size.rs
+      # A checkout build cannot catch missing include_str! assets.
+      - name: Check crate package size and compile the unpacked archive
+        run: rust-script rust/scripts/check-crate-size.rs --verify
 
   # === AUTO RELEASE ===
   # Automatic release on push to main using changelog fragments
@@ -1387,6 +1388,9 @@ jobs:
 
       - name: Install locked JavaScript dependencies
         run: npm ci --engine-strict --ignore-scripts --prefix js
+
+      - name: Check release tarball before upload
+        run: python3 scripts/check_package_contents.py js
 
       - name: Publish and verify npm package
         id: publish

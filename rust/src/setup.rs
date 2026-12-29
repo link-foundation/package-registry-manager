@@ -10,11 +10,10 @@ use crate::flows::CLEANUP_CONDITIONS;
 use crate::model::Registry;
 use crate::model::{CommandSpec, SetupPlan, SetupStep, StepKind};
 use crate::npm_package::{
-    lists_trusted_publisher, rejected_for, report_pack_warnings, trust_created, verify_bins,
+    lists_trusted_publisher, rejected_for, report_pack_warnings, trust_created,
 };
 use crate::pages::{pages_change_warning, report_pages, PagesState, PAGES_CHANGES};
 use crate::plan::package_directory;
-use crate::prerequisites::two_factor_mode;
 use crate::registry_state::{Endpoints, RegistryClient};
 use crate::tokens::{
     cargo_home, read_cargo_token, report_token_secrets, TokenState, CRATES_TOKENS_URL,
@@ -29,6 +28,7 @@ mod bootstrap_session;
 mod browser_session;
 mod central_namespace;
 mod central_packagist_session;
+mod checks;
 mod container_session;
 mod crate_validation;
 mod crates_session;
@@ -414,62 +414,6 @@ impl<'a> Session<'a> {
         }
     }
 
-    async fn check_registry(&mut self) -> Result<()> {
-        let state = self.client.probe_package(&self.plan.package).await;
-        if state
-            .audit
-            .get("version_state")
-            .is_some_and(|s| s == "processing")
-        {
-            bail!("npm is processing this version. Do not publish again.");
-        }
-        let Some(exists) = state.exists else {
-            bail!(
-                "could not determine whether {} exists on {}",
-                self.plan.package.name,
-                self.plan.registry
-            );
-        };
-        if let Some(owners) = state.audit.get("registry_owners").and_then(Value::as_array) {
-            self.values.insert(
-                "npm_owners".into(),
-                owners
-                    .iter()
-                    .filter_map(Value::as_str)
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-            );
-        }
-        self.toggle("package-missing", !exists);
-        if state.trusted == Some(true) && self.plan.mode != Some(crate::model::PlanMode::Repair) {
-            self.conditions.remove("trust-missing");
-        }
-        if let Some(version) = state.version {
-            self.values.insert("previous_version".to_owned(), version);
-        }
-        if !exists
-            && !self
-                .plan
-                .steps
-                .iter()
-                .any(|step| step.when.as_deref() == Some("package-missing"))
-        {
-            bail!(
-                "{} is missing from the registry; re-run plan to get the bootstrap steps",
-                self.plan.package.name
-            );
-        }
-        println!(
-            "{}",
-            if exists {
-                "  The package exists; attaching trusted publishing."
-            } else {
-                "  The package is not published yet; bootstrapping it."
-            }
-        );
-        Ok(())
-    }
-
     async fn check(&mut self, step: &SetupStep) -> Result<()> {
         if step.id == "inspect-release-run" {
             return self.inspect_release_run().await;
@@ -607,58 +551,6 @@ impl<'a> Session<'a> {
             }
         }
         Ok(())
-    }
-
-    fn check_two_factor(&mut self, step: &SetupStep, result: &CommandOutput) -> Result<()> {
-        let mode = if result.code == 0 {
-            two_factor_mode(&result.stdout).ok()
-        } else {
-            None
-        };
-        let Some(mode) = mode else {
-            if step.id == "verify-2fa" {
-                bail!("could not read the npm profile to verify 2FA");
-            }
-            eprintln!(
-                "warning: could not read the npm profile; npm trust requires two-factor authentication"
-            );
-            return Ok(());
-        };
-        if let Some(mode) = mode {
-            println!("  Two-factor authentication is on ({mode}).");
-            self.conditions.remove("tfa-disabled");
-            return Ok(());
-        }
-        if step.id == "verify-2fa" {
-            bail!(
-                "two-factor authentication is still off; npm trust requires it, so nothing was published"
-            );
-        }
-        println!(
-            "  Two-factor authentication is off; npm trust requires it, so turn it on before anything is published."
-        );
-        self.conditions.insert("tfa-disabled");
-        Ok(())
-    }
-
-    async fn verify_bins(&self) -> Result<()> {
-        let pack = self
-            .plan
-            .steps
-            .iter()
-            .find(|step| step.id == "pack")
-            .context("the plan has no pack step")?;
-        let destination = self
-            .values
-            .get("pack_destination")
-            .context("the tarball was not packed")?;
-        verify_bins(
-            &self.cwd(pack),
-            &Path::new(destination).join("install"),
-            &self.plan.package.name,
-            self.options.verbose,
-        )
-        .await
     }
 
     /// Delete each leftover token secret, with one confirmation each.

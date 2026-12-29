@@ -307,17 +307,11 @@ rust-script rust/scripts/check-crate-size.rs
 ```
 
 #### 2. Narrow `include` allowlist
-`Cargo.toml` declares an `include` list so only the crate sources and a few
-documentation files ship in the release archive:
-```toml
-include = [
-    "src/**/*.rs",
-    "examples/**/*.rs",
-    "README.md",
-    "LICENSE",
-    "CHANGELOG.md",
-]
-```
+Keep runtime files in each package’s `src/` directory. Add new file types to
+`rust/Cargo.toml` when embedding assets with `include_str!` or `include_bytes!`.
+CI compares each package’s file list with tracked sources and runs
+`cargo package --locked` to compile the unpacked Rust archive. A successful
+checkout build or size check alone cannot establish that the archive builds.
 
 ### Solution When the Guard Fails
 1. Inspect what is being packaged:
@@ -585,6 +579,8 @@ Before pushing, verify your package builds and passes checks:
 cargo fmt --manifest-path rust/Cargo.toml --all -- --check
 cargo clippy --manifest-path rust/Cargo.toml --all-targets --all-features
 cargo test --manifest-path rust/Cargo.toml --all-features
-cargo package --manifest-path rust/Cargo.toml --list
+python3 scripts/check_package_contents.py rust
+python3 scripts/check_package_contents.py js
+cargo package --manifest-path rust/Cargo.toml --locked
 rust-script rust/scripts/check-crate-size.rs
 ```

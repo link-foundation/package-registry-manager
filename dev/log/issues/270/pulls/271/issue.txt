@@ -1,0 +1,70 @@
+title:	Check for all false positives, false negatives, warnings and errors in CI/CD and fix them all
+state:	OPEN
+author:	konard (Konstantin Diachenko)
+labels:	bug
+comments:	0
+assignees:	
+projects:	
+milestone:	
+issue-type:	Bug
+parent:	
+sub-issues:	
+sub-issues-completed:	
+blocked-by:	
+blocking:	
+number:	270
+--
+### Recent CI/CD runs on `main`
+
+| Workflow | Status | Conclusion | Commit | Run |
+| --- | --- | --- | --- | --- |
+| Runner recovery | completed | success | `766bcfd` | [run](https://github.com/link-foundation/package-registry-manager/actions/runs/52401899251) |
+| Desktop Release | completed | success | `766bcfd` | [run](https://github.com/link-foundation/package-registry-manager/actions/runs/52401871215) |
+| Upstream Dependencies | completed | success | `1093443` | [run](https://github.com/link-foundation/package-registry-manager/actions/runs/52396578555) |
+| Broken Link Checker | completed | success | `1093443` | [run](https://github.com/link-foundation/package-registry-manager/actions/runs/52396578552) |
+| CI/CD Pipeline | completed | failure | `1093443` | [run](https://github.com/link-foundation/package-registry-manager/actions/runs/52396578631) |
+| Security | completed | success | `1093443` | [run](https://github.com/link-foundation/package-registry-manager/actions/runs/52396578489) |
+| npm_and_yarn in /js, /tests/fixtures/** - Update #1830478954 | completed | success | `a5c68eb` | [run](https://github.com/link-foundation/package-registry-manager/actions/runs/52306277247) |
+| Workflows | completed | success | `2e14560` | [run](https://github.com/link-foundation/package-registry-manager/actions/runs/52132395462) |
+
+Use all the best practices from CI/CD templates (check full file tree to compare for all GitHub workflow and CI/CD scripts file), if the same issue is found in template report issue also in templates:
+
+- https://github.com/link-foundation/rust-ai-driven-development-pipeline-template
+- https://github.com/link-foundation/js-ai-driven-development-pipeline-template
+- https://github.com/link-foundation/python-ai-driven-development-pipeline-template
+
+We should compare all files, so we don't have more CI/CD errors in the future and reuse all the best practices from these templates.
+
+Follow the CI/CD best practices collected in [https://github.com/link-assistant/hive-mind/blob/main/docs/CI-CD-BEST-PRACTICES.md](https://github.com/link-assistant/hive-mind/blob/main/docs/CI-CD-BEST-PRACTICES.md).
+
+Please plan and execute everything in this single pull request, you have unlimited time and context, as context auto-compacts and you can continue indefinitely, until it is each and every requirement fully addressed, and everything is totally done.
+
+---
+
+<details>
+<summary>Context collected by <code>/fix --ci-cd</code></summary>
+
+- **Repository:** [link-foundation/package-registry-manager](https://github.com/link-foundation/package-registry-manager)
+- **Default branch:** `main`
+- **Latest commit:** `766bcfd` ([commit](https://github.com/link-foundation/package-registry-manager/commit/766bcfdf58aeae73e236caeff261c4b8953712d8)) — chore: release rust_v0.33.2
+- **CI/CD runs found:** 8 (1 not passing)
+
+**Detected languages**
+
+- **Rust** — 48.7%
+- **JavaScript** — 48.4%
+- **Shell** — 1.6%
+- **Python** — 1.3%
+- **HTML** — 0.1%
+
+**Recommended CI/CD templates**
+
+Apply the best practices from these templates, in priority order (most-used language first):
+
+1. **Rust** — [link-foundation/rust-ai-driven-development-pipeline-template](https://github.com/link-foundation/rust-ai-driven-development-pipeline-template) _(detected: Rust)_
+2. **JavaScript / TypeScript** — [link-foundation/js-ai-driven-development-pipeline-template](https://github.com/link-foundation/js-ai-driven-development-pipeline-template) _(detected: JavaScript)_
+3. **Python** — [link-foundation/python-ai-driven-development-pipeline-template](https://github.com/link-foundation/python-ai-driven-development-pipeline-template) _(detected: Python)_
+
+Other detected languages without a dedicated template: Shell, HTML.
+
+</details>

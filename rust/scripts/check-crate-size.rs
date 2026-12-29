@@ -10,7 +10,7 @@
 //! - Single-language: Cargo.toml in repository root
 //! - Multi-language: Cargo.toml in rust/ subfolder
 //!
-//! Usage: rust-script scripts/check-crate-size.rs [--rust-root <path>]
+//! Usage: rust-script scripts/check-crate-size.rs [--rust-root <path>] [--verify]
 //!
 //! Outputs (written to `GITHUB_OUTPUT`):
 //!   - `crate_size_bytes`: size of the generated `.crate` archive in bytes
@@ -162,17 +162,20 @@ fn main() {
         format_mib(MAX_CRATE_BYTES)
     );
 
-    // Generate the archive. `--no-verify` skips the recompile (the lint/test/build
-    // jobs already verify the package) while still writing the `.crate` archive,
-    // which is all this size guard needs.
+    // The build gate must compile the unpacked sources. During publication
+    // Cargo performs its own verification, so only measure the size there.
+    let verify = env::args().any(|arg| arg == "--verify");
     let mut cmd = Command::new("cargo");
     cmd.env("CARGO_TERM_COLOR", "never")
         .stdout(std::process::Stdio::inherit())
         .arg("package")
         .arg("--allow-dirty")
-        .arg("--no-verify")
+        .arg("--locked")
         .arg("-p")
         .arg(&name);
+    if !verify {
+        cmd.arg("--no-verify");
+    }
     if rust_paths::needs_cd(&rust_root) {
         cmd.current_dir(&rust_root);
     }
@@ -185,7 +188,8 @@ fn main() {
             }
             Ok(output.status.success())
         },
-        CARGO_PACKAGE_MAX_ATTEMPTS,
+        // Compiler errors are deterministic. Do not retry the build.
+        if verify { 1 } else { CARGO_PACKAGE_MAX_ATTEMPTS },
         |_| {
             std::thread::sleep(std::time::Duration::from_secs(
                 CARGO_PACKAGE_RETRY_DELAY_SECONDS,

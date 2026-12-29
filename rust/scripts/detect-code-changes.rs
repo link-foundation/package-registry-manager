@@ -200,7 +200,10 @@ fn has_code_changes(prefix: &str, changed_files: &[String]) -> bool {
         .iter()
         .any(|file| pattern.is_match(file))
         || changed_files.iter().any(|file| {
-            is_javascript_change(file)
+            // Any file in a shipped source tree can be a compile-time or
+            // runtime input, including extensions new to the allowlist.
+            package_relative_path(prefix, file).is_some_and(|path| path.starts_with("src/"))
+                || is_javascript_change(file)
                 || file.starts_with("tests/")
                 || file.ends_with("Dockerfile")
                 || file.ends_with(".dockerignore")
@@ -212,13 +215,14 @@ fn is_javascript_change(file: &str) -> bool {
     let Some(relative) = file.strip_prefix("js/") else {
         return false;
     };
-    !is_excluded_from_code_changes("", relative)
-        && (relative.ends_with(".mjs")
-            || relative.ends_with(".js")
-            || relative.ends_with(".cjs")
-            || relative.ends_with(".json")
-            || relative.ends_with(".py")
-            || relative.ends_with(".sh"))
+    relative.starts_with("src/")
+        || !is_excluded_from_code_changes("", relative)
+            && (relative.ends_with(".mjs")
+                || relative.ends_with(".js")
+                || relative.ends_with(".cjs")
+                || relative.ends_with(".json")
+                || relative.ends_with(".py")
+                || relative.ends_with(".sh"))
 }
 
 fn main() {
@@ -403,6 +407,9 @@ mod tests {
         for file in [
             "scripts/audit-cargo-lock.sh",
             "rust/src/nuget-publish.py",
+            "rust/src/provider-outcome.js",
+            "rust/src/embedded.txt",
+            "js/src/embedded.txt",
             "tests/fixtures/demo.txt",
             "rust/Dockerfile",
             ".github/audit-ignore.txt",

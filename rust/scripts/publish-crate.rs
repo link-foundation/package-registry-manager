@@ -256,7 +256,12 @@ fn main() {
     } else {
         let stderr = String::from_utf8_lossy(&output.stderr);
         let stdout = String::from_utf8_lossy(&output.stdout);
-        let combined = format!("{}\n{}", stdout, stderr);
+        let diagnostics = stderr
+            .lines()
+            .map(|line| rust_paths::package_diagnostic(&name, line))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let combined = format!("{}\n{}", stdout, diagnostics);
 
         let kind = classify_failure(&combined);
         match kind {
