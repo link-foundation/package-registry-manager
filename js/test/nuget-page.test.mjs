@@ -202,5 +202,29 @@ test("discovery intersects Gallery account grants with public owners and never w
   assert.equal(suggestion.package_owner, "Org");
   assert.equal(suggestion.username, "profile");
   assert.equal(suggestion.package_ids.join(), "Org.Library");
+  context.ko
+    .dataFor()
+    .NewPolicy()
+    .PackageOwners.push({ Owner: "Team", CanPushExisting: true });
+  context.DOMParser = class {
+    parseFromString() {
+      return {
+        querySelectorAll: () =>
+          ["Org", "Team"].map((owner) => ({
+            getAttribute: () => `/profiles/${owner}`,
+          })),
+      };
+    }
+  };
+  context.fetch = async (url) => ({
+    ok: url === "/packages/Org.Library/1.2.3",
+    text: async () => "",
+  });
+  const ambiguous = await vm.runInNewContext(
+    `(${nugetPage})({suggest:true,version:"1.2.3",package_ids:["Org.Library"]})`,
+    context,
+  );
+  assert.equal(ambiguous.suggestion, null);
+  assert.deepEqual(Array.from(ambiguous.eligible_owners), ["Org", "Team"]);
   assert.equal(values.created, undefined);
 });

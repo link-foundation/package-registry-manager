@@ -21,16 +21,17 @@ pub async fn gh(args: &[&str]) -> Result<Value, &'static str> {
     if !output.status.success() {
         let text = String::from_utf8_lossy(&output.stderr).to_lowercase();
         return Err(
-            if [
-                "http 5",
-                "http 429",
-                "temporar",
-                "timed out",
-                "timeout",
-                "econnreset",
-            ]
-            .iter()
-            .any(|word| text.contains(word))
+            if crate::github::transient_read(&text)
+                || [
+                    "http 5",
+                    "http 429",
+                    "temporar",
+                    "timed out",
+                    "timeout",
+                    "econnreset",
+                ]
+                .iter()
+                .any(|word| text.contains(word))
             {
                 "temporary GitHub failure"
             } else {
@@ -38,7 +39,7 @@ pub async fn gh(args: &[&str]) -> Result<Value, &'static str> {
             },
         );
     }
-    serde_json::from_slice(&output.stdout).map_err(|_| "invalid GitHub response")
+    serde_json::from_slice(&output.stdout).map_err(|_| "temporary GitHub failure")
 }
 
 /// Providers that need additional tag or per-version queries.

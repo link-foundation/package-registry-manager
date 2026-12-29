@@ -4,6 +4,7 @@ use super::{
     StepKind, Value,
 };
 use crate::github::{GhManager, GithubGateway};
+use crate::nuget_evidence::{stages, REMEDIATION};
 use crate::repository_identity::repository_slug;
 
 /// Job names (or reusable-call segments) whose skip would hide the release.
@@ -76,6 +77,67 @@ fn relevant_job(job: &Value, auth: bool) -> bool {
 }
 
 impl Session<'_> {
+    #[allow(clippy::future_not_send)]
+    async fn inspect_failed_attempt(
+        &self,
+        slug: &str,
+        id: &str,
+        attempt: u64,
+        sha: &str,
+        jobs: &[Value],
+    ) -> Result<()> {
+        let evidence = |rows: Vec<Value>| async move {
+            let mut log = String::new();
+            for job in rows
+                .iter()
+                .filter(|job| {
+                    job["conclusion"] == "failure"
+                        && stages(std::slice::from_ref(*job), "")["exchange"] == "failure"
+                })
+                .take(4)
+            {
+                if let Some(job_id) = job["id"].as_u64().or_else(|| job["databaseId"].as_u64()) {
+                    if let Ok(source) = GhManager
+                        .job_log(slug, job_id, self.options.repository)
+                        .await
+                    {
+                        log.push_str(&source);
+                    }
+                }
+            }
+            stages(&rows, &log)
+        };
+        let current = evidence(jobs.to_vec()).await;
+        let mut result =
+            serde_json::json!({"run_id":id,"attempt":attempt,"sha":sha,"current":current});
+        if attempt > 1 {
+            let path = format!(
+                "repos/{slug}/actions/runs/{id}/attempts/{}/jobs",
+                attempt - 1
+            );
+            result["previous"] =
+                match crate::github::run_jobs(&GhManager, &path, self.options.repository).await {
+                    Ok(previous) => {
+                        evidence(previous["jobs"].as_array().cloned().unwrap_or_default()).await
+                    }
+                    Err(_) => Value::String("unavailable".into()),
+                };
+        }
+        println!("{}", serde_json::json!({"nuget_ci":result}));
+        if current["package_verify"] == "failure" {
+            bail!("{REMEDIATION}");
+        }
+        if let Some(actual) = current["actual_workflow"].as_str() {
+            if !self
+                .values
+                .contains_key(&format!("verified_nuget:{actual}"))
+            {
+                bail!("Verify the exact NuGet policy for {actual} before resuming.");
+            }
+        }
+        Ok(())
+    }
+
     #[allow(clippy::future_not_send)] // Refresh activation through the session-local CDP transport.
     pub(super) async fn verify_nuget_release(&mut self) -> Result<()> {
         let slug =
@@ -128,13 +190,29 @@ impl Session<'_> {
             Some(run.clone())
         } else if let Some(failed) = failed.filter(|_| {
             self.values.contains_key("verified_recovery_change")
-                && current.is_none_or(|run| run["conclusion"] != "success")
+                && current.is_none_or(|run| run["conclusion"] == "failure")
         }) {
             let run_id = json_text(&failed["databaseId"]);
-            let output = self
-                .release_query(&["run", "view", &run_id, "--repo", &slug, "--json", "jobs"])
-                .await?;
-            let document: Value = serde_json::from_str(&output)?;
+            let attempt = failed["attempt"]
+                .as_u64()
+                .context("Missing release attempt")?;
+            let path = format!("repos/{slug}/actions/runs/{run_id}/attempts/{attempt}/jobs");
+            let document =
+                crate::github::run_jobs(&GhManager, &path, self.options.repository).await?;
+            let jobs = document["jobs"]
+                .as_array()
+                .context("Missing release jobs")?;
+            self.inspect_failed_attempt(
+                &slug,
+                &run_id,
+                attempt,
+                &json_text(&failed["headSha"]),
+                jobs,
+            )
+            .await?;
+            if crate::release_runs::published(jobs) {
+                bail!("A successful upload may already exist. Inspect the public version before recovery.");
+            }
             let auth = Regex::new(&format!(
                 "(?i){}",
                 crate::github::failure_patterns(Some(Registry::NuGet)).join("|")
@@ -146,24 +224,40 @@ impl Session<'_> {
                 .iter()
                 .filter(|job| job["conclusion"] == "failure" && relevant_job(job, true))
             {
-                let source = self
-                    .release_query(&[
-                        "run",
-                        "view",
-                        &run_id,
-                        "--repo",
+                let stage = stages(std::slice::from_ref(job), "");
+                if job["steps"].as_array().is_some_and(|v| !v.is_empty())
+                    && stage["exchange"] != "failure"
+                    && stage["authentication"] != "failure"
+                {
+                    continue;
+                }
+                let source = GhManager
+                    .job_log(
                         &slug,
-                        "--job",
-                        &json_text(&job["databaseId"]),
-                        "--log",
-                    ])
+                        job["id"].as_u64().context("Missing job ID")?,
+                        self.options.repository,
+                    )
                     .await?;
                 if auth.is_match(&source) && source.to_lowercase().contains("nuget") {
-                    causal.push(job["databaseId"].clone());
+                    causal.push(job["id"].clone());
                 }
             }
             if causal.is_empty() {
                 bail!("NuGet settings are verified but no causal authentication failure was established; unrelated CI was not restarted");
+            }
+            let fresh = GhManager
+                .rest(
+                    &format!("repos/{slug}/actions/runs/{run_id}"),
+                    self.options.repository,
+                )
+                .await?
+                .context("Run unavailable")?;
+            if fresh["run_attempt"] != attempt
+                || fresh["head_sha"] != failed["headSha"]
+                || fresh["status"] != "completed"
+                || fresh["conclusion"] != "failure"
+            {
+                bail!("Release attempt changed. Resume monitoring without retrying.");
             }
             let mut changes =
                 vec![serde_json::json!({"kind":"setting","changed":true,"verified":true})];
@@ -212,6 +306,8 @@ impl Session<'_> {
         };
         let id = id.context("NuGet current-main release has not executed; PR checks and settings readback do not verify publication")?;
         let deadline = Instant::now() + self.options.wait_timeout;
+        let mut last = Value::Null;
+        let mut delay = self.options.poll_interval;
         let run: Value = loop {
             let output = self
                 .release_query(&[
@@ -221,10 +317,13 @@ impl Session<'_> {
                     "--repo",
                     &slug,
                     "--json",
-                    "status,conclusion,headSha,url,attempt,jobs",
+                    "status,conclusion,headSha,url,attempt,jobs,updatedAt",
                 ])
-                .await?;
+                .await.with_context(||format!("Run {id} attempt {} at {sha} unavailable. Resume with status --run {id} --wait. Do not redispatch.",last["attempt"]))?;
             let run: Value = serde_json::from_str(&output)?;
+            if run["headSha"] != sha {
+                bail!("NuGet revision changed. Inspect before resuming.");
+            }
             if run["status"] == "completed" {
                 break run;
             }
@@ -234,9 +333,24 @@ impl Session<'_> {
                     run["url"]
                 );
             }
-            tokio::time::sleep(self.options.poll_interval).await;
+            delay = if run["status"] == "queued" && last == run {
+                (delay * 2).min(self.options.poll_interval * 16)
+            } else {
+                self.options.poll_interval
+            };
+            last = run;
+            tokio::time::sleep(delay.min(deadline.saturating_duration_since(Instant::now()))).await;
         };
-        let jobs = run["jobs"].as_array().context("CI jobs are unavailable")?;
+        let attempt = run["attempt"].as_u64().context("Missing release attempt")?;
+        let path = format!("repos/{slug}/actions/runs/{id}/attempts/{attempt}/jobs");
+        let document = crate::github::run_jobs(&GhManager, &path, self.options.repository).await?;
+        let jobs = document["jobs"]
+            .as_array()
+            .context("CI jobs are unavailable")?;
+        if run["conclusion"] == "failure" {
+            self.inspect_failed_attempt(&slug, &id, attempt, sha, jobs)
+                .await?;
+        }
         let mut required = required_jobs(&self.plan.package);
         if !self.plan.package.workflow_jobs.is_empty() && !workflow.contains(['/', '\\']) {
             resolve_labels(
@@ -290,7 +404,7 @@ impl Session<'_> {
                     "--repo",
                     &slug,
                     "--job",
-                    &json_text(&job["databaseId"]),
+                    &json_text(&job["id"]),
                     "--log",
                 ])
                 .await?;
@@ -403,8 +517,14 @@ impl Session<'_> {
         if result.code != 0 {
             bail!("exact NuGet public download and consumer restore/build remain unverified");
         }
-        if let Some(policy) = self.values.get("temporary_nuget") {
-            let expected: Value = serde_json::from_str(policy)?;
+        let temporary = self
+            .values
+            .iter()
+            .filter(|(key, _)| key.starts_with("temporary_nuget:"))
+            .map(|(_, value)| value.clone())
+            .collect::<Vec<_>>();
+        for policy in temporary {
+            let expected: Value = serde_json::from_str(&policy)?;
             let fresh = self.inspect_nuget(&expected, true).await?;
             let activation = crate::nuget_policy::state(
                 fresh["policies"]

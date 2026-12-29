@@ -63,11 +63,22 @@ impl Session<'_> {
         }
         expected["organization"] = json!(publisher.organization);
         expected["repository"] = json!(publisher.repository);
-        expected["workflow"] = json!(crate::nuget_policy::workflow_identity(
-            &publisher.workflow,
-            &self.plan.package.workflow_callees,
-            &self.plan.package.warnings
-        )?);
+        expected["workflow"] = if self
+            .plan
+            .package
+            .audit
+            .get("nuget_logins")
+            .and_then(Value::as_array)
+            .is_some_and(|v| !v.is_empty())
+        {
+            json!(publisher.workflow)
+        } else {
+            json!(crate::nuget_policy::workflow_identity(
+                &publisher.workflow,
+                &self.plan.package.workflow_callees,
+                &self.plan.package.warnings
+            )?)
+        };
         expected["environment"] = json!(publisher.environment);
         expected["owner_id"] = json!(repository["owner"]["id"]
             .as_u64()
@@ -77,38 +88,48 @@ impl Session<'_> {
             .as_u64()
             .context("missing repository ID")?
             .to_string());
-        if expected["package_ids"].is_null() {
-            expected["package_ids"] = json!([self.plan.package.name]);
-        }
-        let suggest = config["nuget"].is_null();
-        if suggest {
+        let targets = if config["nuget"].is_null() {
             expected["suggest"] = json!(true);
+            expected["package_ids"] = json!([self.plan.package.name]);
+            expected["version"] = self
+                .plan
+                .package
+                .audit
+                .get("latest_version")
+                .filter(|v| v.is_string())
+                .cloned()
+                .unwrap_or_else(|| json!(self.plan.package.version));
+            vec![expected]
         } else {
-            crate::nuget_policy::validate(&expected)?;
+            crate::nuget_policy::targets(&expected, &config["nuget"], &self.plan.package)?
+        };
+        self.values.remove("memory_ready");
+        for target in targets {
+            self.configure_target(&config, &slug, &target).await?;
         }
-        if !expected["package_ids"]
-            .as_array()
-            .context("package IDs")?
-            .iter()
-            .any(|id| {
-                id.as_str()
-                    .is_some_and(|id| id.eq_ignore_ascii_case(&self.plan.package.name))
-            })
-        {
-            bail!("selected package is outside configured NuGet policy IDs");
-        }
+        Ok(())
+    }
+
+    #[allow(clippy::future_not_send)]
+    async fn configure_target(
+        &mut self,
+        config: &Value,
+        slug: &str,
+        expected: &Value,
+    ) -> Result<()> {
+        let suggest = expected["suggest"] == true;
         self.domains = crate::sign_in_import::nuget_sign_in_domains(
             config["nuget"]["sign_in_route"]
                 .as_str()
                 .unwrap_or(if suggest { "auto" } else { "work" }),
         )
         .to_vec();
-        let mut snapshot = self.inspect_nuget(&expected, false).await?;
+        let mut snapshot = self.inspect_nuget(expected, false).await?;
         let account = expected["username"].as_str().unwrap_or_default();
         if snapshot["username"].is_null() && self.options.browser_options.import.is_some() {
             let domains = self.domains.clone();
             if let Some(attempt) = self.offer_sign_in_import(&domains).await? {
-                snapshot = self.inspect_nuget(&expected, true).await?;
+                snapshot = self.inspect_nuget(expected, true).await?;
                 if !snapshot["username"]
                     .as_str()
                     .is_some_and(|v| !v.is_empty() && (suggest || v.eq_ignore_ascii_case(account)))
@@ -124,7 +145,7 @@ impl Session<'_> {
             for attempt in 0..2 {
                 snapshot = self
                     .observe_page(
-                        &script(&expected, false),
+                        &script(expected, false),
                         |s| {
                             !s["error"].is_null()
                                 || s["username"].as_str().is_some_and(|u| {
@@ -143,7 +164,7 @@ impl Session<'_> {
                 eprintln!(
                     "Sign-in rejected. Checking NuGet once. Choose a different method if prompted."
                 );
-                snapshot = self.inspect_nuget(&expected, true).await?;
+                snapshot = self.inspect_nuget(expected, true).await?;
                 if !snapshot["username"].is_null() || !snapshot["error"].is_null() {
                     break;
                 }
@@ -159,6 +180,12 @@ impl Session<'_> {
             );
         }
         if suggest {
+            if snapshot["eligible_owners"]
+                .as_array()
+                .is_some_and(|v| v.len() > 1)
+            {
+                bail!("Eligible NuGet package owners for {}: {}. Choose package_owner in .package-registry-manager.json under nuget.policies and resume setup with the same signed-in profile. No changes made.",self.plan.package.name,snapshot["eligible_owners"]);
+            }
             let mut suggestion = snapshot["suggestion"].clone();
             if suggestion.is_object() {
                 suggestion["username"] = json!("<signed-in NuGet profile>");
@@ -180,7 +207,7 @@ impl Session<'_> {
             .as_array()
             .context("NuGet policies unavailable")?;
         let mut policy_changed = false;
-        let mut state = crate::nuget_policy::state(policies, &expected, account)?;
+        let mut state = crate::nuget_policy::state(policies, expected, account)?;
         if matches!(
             state["status"].as_str(),
             Some("missing-or-mismatched" | "scope-mismatch" | "shadowed")
@@ -191,14 +218,14 @@ impl Session<'_> {
             let submitted = self
                 .automated()
                 .await?
-                .evaluate(&script(&expected, true))
+                .evaluate(&script(expected, true))
                 .await?;
             if submitted["submitted"] != true || !submitted["error"].is_null() {
                 bail!("NuGet policy was not saved: {}", submitted["error"]);
             }
             let pending = self
                 .wait_for_page(
-                    &script(&expected, false),
+                    &script(expected, false),
                     |s| !s["error"].is_null() || s["pending"] != true,
                     "Waiting for NuGet policy confirmation.",
                     None,
@@ -207,13 +234,13 @@ impl Session<'_> {
             if !pending["error"].is_null() {
                 bail!("NuGet policy save failed: {}", pending["error"]);
             }
-            snapshot = self.inspect_nuget(&expected, true).await?;
+            snapshot = self.inspect_nuget(expected, true).await?;
             policy_changed = true;
             state = crate::nuget_policy::state(
                 snapshot["policies"]
                     .as_array()
                     .context("fresh policy readback unavailable")?,
-                &expected,
+                expected,
                 snapshot["username"].as_str().unwrap_or_default(),
             )?;
         }
@@ -225,8 +252,13 @@ impl Session<'_> {
             );
         }
         if state["verified"] != true {
-            self.values
-                .insert("temporary_nuget".into(), expected.to_string());
+            self.values.insert(
+                format!(
+                    "temporary_nuget:{}:{}",
+                    expected["workflow"], expected["environment"]
+                ),
+                expected.to_string(),
+            );
         }
         let mut args = vec![
             "variable".into(),
@@ -235,9 +267,9 @@ impl Session<'_> {
             "--value".into(),
             account.into(),
             "--repo".into(),
-            slug.clone(),
+            slug.to_owned(),
         ];
-        if let Some(environment) = publisher.environment.as_deref() {
+        if let Some(environment) = expected["environment"].as_str() {
             args.extend(["--env".into(), environment.into()]);
         }
         let variable = GhManager.call(&args, None, self.options.repository).await?;
@@ -251,34 +283,26 @@ impl Session<'_> {
         if policy_changed || variable["changed"] == true {
             self.values.insert("recovery_changed".into(), "true".into());
         }
-        if slug.eq_ignore_ascii_case("linksplatform/memory") && publisher.environment.is_none() {
-            let mut ready = true;
-            for (workflow, id) in [
-                ("csharp.yml", "Platform.Memory"),
-                ("deploy-cpp.yml", "Platform.Memory.TemplateLibrary"),
-            ] {
-                let mut check = expected.clone();
-                check["workflow"] = json!(workflow);
-                check["package_ids"] = json!([id]);
-                let evidence = crate::nuget_policy::state(
-                    snapshot["policies"]
-                        .as_array()
-                        .context("Missing policies")?,
-                    &check,
-                    account,
-                )?;
-                ready &= evidence["ready_for_publish"] == true;
-            }
-            if ready {
+        if slug.eq_ignore_ascii_case("linksplatform/memory") && expected["environment"].is_null() {
+            if crate::nuget_policy::memory_ready(&snapshot, expected, account)? {
                 self.values.insert("memory_ready".into(), "true".into());
+            } else {
+                self.values.remove("memory_ready");
             }
         }
+        self.values.insert(
+            format!(
+                "verified_nuget:{}",
+                expected["workflow"].as_str().unwrap_or_default()
+            ),
+            "true".into(),
+        );
         self.conditions.remove("trust-missing");
         self.values.insert(
             "nuget_evidence".into(),
             json!({"policy":state,"variable":variable}).to_string(),
         );
-        println!("NuGet policy and effective NUGET_USER verified; authentication exchange, actual push and public consumer validation remain separate CI gates. Existing fallback secrets are retained.");
+        println!("NuGet policy and effective NUGET_USER verified; preflight readiness is unknown. Authentication exchange, PackageVerify, actual push and public consumer validation remain separate CI gates. Existing fallback secrets are retained.");
         Ok(())
     }
 }

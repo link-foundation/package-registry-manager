@@ -1,3 +1,9 @@
+import {
+  diagnoseAttempt,
+  nugetStages,
+  remediation,
+} from "./nuget-evidence.mjs";
+import { published } from "./release-runs.mjs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { parse } from "yaml";
@@ -81,18 +87,48 @@ export async function verifyNugetRelease(session) {
   const changes =
     session.options.recoveryChanges?.get(`${slug}:${publisher.workflow}`) ?? [];
   let result;
+  async function inspectFailure(run, jobs) {
+    const evidence = await diagnoseAttempt(github, slug, run, jobs);
+    session.outcome = evidence;
+    console.log(JSON.stringify({ nuget_ci: evidence }));
+    if (evidence.current.package_verify === "failure") {
+      throw new Error(remediation);
+    }
+    const actual = evidence.current.actual_workflow;
+    if (actual && !session.verifiedNugetWorkflows?.has(actual)) {
+      throw new Error(
+        `Verify the exact NuGet policy for ${actual} before resuming.`,
+      );
+    }
+  }
   if (
     !session.values?.run_id &&
     failed &&
     changes.length &&
-    current?.conclusion !== "success"
+    (!current || current.conclusion === "failure")
   ) {
-    const jobs = await github.runs.jobs(slug, failed.id);
+    const jobs = await github.runs.jobs(slug, failed.id, {
+      attempt: failed.run_attempt,
+    });
+    await inspectFailure(failed, jobs);
+    if (jobs.some(published)) {
+      throw new Error(
+        "A successful upload may already exist. Inspect the public version before recovery.",
+      );
+    }
     const causal = [];
     const auth = new RegExp(AUTH_FAILURE_PATTERNS.nuget.join("|"), "i");
     for (const job of jobs.filter(
       (job) => job.conclusion === "failure" && relevantJob(job, true),
     )) {
+      const stage = nugetStages([job]);
+      if (
+        job.steps?.length &&
+        stage.exchange !== "failure" &&
+        stage.authentication !== "failure"
+      ) {
+        continue;
+      }
       const log = await github.runs.jobLog(slug, job.id);
       if (
         typeof log === "string" &&
@@ -110,6 +146,17 @@ export async function verifyNugetRelease(session) {
     if (failed.head_sha !== revision.sha && !current) {
       throw new Error(
         "No current run. Verify both saved-release policies and use setup --execute --recover-release VERSION for the selected workflow.",
+      );
+    }
+    const fresh = await github.runs.get(slug, failed.id);
+    if (
+      fresh.run_attempt !== failed.run_attempt ||
+      fresh.head_sha !== failed.head_sha ||
+      fresh.status !== "completed" ||
+      fresh.conclusion !== "failure"
+    ) {
+      throw new Error(
+        "Release attempt changed. Resume monitoring without retrying.",
       );
     }
     result = await github.repair.verify({
@@ -148,9 +195,40 @@ export async function verifyNugetRelease(session) {
     );
   }
   const deadline = Date.now() + (session.options.waitTimeoutMs ?? 600000);
-  let run;
+  let run,
+    queued = 0;
   for (;;) {
-    run = await github.runs.get(slug, id);
+    session.options.signal?.throwIfAborted();
+    const previous = run;
+    try {
+      run = await github.runs.get(slug, id);
+    } catch (error) {
+      if (error.name === "AbortError") {
+        throw error;
+      }
+      session.outcome = {
+        status: "unavailable",
+        run_id: id,
+        attempt: previous?.run_attempt ?? current?.run_attempt,
+        sha: previous?.head_sha ?? revision.sha,
+      };
+      throw new Error(
+        `NuGet monitoring unavailable. Resume with status --run ${id} --wait. Do not redispatch.`,
+        { cause: error },
+      );
+    }
+    if (run.id !== id || run.head_sha !== revision.sha) {
+      throw new Error(
+        "NuGet run or revision changed. Inspect before resuming.",
+      );
+    }
+    queued =
+      run.status === "queued" &&
+      previous?.status === "queued" &&
+      previous.run_attempt === run.run_attempt &&
+      previous.updated_at === run.updated_at
+        ? queued + 1
+        : 0;
     if (run.status === "completed") {
       break;
     }
@@ -160,10 +238,19 @@ export async function verifyNugetRelease(session) {
       );
     }
     await new Promise((resolve) =>
-      setTimeout(resolve, session.options.pollIntervalMs ?? 5000),
+      setTimeout(
+        resolve,
+        Math.min(
+          deadline - Date.now(),
+          (session.options.pollIntervalMs ?? 5000) * 2 ** Math.min(queued, 4),
+        ),
+      ),
     );
   }
-  const jobs = await github.runs.jobs(slug, id);
+  const jobs = await github.runs.jobs(slug, id, { attempt: run.run_attempt });
+  if (run.conclusion === "failure") {
+    await inspectFailure(run, jobs);
+  }
   const pkg = session.plan.package;
   const required = requiredJobs(pkg);
   if (

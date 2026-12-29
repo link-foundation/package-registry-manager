@@ -73,8 +73,14 @@ export function planRecovery(plan, version, authorize) {
     id: "recover-release",
     title: `Verify release of ${plan.package.name}@${version}`,
     kind: "command",
-    description:
-      "Check the current head, trigger the reviewed workflow and verify the exact public version.",
+    description: `${
+      plan.repository &&
+      repositorySlug(plan.repository)?.toLowerCase() ===
+        "linksplatform/memory" &&
+      plan.registry === "nuget"
+        ? "Review before approval. Preflight and push are unknown. With waiting=true, new fragments can enqueue additional releases after recovery. "
+        : ""
+    }Check the current head, trigger the reviewed workflow and verify the exact public version.`,
     version,
     authorize,
   };

@@ -23,7 +23,8 @@ export const AUTH_FAILURE_PATTERNS = Object.freeze({
   nuget: [
     "API key.*(?:invalid|expired)",
     "invalid-publisher",
-    "(?:401.*Unauthorized|403.*Forbidden)",
+    "Token exchange failed [(]HTTP (?:401|403)[)]",
+    "Workflow mismatch for policy .*actual ['\"][a-zA-Z0-9_.-]+[.]ya?ml['\"]",
     "NuGet rejected NUGET_TOKEN [(]HTTP (?:401|403)[)]",
     "NuGet/login.*(?:failed|rejected)",
   ],

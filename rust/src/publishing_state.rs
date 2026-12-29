@@ -168,6 +168,13 @@ fn resolved_policy(
 ) -> &'static str {
     if registry == Registry::NuGet {
         let oidc = grant && text.contains("NuGet/login@");
+        if oidc
+            && rx(r#"(?i)(?:inputs\.nuget-user|vars\.NUGET_USER)\s*!=\s*['"]{2}"#).is_match(text)
+            && rx(r#"(?i)outputs\.NUGET_API_KEY\s*\|\|\s*(?:\((?:inputs\.nuget-user|vars\.NUGET_USER)\s*==\s*['"]{2}\s*&&\s*)?(?:inputs|secrets)\.[\w-]+"#).is_match(text)
+            && !rx(r"continue-on-error:\s*true").is_match(text)
+        {
+            return "oidc-or-static-key";
+        }
         let fallback = rx(r"PRM_NUGET_FALLBACK:\s*\$\{\{\s*secrets\.[\w]+").is_match(text);
         return if oidc
             && ((fallback && rx(r"continue-on-error:\s*true").is_match(text))

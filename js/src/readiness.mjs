@@ -194,6 +194,12 @@ export function readiness(item) {
   if (!item.publishing_policy?.includes("oidc")) {
     return result("unknown", `verify OIDC and id-token: write in ${workflow}`);
   }
+  if (item.nuget_preflight?.package_verify === "unknown") {
+    return result(
+      "unknown",
+      "Verify the NuGet preflight separately from push permission",
+    );
+  }
   const gate = item.authentication_gate;
   if (gate && gate.state !== "enabled") {
     return result(

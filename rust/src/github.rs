@@ -259,6 +259,10 @@ impl GithubGateway for GhManager {
             let result = child.wait_with_output().await?;
             if !result.status.success() {
                 let diagnostic = String::from_utf8_lossy(&result.stderr);
+                if read && attempt < 3 && transient_read(&diagnostic) {
+                    read_backoff(attempt).await;
+                    continue;
+                }
                 if read
                     && attempt < 3
                     && rate_limited.is_match(&diagnostic)
@@ -281,21 +285,74 @@ impl GithubGateway for GhManager {
                 }
                 bail!("gh-manager operation failed; check GitHub authentication and permissions (output withheld)");
             }
-            return serde_json::from_slice(&result.stdout)
-                .context("gh-manager returned invalid JSON (output withheld)");
+            let parsed = serde_json::from_slice(&result.stdout);
+            if read && attempt < 3 && parsed.is_err() {
+                read_backoff(attempt).await;
+                continue;
+            }
+            return parsed.context("gh-manager returned invalid JSON (output withheld)");
         }
         unreachable!("bounded read attempts return a result")
     }
 }
 
+pub(crate) fn transient_read(message: &str) -> bool {
+    let lower = message.to_ascii_lowercase();
+    !lower.contains("abort")
+        && [
+            "timeout",
+            "timed out",
+            "econnreset",
+            "econnrefused",
+            "eai_again",
+            "connection reset",
+            "unexpected eof",
+            "network is unreachable",
+            "und_err_socket",
+            "fetch failed",
+            "temporary failure",
+        ]
+        .iter()
+        .any(|word| lower.contains(word))
+}
+
+async fn read_backoff(attempt: u32) {
+    tokio::time::sleep(std::time::Duration::from_secs(1 << attempt)).await;
+}
+
 // gh supplies authentication; headers remain available for rate-limit backoff.
 async fn github_api(endpoint: &str, cwd: &Path) -> Result<(u16, Value, bool)> {
+    read_api(
+        || async {
+            Command::new("gh")
+                .args(["api", "--include", endpoint])
+                .current_dir(cwd)
+                .kill_on_drop(true)
+                .output()
+                .await
+        },
+        tokio::time::sleep,
+    )
+    .await
+}
+
+async fn read_api<F, D>(
+    mut read: impl FnMut() -> F,
+    mut pause: impl FnMut(std::time::Duration) -> D,
+) -> Result<(u16, Value, bool)>
+where
+    F: std::future::Future<Output = std::io::Result<std::process::Output>>,
+    D: std::future::Future<Output = ()>,
+{
     for attempt in 0..4 {
-        let output = Command::new("gh")
-            .args(["api", "--include", endpoint])
-            .current_dir(cwd)
-            .output()
-            .await?;
+        let output = read().await?;
+        if attempt < 3
+            && !output.status.success()
+            && transient_read(&String::from_utf8_lossy(&output.stderr))
+        {
+            pause(std::time::Duration::from_secs(1 << attempt)).await;
+            continue;
+        }
         let response = String::from_utf8_lossy(&output.stdout).replace("\r\n", "\n");
         let (headers, body) = response
             .split_once("\n\n")
@@ -332,13 +389,26 @@ async fn github_api(endpoint: &str, cwd: &Path) -> Result<(u16, Value, bool)> {
             let wait = github_retry_delay(retry_after, attempt)
                 .max(std::time::Duration::from_secs(reset_wait));
             if log_rate_wait(wait, attempt) {
-                tokio::time::sleep(wait).await;
+                pause(wait).await;
                 continue;
             }
         }
+        let parsed = serde_json::from_str(body);
+        let document = if status == 200 {
+            if attempt < 3 && (parsed.is_err() || !output.status.success()) {
+                pause(std::time::Duration::from_secs(1 << attempt)).await;
+                continue;
+            }
+            if !output.status.success() {
+                bail!("GitHub read unavailable");
+            }
+            parsed.context("GitHub returned incomplete JSON")?
+        } else {
+            parsed.unwrap_or(Value::Null)
+        };
         return Ok((
             status,
-            serde_json::from_str(body).unwrap_or(Value::Null),
+            document,
             header("link").is_some_and(|value| value.contains("rel=\"next\"")),
         ));
     }
@@ -443,4 +513,62 @@ pub async fn run_jobs(gateway: &impl GithubGateway, path: &str, cwd: &Path) -> R
         }
     }
     bail!("Incomplete GitHub job evidence")
+}
+
+#[cfg(all(test, unix))]
+mod read_tests {
+    use super::read_api;
+    use std::{
+        future::ready,
+        os::unix::process::ExitStatusExt,
+        process::{ExitStatus, Output},
+    };
+
+    fn response(stdout: &str, stderr: &str) -> Output {
+        Output {
+            status: ExitStatus::from_raw(i32::from(!stderr.is_empty()) << 8),
+            stdout: stdout.as_bytes().to_vec(),
+            stderr: stderr.as_bytes().to_vec(),
+        }
+    }
+
+    #[tokio::test]
+    async fn one_budget_for_timeout_rate_limit_and_incomplete_json() {
+        let mut replies = [
+            response("", "UND_ERR_CONNECT_TIMEOUT"),
+            response("HTTP/2 429\nRetry-After: 3\n\n{}", "limited"),
+            response("HTTP/2 200\n\n{", ""),
+            response("HTTP/2 200\n\n{\"id\":42}", ""),
+        ]
+        .into_iter();
+        let mut delays = vec![];
+        let (_, run, _) = read_api(
+            || ready(Ok(replies.next().unwrap())),
+            |wait| {
+                delays.push(wait.as_secs());
+                ready(())
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(run["id"], 42);
+        assert_eq!(delays, [1, 3, 4]);
+    }
+
+    #[tokio::test]
+    async fn abort_stops_immediately_and_failed_retry_is_unavailable() {
+        for (error, limit) in [("aborted after timeout", 1), ("connection reset", 4)] {
+            let mut attempts = 0;
+            let result = read_api(
+                || {
+                    attempts += 1;
+                    ready(Ok(response("", error)))
+                },
+                |_| ready(()),
+            )
+            .await;
+            assert!(result.is_err());
+            assert_eq!(attempts, limit);
+        }
+    }
 }

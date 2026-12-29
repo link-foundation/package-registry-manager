@@ -242,3 +242,129 @@ test("resolve caller and publishing display names without reading unrelated matr
   };
   await verifyNugetRelease(f.session);
 });
+
+test("NuGet evaluates the failed step and compares attempts without retrying a verification probe", async () => {
+  const f = fixture();
+  const job = {
+    id: 31,
+    name: "prepare-release / authenticate",
+    conclusion: "failure",
+    steps: [
+      {
+        name: "Check Trusted Publishing before saving a release",
+        conclusion: "success",
+      },
+      {
+        name: "Require a successful NuGet token exchange",
+        conclusion: "success",
+      },
+      {
+        name: "Check package push scope before saving a release",
+        conclusion: "failure",
+      },
+    ],
+  };
+  const { packageStatuses } = await import("../src/status.mjs");
+  const [row] = packageStatuses(
+    [
+      {
+        registry: "nuget",
+        name: "A.Lib",
+        publishable: true,
+        version: "1",
+        expected_version_exists: false,
+      },
+    ],
+    { jobs: [job] },
+  );
+  assert.equal(row.nuget_preflight.exchange, "success");
+  assert.equal(row.nuget_preflight.push, "unknown");
+  assert.match(row.action, /PackageVerify/);
+  f.current.conclusion = "failure";
+  f.current.run_attempt = 2;
+  f.session.options.github.runs.jobs = async (_, id, { attempt }) =>
+    attempt === 1
+      ? [
+          {
+            ...job,
+            id: 22,
+            steps: [{ ...job.steps[0], conclusion: "failure" }],
+          },
+        ]
+      : [job];
+  f.session.options.github.runs.jobLog = async (_, id) =>
+    id === 22
+      ? "Token exchange failed (HTTP 401) at https://www.nuget.org/api/v2/token. Workflow mismatch for policy 'a': expected 'a.yml', actual 'prepare-release.yml'."
+      : "NuGet push scope unknown (HTTP 400)";
+  await assert.rejects(verifyNugetRelease(f.session), /PackageVerify/);
+  assert.equal(
+    f.session.outcome.previous.actual_workflow,
+    "prepare-release.yml",
+  );
+  assert.equal(f.session.outcome.current.exchange, "success");
+  assert.equal(f.retries(), 0);
+});
+test("a queued current run without jobs supersedes historical repair", async () => {
+  const f = fixture();
+  f.current.status = "queued";
+  f.current.conclusion = null;
+  f.session.options.waitTimeoutMs = 0;
+  await assert.rejects(verifyNugetRelease(f.session), /pending/);
+  assert.equal(f.retries(), 0);
+});
+
+test("Memory C# and C++ status retain configured user and independent stage results", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const { buildStatusReport } = await import("../src/status.mjs");
+  const { nugetAuthenticationBlocked } =
+    await import("../src/release-runs.mjs");
+  const cases = JSON.parse(
+    await readFile(
+      new URL(
+        "../../tests/fixtures/nuget-preflight-attempts.json",
+        import.meta.url,
+      ),
+      "utf8",
+    ),
+  );
+  for (const { package: name, workflow, version, job } of cases) {
+    const pkg = {
+      registry: "nuget",
+      name,
+      workflow,
+      version,
+      publishable: true,
+      manifest_version_exists: false,
+    };
+    const report = await buildStatusReport(
+      {
+        repository: {
+          github_owner: "linksplatform",
+          github_repository: "Memory",
+        },
+        packages: [pkg],
+      },
+      {
+        expectedVersions: true,
+        release: { state: "failed", workflow, jobs: [job] },
+        github: {
+          variables: () => ({
+            effective: async () => ({ verified: true, value: "profile" }),
+          }),
+        },
+      },
+    );
+    const [row] = report.packages;
+    const mismatch = job.id === 162184830274;
+    assert.equal(nugetAuthenticationBlocked(pkg, [job]), mismatch);
+    assert.equal(row.nuget_user_state, "configured");
+    assert.equal(row.expected_version_exists, false);
+    assert.equal(row.nuget_preflight.push, "unknown");
+    if (!mismatch) {
+      assert.equal(row.nuget_preflight.exchange, "success");
+      assert.equal(row.nuget_preflight.package_verify, "failure");
+      assert.match(row.action, /static-key path/);
+      assert.doesNotMatch(row.action, /authentication check failed/i);
+    }
+  }
+});

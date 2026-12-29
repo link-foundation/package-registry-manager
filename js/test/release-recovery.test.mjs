@@ -429,3 +429,35 @@ test("npm dispatch explicitly opts into publishing only when the selected releas
   assert.equal(await triggerRelease(options, io), 11);
   assert.deepEqual(io.writes[0].body.inputs, { publish: true });
 });
+
+test("lost dispatch acknowledgement never causes another write", async () => {
+  const io = mock();
+  const send = io.request;
+  let count = 0;
+  io.request = async (path, init) => {
+    if (init.method === "POST") {
+      count++;
+      throw new Error("connection reset");
+    }
+    return send(path, init);
+  };
+  await assert.rejects(
+    triggerRelease(options, io),
+    /acknowledgement.*do not redispatch/i,
+  );
+  assert.equal(count, 1);
+});
+
+test("Memory recovery warns about downstream releases before approval", () => {
+  const plan = {
+    registry: "nuget",
+    package: { name: "Platform.Memory" },
+    repository: { github_owner: "linksplatform", github_repository: "Memory" },
+    steps: [],
+  };
+  planRecovery(plan, "1.0.0");
+  assert.match(
+    plan.steps[0].description,
+    /waiting=true.*new fragments.*additional releases/,
+  );
+});

@@ -20,12 +20,26 @@ fn nuget(item: &mut Package, slug: &str, snapshot: &Value, ids: &Value) -> Optio
     {
         return None;
     }
-    let workflow = workflow_identity(
-        item.workflow.as_deref()?,
-        &item.workflow_callees,
-        &item.warnings,
-    )
-    .ok()?;
+    let fallback;
+    let logins = if let Some(list) = item
+        .audit
+        .get("nuget_logins")
+        .and_then(Value::as_array)
+        .filter(|v| !v.is_empty())
+    {
+        list.as_slice()
+    } else {
+        let workflow = workflow_identity(
+            item.workflow.as_deref()?,
+            &item.workflow_callees,
+            &item.warnings,
+        )
+        .ok()?;
+        fallback = [
+            serde_json::json!({"workflow":workflow,"environment":item.environment,"package_ids":[item.name]}),
+        ];
+        &fallback
+    };
     let scoped = |p: &Value| {
         p["package_ids"].as_array().is_some_and(|names| {
             names.iter().any(|name| {
@@ -41,7 +55,12 @@ fn nuget(item: &mut Package, slug: &str, snapshot: &Value, ids: &Value) -> Optio
             p["organization"].as_str()?,
             p["repository"].as_str()?
         );
-        if repo.eq_ignore_ascii_case(slug) && (p["workflow"] == workflow || scoped(p)) {
+        if repo.eq_ignore_ascii_case(slug)
+            && (logins
+                .iter()
+                .any(|login| login["workflow"] == p["workflow"])
+                || scoped(p))
+        {
             relevant.push(p);
         }
     }
@@ -58,35 +77,48 @@ fn nuget(item: &mut Package, slug: &str, snapshot: &Value, ids: &Value) -> Optio
             permissions: serde_json::from_value(p["operations"].clone()).ok(),
         })
         .collect();
-    let candidate = relevant
-        .iter()
-        .filter(|p| {
-            p["workflow"] == workflow
-                && p["environment"].as_str().unwrap_or_default()
-                    == item.environment.as_deref().unwrap_or_default()
-        })
-        .min_by_key(|p| {
-            (
-                p["activation"] == "inactive",
-                p["evaluation_order"].as_u64().unwrap_or_default(),
-            )
-        });
-    let verified = if let Some(p) = candidate {
-        p["owner_id"].as_str()?.parse::<u64>().ok()? == ids["owner"]["id"].as_u64()?
-            && p["repository_id"].as_str()?.parse::<u64>().ok()? == ids["id"].as_u64()?
-            && matches!(
-                p["activation"].as_str(),
-                Some("active" | "temporarily-active")
-            )
-            && !p["package_owner"].as_str()?.is_empty()
-            && scoped(p)
-            && p["operations"]
-                .as_array()?
-                .iter()
-                .any(|op| op == "package:push" || op == "package:pushversion")
-    } else {
-        false
-    };
+    let mut verified = true;
+    for login in logins {
+        let candidate = relevant
+            .iter()
+            .filter(|p| {
+                p["workflow"] == login["workflow"]
+                    && p["environment"].as_str().unwrap_or_default()
+                        == login["environment"].as_str().unwrap_or_default()
+            })
+            .min_by_key(|p| {
+                (
+                    p["activation"] == "inactive",
+                    p["evaluation_order"].as_u64().unwrap_or_default(),
+                )
+            });
+        verified &= if let Some(p) = candidate {
+            let actual = p["package_ids"].as_array()?;
+            let expected = login["package_ids"].as_array()?;
+            p["owner_id"].as_str()?.parse::<u64>().ok()? == ids["owner"]["id"].as_u64()?
+                && p["repository_id"].as_str()?.parse::<u64>().ok()? == ids["id"].as_u64()?
+                && matches!(
+                    p["activation"].as_str(),
+                    Some("active" | "temporarily-active")
+                )
+                && !p["package_owner"].as_str()?.is_empty()
+                && actual.len() == expected.len()
+                && expected.iter().all(|id| {
+                    actual.iter().any(|value| {
+                        value.as_str().is_some_and(|s| {
+                            s.eq_ignore_ascii_case(id.as_str().unwrap_or_default())
+                        })
+                    })
+                })
+                && p["operations"].as_array()?.len() == 1
+                && p["operations"]
+                    .as_array()?
+                    .iter()
+                    .any(|op| op == "package:push" || op == "package:pushversion")
+        } else {
+            false
+        };
+    }
     item.configured_publishers = Some(entries);
     item.publisher_settings_verified = Some(verified);
     Some(())

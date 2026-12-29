@@ -1,3 +1,5 @@
+import { auditNuget } from "./nuget-preflight.mjs";
+import { gitOrigin } from "./git-origin.mjs";
 import { reviewPath } from "./readiness.mjs";
 import { credentialRequirements } from "./credential-requirements.mjs";
 import { auditConfig, applyAuditConfig } from "./audit-config.mjs";
@@ -128,7 +130,7 @@ export async function inspectRepository(repository, options = {}) {
       }),
   );
   applyAuditConfig(parsed, config, workflows);
-  const coordinates = await githubCoordinates(
+  const { warning, ...coordinates } = await githubCoordinates(
     root,
     preferredManifests.filter((manifest) => {
       const relative = relativePath(root, manifest);
@@ -322,6 +324,12 @@ export async function inspectRepository(repository, options = {}) {
       );
     });
 
+  if (warning) {
+    for (const item of packages) {
+      (item.warnings ??= []).push(warning);
+    }
+  }
+  await auditNuget(root, workflows, packages);
   await auditWrappers(root, packages);
   const inspection = {
     schema_version: 1,
@@ -831,21 +839,18 @@ function relativePath(root, item) {
 }
 
 async function githubCoordinates(root, manifests) {
-  let contents;
-  try {
-    contents = await readFile(path.join(root, ".git/config"), "utf8");
-  } catch {
-    contents = "";
+  const { url, warning } = await gitOrigin(root);
+  const remote = parseGithubUrl(url);
+  if (remote) {
+    return remote;
   }
-  const remote = capture(contents, /^\s*url\s*=\s*(\S+)/m);
-  const remoteCoordinates = parseGithubUrl(remote);
-  if (remoteCoordinates) {
-    return remoteCoordinates;
+  const missing = { github_owner: null, github_repository: null, warning };
+  if (warning?.startsWith("Ambiguous")) {
+    return missing;
   }
-
   for (const manifest of manifests) {
     const filename = path.basename(manifest);
-    contents = await readManifest(manifest);
+    const contents = await readManifest(manifest);
     let repository;
     if (filename === "package.json") {
       const metadata = parseJson(contents, relativePath(root, manifest));
@@ -862,23 +867,13 @@ async function githubCoordinates(root, manifests) {
       return coordinates;
     }
   }
-  return { github_owner: null, github_repository: null };
+  return missing;
 }
 
 function parseGithubUrl(remote) {
-  const normalized = remote
-    ?.replace(/\.git$/, "")
-    .replace(/^git\+/, "")
-    .replace("git@github.com:", "https://github.com/")
-    .replace("ssh://git@github.com/", "https://github.com/");
-  if (!normalized?.startsWith("https://github.com/")) {
-    return null;
-  }
-  const [github_owner, github_repository] = normalized
-    .slice("https://github.com/".length)
-    .split("/");
-  return {
-    github_owner: github_owner ?? null,
-    github_repository: github_repository ?? null,
-  };
+  const match =
+    /^(?:git\+)?(?:(?:https|ssh):\/\/(?:[^/\s@]+@)?github\.com\/|git@github\.com:)([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/i.exec(
+      remote,
+    );
+  return match ? { github_owner: match[1], github_repository: match[2] } : null;
 }

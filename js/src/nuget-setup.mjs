@@ -3,7 +3,8 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import nugetPage from "./nuget-page.mjs";
 import {
-  validateNugetPolicy,
+  nugetTargets,
+  memoryReady,
   nugetPolicyState,
   nugetWorkflowIdentity,
 } from "./nuget-policy.mjs";
@@ -37,34 +38,48 @@ export async function nugetSetupPolicy(session, github) {
   );
   if (!config.nuget) {
     return {
-      expected: { suggest: true, package_ids: [session.plan.package.name] },
+      expected: {
+        suggest: true,
+        package_ids: [session.plan.package.name],
+        version:
+          session.plan.package.latest_version ?? session.plan.package.version,
+      },
       route: "auto",
     };
   }
-  const expected = validateNugetPolicy({
-    ...settings,
-    ...nugetWorkflowIdentity(publisher, session.plan.package),
-    username: settings.username,
-    package_owner: settings.package_owner,
-    package_ids: settings.package_ids ?? [session.plan.package.name],
-    operations: settings.operations,
-    owner_id: String(repository.owner.id),
-    repository_id: String(repository.id),
-  });
-  if (
-    !expected.package_ids.some(
-      (id) => id.toLowerCase() === session.plan.package.name.toLowerCase(),
-    )
-  ) {
-    throw new Error("selected package is outside configured NuGet policy IDs");
-  }
-  return { expected, route: settings.sign_in_route ?? "work" };
+  const targets = nugetTargets(
+    {
+      ...(session.plan.package.nuget_logins?.length
+        ? publisher
+        : nugetWorkflowIdentity(publisher, session.plan.package)),
+      owner_id: String(repository.owner.id),
+      repository_id: String(repository.id),
+    },
+    settings,
+    session.plan.package,
+  );
+  return {
+    expected: targets[0],
+    targets,
+    route: settings.sign_in_route ?? "work",
+  };
 }
 
 /** Discover before creation, verify signed-in identity, and read server state again. */
 export async function configureNuget(session) {
   const github = session.options.github ?? githubServices(session.options);
-  const { expected, route } = await nugetSetupPolicy(session, github);
+  const {
+    expected,
+    targets = [expected],
+    route,
+  } = await nugetSetupPolicy(session, github);
+  session.options.nugetReady = false;
+  for (const target of targets) {
+    await configureTarget(session, github, target, route);
+  }
+}
+
+async function configureTarget(session, github, expected, route) {
   session.options.domains = signInDomains("nuget", route);
   session.options.signInRoute = route;
   const script = (create = false) =>
@@ -146,6 +161,11 @@ export async function configureNuget(session) {
   }
   if (expected.suggest) {
     const suggestion = snapshot.suggestion;
+    if (snapshot.eligible_owners?.length > 1) {
+      throw new Error(
+        `Eligible NuGet package owners for ${expected.package_ids[0]}: ${JSON.stringify(snapshot.eligible_owners)}. Choose package_owner in .package-registry-manager.json under nuget.policies and resume setup with the same signed-in profile. No changes made.`,
+      );
+    }
     throw new Error(
       suggestion
         ? `Review .package-registry-manager.json nuget settings for the signed-in profile (username in the Gallery account menu): ${JSON.stringify({ ...suggestion, username: "<signed-in NuGet profile>" })}. No changes made.`
@@ -207,7 +227,9 @@ export async function configureNuget(session) {
     );
   }
   if (!state.verified) {
+    const previous = session.refreshActivation;
     session.refreshActivation = async () => {
+      await previous?.();
       const fresh = await inspect(true);
       const activation = nugetPolicyState(
         fresh.policies,
@@ -237,20 +259,10 @@ export async function configureNuget(session) {
     throw new Error("effective NUGET_USER readback did not verify the profile");
   }
   if (scope.repo.toLowerCase() === "linksplatform/memory") {
-    session.options.nugetReady =
-      !expected.environment &&
-      [
-        ["csharp.yml", "Platform.Memory"],
-        ["deploy-cpp.yml", "Platform.Memory.TemplateLibrary"],
-      ].every(
-        ([workflow, id]) =>
-          nugetPolicyState(
-            snapshot.policies,
-            { ...expected, workflow, package_ids: [id] },
-            snapshot.username,
-          ).ready_for_publish,
-      );
+    session.options.nugetReady = memoryReady(snapshot, expected);
   }
+  session.verifiedNugetWorkflows ??= new Set();
+  session.verifiedNugetWorkflows.add(expected.workflow);
   session.nugetEvidence = {
     policy: state,
     variable,
@@ -261,6 +273,6 @@ export async function configureNuget(session) {
   }
   session.conditions.delete("trust-missing");
   console.log(
-    "NuGet policy and effective NUGET_USER verified; authentication exchange, actual push and public consumer validation remain separate CI gates. Existing fallback secrets are retained.",
+    "NuGet policy and effective NUGET_USER verified; preflight readiness is unknown. Authentication exchange, PackageVerify, actual push and public consumer validation remain separate CI gates. Existing fallback secrets are retained.",
   );
 }

@@ -5,7 +5,7 @@ use serde_json::Value;
 
 /// Fields needed to select, report and safely retry a release run.
 pub const RELEASE_RUN_FIELDS: &str =
-    "databaseId,conclusion,status,url,headSha,headBranch,event,createdAt";
+    "databaseId,attempt,conclusion,status,url,headSha,headBranch,event,createdAt";
 
 /// Filter out PRs and other branches, deduplicate events, and sort newest first.
 #[must_use]

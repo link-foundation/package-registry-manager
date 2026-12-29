@@ -146,7 +146,7 @@ export function nugetVerificationEvidence(status, body, options = {}) {
     reason: options.derivedKey
       ? "derived verification key changes the subject; original policy package scope is unproven"
       : status === 400
-        ? "PackageVerify may require package:verify; a push-only key is not proven invalid"
+        ? "PackageVerify rejection cause unknown. A push-only key is not proven invalid"
         : "verification endpoint evidence is separate from actual push acceptance",
   };
 }
@@ -247,4 +247,88 @@ export function nugetWorkflowIdentity(publisher, pkg) {
     );
   }
   return { ...publisher, workflow: workflows[0] ?? publisher.workflow };
+}
+
+// Only an explicitly reviewed entry can authorize a shared scope.
+export function nugetTargets(base, settings, pkg) {
+  const { policies, ...defaults } = settings;
+  const logins = pkg.nuget_logins?.length
+    ? pkg.nuget_logins
+    : [
+        {
+          workflow: base.workflow,
+          environment: base.environment,
+          package_ids: [pkg.name],
+        },
+      ];
+  if (logins.length > 1 && !Array.isArray(policies)) {
+    throw new Error(
+      `Review nuget.policies for each discovered login before resuming setup: ${JSON.stringify(logins)}`,
+    );
+  }
+  const targets = logins.map((login) => {
+    const configured = policies?.filter(
+      (p) =>
+        p.workflow === login.workflow &&
+        (p.environment ?? "") === (login.environment ?? ""),
+    );
+    if (configured && configured.length !== 1) {
+      throw new Error(
+        `Review exactly one nuget.policies entry for ${JSON.stringify(login)}. Resume setup with the same signed-in profile.`,
+      );
+    }
+    const entry = configured?.[0] ?? defaults;
+    const ids = entry.package_ids ?? [pkg.name];
+    if (
+      (policies || pkg.nuget_logins?.length) &&
+      JSON.stringify([...ids].sort()) !==
+        JSON.stringify([...login.package_ids].sort())
+    ) {
+      throw new Error(
+        `Review exact nuget.policies scope ${JSON.stringify(login)} before resuming setup`,
+      );
+    }
+    if (!ids.some((id) => id.toLowerCase() === pkg.name.toLowerCase())) {
+      throw new Error(
+        "selected package is outside configured NuGet policy IDs",
+      );
+    }
+    if (login.environment?.includes("${{")) {
+      throw new Error("Resolve the NuGet environment before setup");
+    }
+    return validateNugetPolicy({
+      ...base,
+      workflow: login.workflow,
+      environment: login.environment,
+      username: settings.username,
+      package_owner: entry.package_owner ?? defaults.package_owner,
+      operations: entry.operations ?? defaults.operations,
+      package_ids: ids,
+    });
+  });
+  return targets;
+}
+
+export function memoryReady(snapshot, expected) {
+  const shared = ["Platform.Memory", "Platform.Memory.TemplateLibrary"];
+  return (
+    !expected.environment &&
+    [
+      ["csharp.yml", shared.slice(0, 1)],
+      ["deploy-cpp.yml", shared.slice(1)],
+      ["prepare-release.yml", shared],
+    ].every(
+      ([workflow, package_ids]) =>
+        nugetPolicyState(
+          snapshot.policies,
+          {
+            ...expected,
+            workflow,
+            package_ids,
+            operations: ["package:pushversion"],
+          },
+          snapshot.username,
+        ).verified,
+    )
+  );
 }

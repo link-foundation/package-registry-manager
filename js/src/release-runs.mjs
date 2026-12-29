@@ -1,8 +1,9 @@
+import { nugetStages } from "./nuget-evidence.mjs";
 import { githubPages } from "./github-pages.mjs";
 import { repositorySlug } from "./repository-identity.mjs";
 
 export const RELEASE_RUN_FIELDS =
-  "databaseId,conclusion,status,url,headSha,headBranch,event,createdAt";
+  "databaseId,attempt,conclusion,status,url,headSha,headBranch,event,createdAt";
 /** Registry rejection of the workflow's trusted-publishing identity. */
 export const PUBLISH_REJECTED =
   /(npm|crates\.io|PyPI|NuGet|RubyGems|JSR|GHCR|Docker Hub|Maven Central|Packagist|Go Modules|VSCode Marketplace) (?:rejected|refused) the OIDC (?:package |token )?exchange(?: for ([^\s()]+))?[ \t]*\((?:400|401|403|404)\)|trusted publisher[^\n]*(?:does not match|mismatch)|(?:invalid|unregistered)[-_ ](?:publishing[-_ ])?publisher/i;
@@ -188,7 +189,7 @@ export async function selectReleaseRun(session) {
   return session.releaseSelection;
 }
 
-function published(job) {
+export function published(job) {
   const completed = (entry) =>
     entry.conclusion === "success" &&
     /\b(?:publish(?:ing)?|release)\b/i.test(entry.name ?? "") &&
@@ -286,16 +287,11 @@ export async function failureLog(session, step) {
 }
 
 export function nugetAuthenticationBlocked(item, jobs) {
+  const evidence = nugetStages(jobs);
   return (
     item.registry === "nuget" &&
-    jobs.some(
-      (job) =>
-        job.conclusion === "failure" &&
-        (/prepare-release \/ authenticate$/i.test(job.name) ||
-          job.failed_steps?.some((step) =>
-            /check API key authentication/i.test(step),
-          )),
-    )
+    evidence.package_verify !== "failure" &&
+    (evidence.exchange === "failure" || evidence.authentication === "failure")
   );
 }
 

@@ -174,7 +174,7 @@ export default function nugetPage(
       let owners = [];
       try {
         const response = await globalThis.fetch(
-          `/packages/${encodeURIComponent(id)}`,
+          `/packages/${encodeURIComponent(id)}${expected.version ? `/${encodeURIComponent(expected.version)}` : ""}`,
           { credentials: "omit", redirect: "error" },
         );
         if (response.ok) {
@@ -206,7 +206,7 @@ export default function nugetPage(
               operations: ["package:pushversion"],
             }
           : null;
-      return { ...result, suggestion };
+      return { ...result, suggestion, eligible_owners: [...new Set(owners)] };
     })();
   }
   if (!create) {
