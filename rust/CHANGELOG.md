@@ -95,6 +95,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 
 
+
+## [0.33.3] - 2026-12-29
+
+### Fixed
+
+- Include the provider sign-in guard in the crates.io package so the published CLI builds. Verify both packages' source files and compile the unpacked crate before release.
+
 ## [0.33.2] - 2026-12-28
 
 ### Fixed
