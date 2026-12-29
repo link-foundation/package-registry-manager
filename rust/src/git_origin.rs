@@ -62,7 +62,7 @@ mod tests {
                 .output()
                 .unwrap()
                 .status
-                .success())
+                .success());
         };
         git(&["init", "-q"]);
         std::fs::write(
