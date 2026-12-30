@@ -83,6 +83,16 @@ class Recovery(unittest.TestCase):
         release = (workflows / "release.yml").read_text()
         self.assertIn("default: patch", release.split("bump_type:")[1].split("options:")[0])
 
+    def test_automatic_macos_recovery_uses_an_independent_runner_pool(self):
+        release = (Path(__file__).resolve().parents[1] / ".github/workflows/release.yml").read_text()
+        for job in ("test", "javascript"):
+            config = release.split(f"  {job}:\n")[1].split("    steps:")[0]
+            self.assertIn(
+                "runs-on: ${{ matrix.os == 'macos-26' && github.run_attempt > 1 && "
+                "github.triggering_actor == 'github-actions[bot]' && 'macos-26-intel' || matrix.os }}",
+                config,
+            )
+
     def test_retry_only_transient_reads(self):
         with patch("subprocess.run") as command, patch("time.sleep"):
             command.return_value.returncode = 0
