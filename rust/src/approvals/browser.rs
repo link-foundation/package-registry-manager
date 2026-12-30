@@ -69,11 +69,11 @@ fn focus_native_prompt() -> std::future::Ready<bool> {
     std::future::ready(false)
 }
 
-pub(crate) fn requested() {
+pub fn requested() {
     eprintln!("  Security key requested. Waiting for a native prompt.");
 }
 
-pub(crate) fn expired() {
+pub fn expired() {
     eprintln!("  Security key approval expired. Resume with a fresh npm link.");
 }
 
