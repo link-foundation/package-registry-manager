@@ -1,4 +1,5 @@
 //! Revalidate prerequisites and restart only causally affected failed jobs.
+use super::npm_preflight::{first_failure, skipped_publish};
 use super::{bail, json_text, BTreeMap, Context, Result, Session, Value};
 use crate::github::{GhManager, GithubGateway};
 use crate::repository_identity::{npm_publishers, publisher_matches, repository_slug};
@@ -10,6 +11,14 @@ impl Session<'_> {
                 .get("bootstrap_names")
                 .context("missing bootstrap evidence")?,
         )?;
+        let preflight = self
+            .values
+            .get("preflight_id")
+            .map(|id| id.parse::<u64>())
+            .transpose()?;
+        if preflight.is_some() {
+            self.guard_retry().await?;
+        }
         let publisher = self
             .plan
             .oidc_publisher
@@ -18,8 +27,18 @@ impl Session<'_> {
         for name in &names {
             let mut item = self.plan.package.clone();
             item.name.clone_from(name);
-            if self.client.probe_package(&item).await.exists != Some(true) {
+            let state = self.client.probe_package(&item).await;
+            if state.exists != Some(true) {
                 bail!("bootstrap preflight still unresolved for {name}");
+            }
+            if preflight.is_some() {
+                if !self.values.contains_key("publisher_stored") {
+                    bail!("Retry skipped because the new npm publisher was not verified.");
+                }
+                if state.trusted != Some(false) || state.version != item.version {
+                    bail!("Retry skipped because a release may already be published or the bootstrap version changed.");
+                }
+                continue;
             }
             let mut step = self
                 .plan
@@ -51,43 +70,57 @@ impl Session<'_> {
         let run = selection.run.context("failed run is missing")?;
         let slug =
             repository_slug(&self.plan.repository).context("GitHub repository is missing")?;
-        let sha = self
-            .release_query(&[
-                "api",
-                &format!("repos/{slug}/commits/{}", selection.branch),
-                "--jq",
-                ".sha",
-            ])
-            .await?;
-        if sha.trim() != run["headSha"].as_str().unwrap_or_default() {
-            bail!("default branch changed; follow the new revision's release instead of rerunning the old SHA");
-        }
         let mut ids = Vec::new();
-        for job in selection
-            .jobs
-            .iter()
-            .filter(|j| j["conclusion"] == "failure")
-        {
-            let output = self
+        if let Some(id) = preflight {
+            if !first_failure(&run)
+                || !skipped_publish(&selection.jobs)
+                || !selection
+                    .jobs
+                    .iter()
+                    .any(|job| crate::release_runs::npm_preflight(job) && job["databaseId"] == id)
+            {
+                bail!("Retry skipped because the preflight has already been retried or publication changed.");
+            }
+            ids.push(Value::from(id));
+        } else {
+            let sha = self
                 .release_query(&[
-                    "run",
-                    "view",
-                    &json_text(&run["databaseId"]),
-                    "--repo",
-                    &slug,
-                    "--job",
-                    &json_text(&job["databaseId"]),
-                    "--log",
+                    "api",
+                    &format!("repos/{slug}/commits/{}", selection.branch),
+                    "--jq",
+                    ".sha",
                 ])
                 .await?;
-            if crate::bootstrap_recovery::bootstrap_for(
-                &output,
-                Some((&self.plan.package.name, &publisher.workflow)),
-            )
-            .iter()
-            .any(|name| names.contains(name))
+            if sha.trim() != run["headSha"].as_str().unwrap_or_default() {
+                bail!("default branch changed; follow the new revision's release instead of rerunning the old SHA");
+            }
+
+            for job in selection
+                .jobs
+                .iter()
+                .filter(|j| j["conclusion"] == "failure")
             {
-                ids.push(job["databaseId"].clone());
+                let output = self
+                    .release_query(&[
+                        "run",
+                        "view",
+                        &json_text(&run["databaseId"]),
+                        "--repo",
+                        &slug,
+                        "--job",
+                        &json_text(&job["databaseId"]),
+                        "--log",
+                    ])
+                    .await?;
+                if crate::bootstrap_recovery::bootstrap_for(
+                    &output,
+                    Some((&self.plan.package.name, &publisher.workflow)),
+                )
+                .iter()
+                .any(|name| names.contains(name))
+                {
+                    ids.push(job["databaseId"].clone());
+                }
             }
         }
         if ids.is_empty() {
@@ -102,7 +135,10 @@ impl Session<'_> {
             .release_history(&slug, &publisher.workflow, &selection.branch)
             .await?;
         if latest.first().is_none_or(|current| {
-            current["databaseId"] != run["databaseId"] || current["conclusion"] != "failure"
+            current["databaseId"] != run["databaseId"]
+                || current["conclusion"] != "failure"
+                || (preflight.is_some()
+                    && (!first_failure(current) || current["headSha"] != run["headSha"]))
         }) {
             bail!("The failed bootstrap run was superseded or changed. No jobs were restarted.");
         }

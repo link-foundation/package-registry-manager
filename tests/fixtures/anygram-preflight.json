@@ -1,0 +1,71 @@
+{
+  "run": {
+    "databaseId": 52735366550,
+    "headSha": "937d017449571dbe6539b001ad6e9200946b1cd5",
+    "headBranch": "main",
+    "attempt": 1,
+    "event": "push",
+    "conclusion": "failure",
+    "status": "completed"
+  },
+  "jobs": [
+    {
+      "databaseId": 163215066184,
+      "name": "Verify npm trusted publisher",
+      "conclusion": "failure",
+      "steps": [
+        {
+          "name": "Run node scripts/setup-npm.mjs",
+          "conclusion": "failure"
+        }
+      ]
+    },
+    {
+      "databaseId": 163216737756,
+      "name": "Pipeline Status",
+      "conclusion": "failure",
+      "steps": []
+    },
+    {
+      "databaseId": 163216739649,
+      "name": "Publish verified npm package and GitHub release",
+      "conclusion": "skipped",
+      "steps": []
+    }
+  ],
+  "retryJobs": [
+    {
+      "databaseId": 163270815755,
+      "name": "Verify npm trusted publisher",
+      "conclusion": "success",
+      "steps": [
+        {
+          "name": "Run node scripts/setup-npm.mjs",
+          "conclusion": "success"
+        }
+      ]
+    },
+    {
+      "databaseId": 163278831998,
+      "name": "Publish verified npm package and GitHub release",
+      "conclusion": "failure",
+      "steps": [
+        {
+          "name": "Run node scripts/setup-npm.mjs",
+          "conclusion": "success"
+        }
+      ]
+    },
+    {
+      "databaseId": 163279309890,
+      "name": "Pipeline Status",
+      "conclusion": "failure",
+      "steps": []
+    }
+  ],
+  "log": "Error: Verify npm access for link-foundation/anygram, Trusted Publisher workflow release.yml and Allowed actions > npm publish. For a new package, bootstrap its first version before enabling OIDC.\n    at file:///repo/scripts/setup-npm.mjs:33:9\n    at process.processTicksAndRejections (node:internal/process/task_queues:104:5) {\n  [cause]: HttpError: HTTP 404 Not Found\n      at token (file:///repo/scripts/npm-identity.mjs:17:13)\n      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)\n      at async file:///repo/scripts/npm-identity.mjs:32:5\n      at async retryRead (file:///repo/scripts/github-api.mjs:53:14)\n      at async verifyIdentity (file:///repo/scripts/npm-identity.mjs:25:3)\n      at async file:///repo/scripts/setup-npm.mjs:28:3 {",
+  "manifest": {
+    "name": "@link-foundation/anygram",
+    "version": "0.5.0"
+  }
+}

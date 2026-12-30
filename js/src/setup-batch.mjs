@@ -208,7 +208,18 @@ export async function executePlans(plans, options, summary = true) {
           ...session.outcome,
         });
         if (plan.trusted_publisher?.workflow) {
-          console.log(`\n${oidcReleaseNote(plan.trusted_publisher.workflow)}`);
+          if (
+            plan.registry === "npm" &&
+            !session.conditions.has("oidc-release-verified")
+          ) {
+            console.log(
+              `npm publisher settings ${plan.package.publisher_settings_verified ? "verified" : "unverified"}. A release through ${plan.trusted_publisher.workflow} remains unverified.`,
+            );
+          } else {
+            console.log(
+              `\n${oidcReleaseNote(plan.trusted_publisher.workflow)}`,
+            );
+          }
         }
       } catch (error) {
         outcomes.push({

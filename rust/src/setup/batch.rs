@@ -416,7 +416,17 @@ pub async fn execute_plans_with_output(
             };
             outcomes.push(format!("{status}{details}"));
             if let Some(prefill) = &plan.oidc_publisher {
-                println!("\n{}", oidc_release_note(&prefill.workflow));
+                if plan.registry == crate::Registry::Npm && !session.holds("oidc-release-verified")
+                {
+                    let settings = if session.values.contains_key("publisher_stored") {
+                        "verified"
+                    } else {
+                        "unverified"
+                    };
+                    println!("npm publisher settings {settings}. A release through {} remains unverified.",prefill.workflow);
+                } else {
+                    println!("\n{}", oidc_release_note(&prefill.workflow));
+                }
             }
         }
         sessions.push((session, deferred));

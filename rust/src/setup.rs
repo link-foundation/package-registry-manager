@@ -36,6 +36,7 @@ mod credential_session;
 mod distribution_channel;
 mod generated_artifact;
 mod migration_cleanup;
+mod npm_preflight;
 pub(crate) mod npm_settings;
 mod nuget_ci;
 mod nuget_session;
@@ -421,6 +422,10 @@ impl<'a> Session<'a> {
         if step.id == "check-trust" {
             if let Some(publishers) = &self.plan.package.configured_publishers {
                 let found = npm_settings::has_publisher(self.plan, publishers)?;
+                if publishers.is_empty() {
+                    self.values
+                        .insert("publisher_was_missing".into(), "true".into());
+                }
                 self.toggle("trust-missing", !found);
                 return Ok(());
             }
@@ -451,6 +456,13 @@ impl<'a> Session<'a> {
             }
             "check-sign-in" => self.toggle("signed-out", result.code != 0),
             "check-trust" | "verify-trusted-publisher" => {
+                if step.id == "check-trust"
+                    && result.code == 0
+                    && process_session::no_publishers(output)
+                {
+                    self.values
+                        .insert("publisher_was_missing".into(), "true".into());
+                }
                 let trusted = result.code == 0
                     && if self.plan.oidc_publisher.is_some() {
                         npm_settings::has_publisher(
@@ -464,6 +476,7 @@ impl<'a> Session<'a> {
                     && step.id == "verify-trusted-publisher"
                     && npm_settings::remember(self.plan, output, false)?
                 {
+                    self.values.insert("publisher_stored".into(), "true".into());
                     self.values.insert("recovery_changed".into(), "true".into());
                 }
                 self.toggle("trust-missing", !trusted);
@@ -473,6 +486,18 @@ impl<'a> Session<'a> {
             }
             "check-2fa" | "verify-2fa" => self.check_two_factor(step, &result)?,
             "read-release-failure" => {
+                if self.values.contains_key("preflight_skipped") {
+                    return Ok(());
+                }
+                if self.values.contains_key("preflight_id") {
+                    self.values.insert(
+                        "bootstrap_names".into(),
+                        serde_json::to_string(&[&self.plan.package.name])?,
+                    );
+                    self.conditions.insert("release-failed-publish");
+                    println!("  npm OIDC exchange failed during preflight. Verify the newly attached publisher before retrying the failed job.");
+                    return Ok(());
+                }
                 if result.code != 0 {
                     eprintln!("warning: could not read the failed release log");
                 } else if !crate::bootstrap_recovery::bootstrap_for(
@@ -740,6 +765,7 @@ impl<'a> Session<'a> {
                     && npm_settings::remember(self.plan, &result.stdout, true)? =>
             {
                 self.values.insert("recovery_changed".into(), "true".into());
+                self.values.insert("publisher_stored".into(), "true".into());
                 println!("  npm stored the trusted publisher.");
 
                 self.conditions.remove("trust-missing");
