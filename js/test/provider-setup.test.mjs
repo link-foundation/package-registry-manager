@@ -389,7 +389,7 @@ test("successful audit evidence belongs only to the configured provider and job 
   };
   const read = (row) => auditRun(github, "owner/project", row, parse);
   const evidence = await read(integration);
-  assert.equal(evidence.status, "completed");
+  assert.equal(evidence.status, "incomplete-coverage");
   assert.equal(evidence.environment, "checks");
   const other = await read({
     ...integration,
@@ -464,7 +464,7 @@ test("remote selection, read-only and expired logins, binary repair and clean re
   assert.equal(uploads, 0);
   permission = "verified";
   assert.equal((await run()).previous, "missing-binary");
-  assert.equal((await run()).status, "verified");
+  assert.equal((await run()).status, "local-verified");
   assert.deepEqual([uploads, installs], [1, 2]);
   io.list = async () => ({ a: { [ref]: { revisions: { different: {} } } } });
   assert.equal((await run()).reason, "revision-conflict");

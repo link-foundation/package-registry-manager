@@ -20,6 +20,10 @@ pub async fn run(mut input: Value, online: bool) -> Result<Value> {
         "provider-browser.mjs",
         "session-lock.mjs",
         "cleanup.mjs",
+        "jfrog.mjs",
+        "jfrog-runtime.mjs",
+        "conan-release.mjs",
+        "conan-coverage.mjs",
         "conan-evidence.mjs",
         "conan-integrations.mjs",
         "conan-remote.mjs",
@@ -69,6 +73,42 @@ pub async fn run(mut input: Value, online: bool) -> Result<Value> {
         "Provider operation unavailable (output withheld)"
     );
     Ok(serde_json::from_slice(&output.stdout)?)
+}
+
+/// Read static workflow evidence for CLI and organization reports.
+pub async fn discover(inspection: &mut crate::Inspection) -> Result<Value> {
+    let root = std::path::absolute(&inspection.repository.root)?;
+    if !root.join(".github/workflows").is_dir()
+        && !inspection
+            .packages
+            .iter()
+            .any(|p| p.registry == crate::Registry::Conan)
+        && !root.join("conan.lock").exists()
+    {
+        return Ok(Value::Null);
+    }
+    let mut report = Box::pin(run(
+        json!({"operation":"describe","root":root,"packages":inspection.packages}),
+        false,
+    ))
+    .await?;
+    let rows = report["integrations"].take();
+    for item in inspection
+        .packages
+        .iter_mut()
+        .filter(|p| p.registry == crate::Registry::Conan)
+    {
+        if let Some(dist) = item.audit.get_mut("distribution") {
+            dist["workflows"] = rows
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|i| i["kind"] == "conan")
+                .map_or_else(|| json!([]), |i| i["upload_jobs"].clone());
+            dist["integrations"] = rows.clone();
+        }
+    }
+    Ok(rows)
 }
 
 #[cfg(test)]

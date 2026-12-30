@@ -337,6 +337,9 @@ export async function withAccountScan(options, callback) {
           ).packages;
         }
         item.inspection = discovered;
+        if (discovered.integrations) {
+          item.integrations = discovered.integrations;
+        }
         if (!options.offline) {
           // Probe packages independently so an unexpected failure retains peers.
           const packages = [];
@@ -348,7 +351,9 @@ export async function withAccountScan(options, callback) {
                   ...options,
                   onError,
                   runIdentity: async (program, args, context) =>
-                    program === "gh" && args.includes(".full_name")
+                    program === "gh" &&
+                    args.includes(".full_name") &&
+                    args.includes(`repos/${slug}`)
                       ? slug
                       : identityCommand(program, args, {
                           ...options,

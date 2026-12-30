@@ -330,5 +330,5 @@ fn foreign_registry_identity_blocks_even_a_matching_workflow() {
         },
         false,
     );
-    assert!(plan.steps.is_empty());
+    assert_eq!(plan.steps, [] as [package_registry_manager::SetupStep; 0]);
 }

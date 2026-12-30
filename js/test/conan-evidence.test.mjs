@@ -51,3 +51,30 @@ test("disabled steps, statements about secrets and conflicting provider calls ar
     ["CONANCENTER", "OTHER"],
   );
 });
+
+test("inspect, plan, setup and status agree offline for a repository without local recipes", async () => {
+  const { execFileSync } = await import("node:child_process");
+  for (const command of ["inspect", "plan", "setup", "status"]) {
+    const args = [
+      fileURLToPath(new URL("../src/cli.mjs", import.meta.url)),
+      "--repository",
+      root,
+      "--offline",
+      "--format",
+      "json",
+      command,
+    ];
+    if (command !== "inspect") {
+      args.push("--registry", "conan");
+    }
+    if (command === "setup") {
+      args.push("--audit-provider", "conancenter");
+    }
+    const {
+      integrations: [release, audit],
+    } = JSON.parse(execFileSync(process.execPath, args));
+    assert.equal(release.channel, "release-cache");
+    assert.equal(release.remote_upload, false);
+    assert.deepEqual(audit.workflows, ["quality.yml"]);
+  }
+});

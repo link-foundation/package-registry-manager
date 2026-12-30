@@ -1,0 +1,460 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import * as yaml from "yaml";
+import {
+  permission,
+  trust,
+  workflowPlan,
+  syncResources,
+  selectServer,
+  reconcileTrust,
+} from "../src/jfrog.mjs";
+import {
+  exchange,
+  uploadIdentity,
+  publicationProof,
+} from "../src/jfrog-runtime.mjs";
+import { traceJobs } from "../src/conan-evidence.mjs";
+import { scannerCoverage } from "../src/conan-coverage.mjs";
+import { matrix } from "../src/conan-release.mjs";
+import { publishRecipe } from "../src/conan-remote.mjs";
+import { setupAudit } from "../src/conan-integrations.mjs";
+const url = "https://example.jfrog.io";
+const plan = {
+  url,
+  role: "deploy",
+  group: "team-deploy",
+  repository: "team/example",
+  project: "team",
+  workflow: "release.yml",
+  job: "release",
+  step: "publish",
+  ref: "refs/heads/main",
+  event: "push",
+  provider: "team-gh",
+  audience: "example",
+  mapping: "release",
+  action: "b".repeat(40),
+  registry: "conan",
+  remote: "packages",
+  reviewedSha: "d".repeat(40),
+};
+const workflow = [
+  "on: push",
+  "jobs:",
+  "  release:",
+  "    runs-on: ubuntu-latest",
+  "    steps:",
+  "      - id: publish",
+  "        name: Upload",
+  "        run: bash release.sh",
+  "        env:",
+  "          CONAN_LOGIN_USERNAME: $" + "{{ secrets.CONAN_LOGIN_USERNAME }}",
+  "          CONAN_PASSWORD: $" + "{{ secrets.CONAN_PASSWORD }}",
+  "  docs:",
+  "    runs-on: ubuntu-latest",
+  "    steps:",
+  "      - run: echo done",
+].join("\n");
+const read = async () =>
+  'conan remote add packages "$CONAN_REMOTE_URL"\nconan remote auth packages --force --strict\nconan upload "lib/1" -r packages -c';
+const remote = {
+  url: `${url}/artifactory/api/conan/packages`,
+  name: "packages",
+};
+const ref = "lib/1",
+  revision = "a".repeat(32),
+  id = "b".repeat(40),
+  prev = "c".repeat(32);
+const target = {
+  ref,
+  revision,
+  id,
+  prev,
+  pattern: `${ref}#${revision}:${id}#${prev}`,
+};
+
+test("trust is exact, per-job, reviewable, preserves siblings and never deletes legacy secrets", async () => {
+  const edit = await workflowPlan(plan, workflow, yaml, read);
+  assert.deepEqual(edit.legacy[0].names, [
+    "CONAN_LOGIN_USERNAME",
+    "CONAN_PASSWORD",
+  ]);
+  const doc = yaml.parse(edit.source);
+  assert.deepEqual(doc.jobs.docs, yaml.parse(workflow).jobs.docs);
+  assert.equal(doc.jobs.release.permissions["id-token"], "write");
+  assert.equal(
+    (await workflowPlan(plan, edit.source, yaml, read)).changed,
+    false,
+  );
+  const trace = async () => (await traceJobs(doc, "release.yml", read))[0];
+  assert.equal(uploadIdentity(await trace(), remote), "oidc");
+  assert.equal(
+    uploadIdentity(await trace(), {
+      ...remote,
+      url: "https://other.example/artifactory/api/conan/packages",
+    }),
+    "unknown",
+  );
+  delete doc.jobs.release.permissions;
+  assert.equal(uploadIdentity(await trace(), remote), "unknown");
+  doc.jobs.release.steps[1].if = false;
+  assert.equal((await trace()).uploads.length, 0);
+  doc.jobs.release.steps[1] = { run: "# conan upload lib/1 -r packages" };
+  assert.equal((await trace()).uploads.length, 0);
+  await assert.rejects(
+    workflowPlan(
+      plan,
+      workflow.replace("on: push", "on: [push, pull_request]"),
+      yaml,
+      read,
+    ),
+    /untrusted/,
+  );
+  for (const override of [
+    { ref: "refs/heads/*" },
+    { event: "pull_request" },
+    { group: "admins" },
+    { group: "team-read" },
+  ]) {
+    assert.throws(() => trust({ ...plan, ...override }));
+  }
+});
+test("read-only preview, explicit local/remote/virtual provisioning, repeat, drift and interrupted readback", async () => {
+  const repositories = [
+    { key: "local", rclass: "local" },
+    { key: "proxy", rclass: "remote", url: "https://other.example" },
+    {
+      key: "packages",
+      rclass: "virtual",
+      repositories: ["local", "proxy"],
+      defaultDeploymentRepo: "local",
+    },
+  ];
+  const desired = { ...plan, repositories };
+  const state = new Map();
+  let writes = 0;
+  const request = async (route, method = "GET", value) => {
+    if (method === "GET") {
+      return state.get(route) ?? null;
+    }
+    writes++;
+    state.set(method === "POST" ? `${route}/${value.name}` : route, value);
+  };
+  assert.ok(
+    (await syncResources(desired, request)).every((r) => r.state === "missing"),
+  );
+  assert.equal(writes, 0);
+  assert.ok(
+    (await syncResources(desired, request, true)).every(
+      (r) => r.state === "created",
+    ),
+  );
+  assert.ok(
+    (await syncResources(desired, request, true)).every(
+      (r) => r.state === "aligned",
+    ),
+  );
+  assert.equal(writes, 5);
+  const mapping = [...state.values()].at(-1);
+  mapping.claims.ref = "*";
+  assert.equal(
+    (await syncResources(desired, request, true)).at(-1).state,
+    "drift",
+  );
+  assert.equal(writes, 5);
+  assert.equal(
+    (await syncResources(plan, async () => null, true))[0].state,
+    "unverified",
+  );
+});
+test("gh-manager compares current SHA and writes the selected workflow once", async () => {
+  let source = workflow,
+    writes = 0;
+  const content = (text) => ({
+    content: Buffer.from(text).toString("base64"),
+    sha: "blob",
+  });
+  const github = {
+    rest: {
+      request: async (route, options) => {
+        if (route.includes("/commits/")) {
+          return { sha: plan.reviewedSha };
+        }
+        if (route.includes("/release.sh")) {
+          return content(await read());
+        }
+        if (options) {
+          assert.equal(options.method, "PUT");
+          assert.equal(options.body.sha, "blob");
+          source = Buffer.from(options.body.content, "base64").toString();
+          writes++;
+          return { commit: { sha: "new" } };
+        }
+        return content(source);
+      },
+    },
+  };
+  const { mapping, provider } = trust(plan);
+  const request = async (route) =>
+    route.endsWith("/release") ? mapping : provider;
+  const run = (execute) =>
+    reconcileTrust(
+      { execute, slug: plan.repository, registry: "conan" },
+      github,
+      yaml,
+      plan,
+      request,
+    );
+  assert.equal((await run(false)).workflow.changed, true);
+  assert.equal(writes, 0);
+  assert.equal((await run(true)).status, "configured");
+  assert.equal((await run(true)).workflow.changed, false);
+  assert.equal(writes, 1);
+});
+
+test("a native session uses effective group rights on exact federated paths and fails closed without metadata", async () => {
+  const config = {
+    rclass: "virtual",
+    repositories: ["local"],
+    defaultDeploymentRepo: "local",
+  };
+  let deny = false;
+  const check = () =>
+    permission(
+      async (path) => {
+        if (path.endsWith("/packages")) {
+          return config;
+        }
+        if (path.endsWith("/local")) {
+          return { key: "local", rclass: "federated", packageType: "Conan" };
+        }
+        if (path.includes("users")) {
+          return { name: "build", groups: ["deploy"] };
+        }
+        assert.ok(path.includes(`storage/local/_/lib/1/_/${revision}/`));
+        return {
+          principals: {
+            users: { build: ["r"] },
+            groups: { deploy: deny && path.includes(prev) ? ["r"] : ["w"] },
+          },
+        };
+      },
+      "packages",
+      "build",
+      target,
+    );
+  assert.equal(await check(), "verified");
+  deny = true;
+  assert.equal(await check(), "read-only");
+  delete config.defaultDeploymentRepo;
+  assert.equal(await check(), "missing-deployment-target");
+  assert.equal(
+    await permission(
+      async () => {
+        throw new Error("403");
+      },
+      "packages",
+      "build",
+      target,
+    ),
+    "write-permission-unknown",
+  );
+  const servers = [
+    { id: "one", url },
+    { id: "two", url },
+  ];
+  const result = await selectServer(undefined, url, servers);
+  assert.equal(result.reason, "selection-required");
+  assert.equal(
+    (await selectServer(result.choices[1].reference, url, servers)).id,
+    "two",
+  );
+});
+
+test("exchange validates audience, repository, ref, expiry and interruption before handing off a runtime token", async () => {
+  const { claims } = trust(plan).mapping;
+  const env = {
+    GITHUB_ACTIONS: "true",
+    GITHUB_REPOSITORY: plan.repository,
+    GITHUB_REF: plan.ref,
+    GITHUB_WORKFLOW_REF: claims.workflow_ref,
+    GITHUB_EVENT_NAME: plan.event,
+    GITHUB_JOB: plan.job,
+    GITHUB_SHA: "sha",
+    ACTIONS_ID_TOKEN_REQUEST_URL:
+      "https://pipelines.actions.githubusercontent.com/example",
+    ACTIONS_ID_TOKEN_REQUEST_TOKEN: "fixture",
+  };
+  const jwt = (body) =>
+    `a.${Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 300, ...body })).toString("base64url")}.b`;
+  let calls = 0;
+  const run = (override, fail = false) =>
+    exchange(plan, env, async (endpoint, options) => {
+      if (!options.body) {
+        assert.equal(endpoint.searchParams.get("audience"), plan.audience);
+        return {
+          ok: true,
+          json: () => ({
+            value: jwt({
+              ...claims,
+              sha: "sha",
+              iss: "https://token.actions.githubusercontent.com",
+              ...override,
+            }),
+          }),
+        };
+      }
+      calls++;
+      assert.equal(endpoint, `${url}/access/api/v1/oidc/token`);
+      return {
+        ok: !fail,
+        json: () => ({
+          access_token: jwt({ sub: "jfrt@example/users/build" }),
+        }),
+      };
+    });
+  for (const diff of [
+    { repository: "other/example" },
+    { ref: "refs/heads/other" },
+    { aud: "wrong" },
+    { exp: 1 },
+  ]) {
+    await assert.rejects(run(diff));
+  }
+  assert.equal(calls, 0);
+  await assert.rejects(run({}, true), /exchange-failed/);
+  assert.equal((await run({})).actor, "build");
+});
+
+test("only an exact trusted job and upload proves automation", async () => {
+  const edit = await workflowPlan(plan, workflow, yaml, read);
+  const doc = yaml.parse(edit.source);
+  const [row] = await traceJobs(doc, plan.workflow, read);
+  const steps = doc.jobs.release.steps;
+  Object.assign(row, { steps, tip: "sha", branch: "main", label: "release" });
+  const job = {
+    id: 3,
+    name: "release",
+    conclusion: "success",
+    steps: steps.map((s) => ({ name: s.name, conclusion: "success" })),
+  };
+  const run = {
+    id: 1,
+    head_sha: "sha",
+    head_branch: "main",
+    event: "push",
+    path: ".github/workflows/release.yml",
+    conclusion: "success",
+  };
+  const github = {
+    runs: {
+      list: async () => [run],
+      jobs: async () => [job],
+      jobLog: async () => `Uploaded ${target.pattern}`,
+    },
+  };
+  const proof = () => publicationProof(github, plan.repository, row, [target]);
+  assert.equal((await proof()).job, 3);
+  job.steps[0].conclusion = "skipped";
+  assert.equal(await proof(), undefined);
+  job.steps[0].conclusion = "success";
+  run.event = "pull_request";
+  assert.equal(await proof(), undefined);
+});
+
+test("scanner and private audit coverage remain independent, including missing build dependencies", async () => {
+  const expected = { runtime: [ref], build: ["cmake/1"], unmapped: [] };
+  const report = {
+    status: "completed",
+    results: [
+      { purl: "pkg:conan/lib@1", findings: 0 },
+      { purl: "other", findings: 1 },
+    ],
+  };
+  assert.deepEqual(scannerCoverage(expected, report).missing, {
+    build: ["cmake/1"],
+    runtime: [],
+  });
+  assert.equal(scannerCoverage(expected, report).unmapped.length, 1);
+  assert.equal(
+    scannerCoverage(expected, { ...report, status: "skipped" }).complete,
+    false,
+  );
+  const edit = await workflowPlan(plan, workflow, yaml, read);
+  const doc = yaml.parse(edit.source);
+  const step = doc.jobs.release.steps[1];
+  for (const provider of ["private", "conancenter"]) {
+    step.run = `conan audit list --sbom bom.json -p ${provider}`;
+    step.env[`CONAN_AUDIT_PROVIDER_TOKEN_${provider.toUpperCase()}`] =
+      step.env.CONAN_PASSWORD;
+    const [row] = await traceJobs(doc, plan.workflow, read);
+    assert.equal(
+      row.audits[0].mode,
+      provider === "private" ? "oidc" : "invalid-public-exchange",
+    );
+    assert.equal(
+      (await setupAudit(row.audits[0], {}, { execute: true })).status,
+      "runtime-verification-required",
+    );
+  }
+});
+
+test("interrupted multi-profile upload resumes missing binaries and refuses a conflicting revision", async () => {
+  const profiles = matrix({
+    lockfile: "conan.lock",
+    profiles: ["x86", "armv8"].map((arch) => ({
+      name: arch,
+      arch,
+      os: "Linux",
+      build: "build",
+      host: arch,
+      settings: ["h:compiler.cppstd=23"],
+      options: ["h:shared=False"],
+    })),
+  });
+  const packages = [{ registry: "conan", name: "lib", version: "1" }];
+  const graph = (p) => ({
+    graph: {
+      nodes: {
+        1: {
+          ref: `${ref}#${revision}`,
+          package_id: p.arch === "x86" ? id : "d".repeat(40),
+          prev,
+          settings: { os: p.os, arch: p.arch },
+        },
+      },
+    },
+  });
+  const uploaded = {};
+  let count = 0;
+  const io = {
+    resolve: async () => remote,
+    login: async () => ({ status: "verified" }),
+    create: async (_, p) => graph(p),
+    permission: async () => "verified",
+    reconcile: async () => ({ status: "unknown" }),
+    list: async () => ({
+      packages: {
+        [ref]: { revisions: { [revision]: { packages: uploaded } } },
+      },
+    }),
+    upload: async (_, t) => {
+      if (++count === 2) {
+        throw new Error("interrupted");
+      }
+      assert.ok(!uploaded[t.id]);
+      uploaded[t.id] = { revisions: { [t.prev]: {} } };
+    },
+    install: async (_, t, p) => graph(p),
+  };
+  const run = () => publishRecipe({ execute: true, packages, profiles }, io);
+  assert.equal((await run()).reason, "upload-interrupted");
+  const result = await run();
+  assert.equal(result.status, "local-verified");
+  assert.equal(result.profiles.length, 2);
+  await run();
+  assert.equal(count, 3);
+  uploaded[id].revisions = { other: {} };
+  assert.equal((await run()).reason, "binary-conflict");
+});

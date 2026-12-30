@@ -120,6 +120,7 @@ function exchange(step, env, permission) {
   const opts = step.with ?? {};
   const provider = setting(
     opts["oidc-provider-name"] ??
+      /^jf\s+(?:eot|exchange-oidc-token)\s+([\w.-]+)\s/m.exec(step.run)?.[1] ??
       /--oidc-provider-name[= ]+([\w.-]+)/.exec(step.run)?.[1],
     env,
   );
@@ -195,6 +196,17 @@ export async function traceJobs(doc, workflow, read) {
       }
       const env = { ...doc.env, ...config.env, ...step.env };
       const current = exchange(step, env, permission);
+      for (const [name, value] of Object.entries(env)) {
+        if (
+          /^(?:CONAN_(?:PASSWORD|LOGIN_USERNAME|AUDIT_PROVIDER_TOKEN_[A-Z_0-9]+)|JF_(?:ACCESS_TOKEN|PASSWORD))$/.test(
+            name,
+          ) &&
+          /secrets\./.test(value) &&
+          !row.legacy.includes(name)
+        ) {
+          row.legacy.push(name);
+        }
+      }
       if (current) {
         current.step = index;
         oidc = current;
@@ -307,7 +319,7 @@ export async function traceJobs(doc, workflow, read) {
             const legacy = keys.filter(
               (k) => String(env[k]).replace(/\s/g, "") === `\${{secrets.${k}}}`,
             );
-            row.legacy.push(...legacy);
+
             const runtime =
               fromExchange(env.CONAN_PASSWORD, oidc) &&
               fromExchange(env.CONAN_LOGIN_USERNAME, oidc, "oidc-user");

@@ -1,6 +1,6 @@
 import { setTimeout as pause } from "node:timers/promises";
 import { execFile } from "node:child_process";
-import { mkdtemp, rm, readFile, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir, homedir } from "node:os";
 import path from "node:path";
 import {
@@ -16,6 +16,9 @@ import {
   retryAudit,
   setupAudit,
 } from "./conan-integrations.mjs";
+import { readPlan } from "./jfrog.mjs";
+import { exchange } from "./jfrog-runtime.mjs";
+import { references, coverage } from "./conan-coverage.mjs";
 import { auditVerdict } from "./branch-health.mjs";
 
 // Use an allowlist, including for creation and test_package. Do not give recipe
@@ -122,30 +125,31 @@ export function auditResult(doc, expected = []) {
 // Conan's --lockfile reads only requires. Include build and Python requirements
 // without evaluating any project code in the credential-bearing process.
 export async function lockedReferences(root, locks = []) {
-  const refs = new Set();
-  for (const file of locks) {
-    const lock = JSON.parse(await readFile(path.join(root, file), "utf8"));
-    for (const key of [
-      "requires",
-      "build_requires",
-      "python_requires",
-      "config_requires",
-    ]) {
-      for (const item of lock[key] ?? []) {
-        const ref = item.split(/[<#@]/)[0];
-        if (!/^[a-z0-9_+.-]+\/[a-z0-9_+.-]+$/i.test(ref)) {
-          throw new Error("invalid-lock");
-        }
-        refs.add(ref);
-      }
-    }
+  const { runtime, build, unmapped } = await references(root, locks);
+  if (unmapped.length) {
+    throw new Error("invalid-lock");
   }
-  return [...refs].sort();
+  return [...new Set([...runtime, ...build])].sort();
 }
 
 async function probe(integration, value, refs, io) {
   return isolated(async (cwd) => {
     const env = { [integration.secret]: value };
+    if (integration.privateURL) {
+      env.CONAN_HOME = cwd;
+      await invoke(
+        "conan",
+        [
+          "audit",
+          "provider",
+          "add",
+          integration.selected,
+          "--type=private",
+          `--url=${integration.privateURL}`,
+        ],
+        { cwd, env: { CONAN_HOME: cwd } },
+      );
+    }
     if (integration.provider === "CONANCENTER") {
       env.CONAN_HOME = cwd;
     }
@@ -169,7 +173,7 @@ async function probe(integration, value, refs, io) {
           "list",
           ...args,
           "-p",
-          integration.provider.toLowerCase(),
+          integration.selected ?? integration.provider.toLowerCase(),
           "-f",
           "json",
         ],
@@ -199,6 +203,9 @@ export async function executeAudit(input, integration, github, load) {
   if (!slug) {
     return { ...integration, status: "repository-required" };
   }
+  if (integration.mode !== "token") {
+    return verifyRuntime(input, integration, github, load);
+  }
   const { secret, provider } = integration;
   const identities =
     register || input.recover ? await identitiesFor("conan-audit") : [];
@@ -218,6 +225,22 @@ export async function executeAudit(input, integration, github, load) {
   const key = digest([slug, environment, secret]);
   const pending = await checkpoint(["staging", key]);
   const replacement = process.env[secret];
+  if (replacement && process.env.GITHUB_ACTIONS) {
+    return { ...integration, status: "runtime-token-persistence-forbidden" };
+  }
+  if (replacement?.split(".").length === 3) {
+    try {
+      if (
+        JSON.parse(
+          Buffer.from(replacement.split(".")[1], "base64url").toString(),
+        ).iss === "https://token.actions.githubusercontent.com"
+      ) {
+        return { ...integration, status: "github-id-token-forbidden" };
+      }
+    } catch {
+      /* Opaque provider credential. */
+    }
+  }
   let jobEnvironment;
   const effective = async () => {
     const result = await effectiveSecret(github, slug, secret, jobEnvironment);
@@ -353,5 +376,79 @@ export async function executeAudit(input, integration, github, load) {
             String(error.status ?? error.message),
           ),
     };
+  }
+}
+
+async function verifyRuntime(input, integration, github, load) {
+  const result = (status) => ({ ...integration, status });
+  if (
+    integration.mode !== "oidc" ||
+    integration.provider === "CONANCENTER" ||
+    input.register ||
+    input.replace ||
+    input.recover
+  ) {
+    return result("unsafe-or-ambiguous-provider");
+  }
+  const plan = await readPlan(input.root, input.slug);
+  const evidence = await auditRun(
+    github,
+    input.slug,
+    integration,
+    (await load("yaml")).parse,
+  );
+  const ex = evidence.invocation?.exchange;
+  if (
+    !plan ||
+    plan.role !== "audit" ||
+    plan.registry !== "conan" ||
+    plan.auditProvider !== evidence.invocation?.selected ||
+    evidence.workflow !== `.github/workflows/${plan.workflow}` ||
+    plan.url !== ex?.tenant ||
+    plan.provider !== ex.provider ||
+    plan.audience !== ex.audience ||
+    !ex.permission ||
+    evidence.sha !== evidence.tip ||
+    process.env.GITHUB_SHA !== evidence.tip ||
+    evidence.key !== plan.job
+  ) {
+    return { ...result("trusted-exchange-required"), evidence };
+  }
+  if (!["exchange-observed", "unavailable"].includes(evidence.status)) {
+    return { ...result(evidence.status), evidence };
+  }
+  const expected = await references(input.root, integration.locks);
+  const refs = await lockedReferences(input.root, integration.locks);
+  if (!refs.length || expected.unmapped.length) {
+    return result("incomplete-inventory");
+  }
+  const io = {};
+  try {
+    const { token } = await exchange(plan);
+    const status = await probe(
+      {
+        ...integration,
+        selected: plan.auditProvider,
+        secret: `CONAN_AUDIT_PROVIDER_TOKEN_${integration.provider}`,
+        privateURL: plan.url,
+      },
+      token,
+      refs,
+      io,
+    );
+    if (!io.scan) {
+      return result(
+        status === "access-denied" ? "curation-access-denied" : status,
+      );
+    }
+    return {
+      ...result(io.scan.status),
+      identity: "verified",
+      evidence,
+      scan: io.scan,
+      coverage: coverage(expected, refs),
+    };
+  } catch {
+    return result("exchange-or-private-audit-unavailable");
   }
 }

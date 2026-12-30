@@ -1,3 +1,5 @@
+import { references, coverage, scannerCoverage } from "./conan-coverage.mjs";
+import { successfulStep } from "./jfrog-runtime.mjs";
 import path from "node:path";
 import { readdir } from "node:fs/promises";
 import { auditVerdict, branchReader } from "./branch-health.mjs";
@@ -105,6 +107,12 @@ export async function inventory(root, items = [], input = {}) {
       ci: { status: "unknown" },
     });
   }
+  const locks = files.filter((f) => f.endsWith("conan.lock"));
+  const expected = await references(root, locks).catch(() => ({
+    runtime: [],
+    build: [],
+    unmapped: ["unreadable-lockfile"],
+  }));
   const providers = new Map();
   for (const row of rows) {
     for (const audit of row.audits) {
@@ -136,7 +144,8 @@ export async function inventory(root, items = [], input = {}) {
       service: center ? "ConanCenter" : "JFrog Advanced Security with Curation",
       secret: mode === "token" ? tokenPrefix + provider : undefined,
       sources: [...new Set(targets.map((t) => t.source))].sort(),
-      locks: files.filter((f) => f.endsWith("conan.lock")),
+      locks,
+      coverage: coverage(expected),
       workflows: [...matches].sort(),
       status: "unknown",
       registration: center
@@ -162,6 +171,10 @@ export async function inventory(root, items = [], input = {}) {
     for (const scanner of row.scanners) {
       result.push({
         kind: "independent-scanner",
+        coverage: scannerCoverage(
+          expected,
+          input.scans?.[row.workflow]?.[row.job]?.[scanner],
+        ),
         scanner,
         workflow: row.workflow,
         job: row.job,
@@ -290,9 +303,34 @@ export async function auditRun(github, slug, integration, parse) {
   ) {
     return { status: "unavailable" };
   }
-  const status = auditVerdict(job, log);
+  const invocation = matches[0][2];
+  let status = auditVerdict(job, log);
+  if (job.conclusion === "success") {
+    const scan = target.steps[invocation.step];
+    if (!successfulStep(job, scan)) {
+      status = "inventory-only";
+    } else if (invocation.mode === "oidc") {
+      const ex = invocation.exchange;
+      status =
+        ex?.permission &&
+        ex.provider &&
+        ex.audience &&
+        ex.tenant &&
+        successfulStep(job, target.steps[ex.step]) &&
+        run.head_sha === tip
+          ? "exchange-observed"
+          : "exchange-unverified";
+    } else if (
+      invocation.scope === "runtime" &&
+      integration.coverage?.expected.build.length
+    ) {
+      status = "incomplete-coverage";
+    }
+  }
   return {
     status,
+    invocation,
+    key: matches[0][0],
     run: run.id,
     attempt: run.run_attempt,
     job: job.id,
@@ -398,6 +436,9 @@ export async function setupAudit(integration, io, options = {}) {
   });
   if (!options.execute) {
     return response("planned");
+  }
+  if (integration.mode && integration.mode !== "token") {
+    return response("runtime-verification-required");
   }
   const current = await io.evidence();
   if (current.status === "environment-unverified") {

@@ -1,3 +1,4 @@
+import { api, readPlan, reconcileTrust, trust } from "./jfrog.mjs";
 import { inventory } from "./conan-integrations.mjs";
 import { capabilities, providers } from "./provider-accounts.mjs";
 import { onboard } from "./provider-browser.mjs";
@@ -91,10 +92,15 @@ export async function describe(input, services, load) {
       registries.length ? registries : Object.keys(providers)
     ).map((r) => capabilities(r, packages));
   }
-  if (!registries.length || registries.includes("conan")) {
+  {
     const integrations = await inventory(root, packages, input);
     if (integrations.length) {
-      result.integrations = integrations;
+      result.integrations = integrations.filter(
+        (i) =>
+          i.kind === "jfrog" ||
+          !registries.length ||
+          registries.includes("conan"),
+      );
       const conan = result.provider_capabilities?.find(
         (c) => c.registry === "conan",
       );
@@ -131,6 +137,45 @@ export async function providerSetup(input, services, load) {
     root,
   } = input;
   const report = { registry, packages: packages.length };
+  if (input.jfrog) {
+    const plan = await readPlan(root, input.slug);
+    if (!plan) {
+      return { ...report, ok: false, reason: "operator-plan-required" };
+    }
+    const desired = trust(plan);
+    if (input.offline) {
+      return {
+        ...report,
+        ok: true,
+        desired,
+        status: "offline",
+        actual: "unknown",
+      };
+    }
+    const token = execute
+      ? process.env.PRM_JFROG_ADMIN_TOKEN
+      : process.env.PRM_JFROG_READ_TOKEN;
+    if (!token || (execute && process.env.GITHUB_ACTIONS)) {
+      return {
+        ...report,
+        ok: false,
+        desired,
+        reason: execute
+          ? "separate-administrator-required"
+          : "read-token-required",
+      };
+    }
+    return {
+      ...report,
+      ...(await reconcileTrust(
+        input,
+        await services(),
+        await load("yaml"),
+        plan,
+        api(plan.url, { token }),
+      )),
+    };
+  }
   if (onboarding) {
     const tag = providers[registry][1] === "tag";
     const account = tag
@@ -152,7 +197,10 @@ export async function providerSetup(input, services, load) {
   const integrations = await inventory(root, packages, input);
   if (publish) {
     const publication = await remoteRuntime(
-      input,
+      {
+        ...input,
+        uploads: integrations.find((i) => i.kind === "conan")?.upload_jobs,
+      },
       execute && input.slug ? await services() : undefined,
       load,
     );

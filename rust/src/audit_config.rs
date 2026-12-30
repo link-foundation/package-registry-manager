@@ -70,7 +70,7 @@ pub fn apply(items: &mut [Package], config: &Value, workflows: &[Workflow]) -> R
                 distribution.extend(settings.clone());
             }
             let pattern = match item.registry {
-                crate::Registry::Conan => r"conan\s+upload",
+                crate::Registry::Conan => continue, // Filled by the shared job and script tracer.
                 crate::Registry::Vcpkg => r"vcpkg.*(?:x-add-version|registry|publish)",
                 _ => r"cpack|cmake.*--install",
             };

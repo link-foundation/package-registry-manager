@@ -1,3 +1,18 @@
+import {
+  api,
+  artifactory,
+  readPlan,
+  permission,
+  selectServer,
+  trust,
+} from "./jfrog.mjs";
+import {
+  activeUploads,
+  uploadIdentity,
+  publicationProof,
+  exchange,
+} from "./jfrog-runtime.mjs";
+import { publishMatrix, resolveRelease } from "./conan-release.mjs";
 import path from "node:path";
 import { stat } from "node:fs/promises";
 import { invoke, isolated } from "./conan-runtime.mjs";
@@ -135,6 +150,11 @@ export async function publishRecipe(input, io) {
   if (!execute) {
     return {
       status: "planned",
+      profiles: input.profiles?.map(({ name, os, arch }) => ({
+        name,
+        os,
+        arch,
+      })),
       ref,
       steps: input.contribution
         ? [
@@ -191,76 +211,73 @@ export async function publishRecipe(input, io) {
   if (login.status !== "verified") {
     return login;
   }
-  const target = binary(await io.create(pkg), ref);
-  if (!target) {
-    return blocked("unverified-build");
-  }
-  const check = async () =>
-    presence(await io.list(remote, ref), remote.name, target);
-  const before = await check();
-  const missing = ["missing", "missing-binary"].includes(before);
-  if (before !== "present" && !missing) {
-    return blocked(before);
-  }
-  if (missing) {
-    const permission = await io.permission(remote, target);
-    if (permission !== "verified") {
-      return blocked(permission);
-    }
-  }
-  const ci = await io.reconcile(pkg, remote);
-  if (ci.status === "blocked") {
-    return blocked("ci-configuration", { ci });
-  }
-  if (missing) {
-    const latest = await check();
-    if (latest === before) {
-      await io.upload(remote, target);
-    } else if (latest !== "present") {
-      return blocked("remote-changed");
-    }
-    if ((await check()) !== "present") {
-      return blocked("upload-unverified");
-    }
-  }
-  const consumer = binary(await io.install(remote, target), ref);
-  if (consumer?.pattern !== target.pattern) {
-    return blocked("install-unverified");
-  }
-  return {
-    status: "verified",
-    channel: remote.channel,
-    remote: remote.name,
-    target,
-    ci,
-    previous: before,
-    consumer: "verified",
-  };
+  return publishMatrix(input, io, remote, pkg, ref, binary, presence);
 }
 
-const command = (args, options) =>
-  invoke("conan", [...args, "-cc", "core:non_interactive=True"], {
-    ...options,
-    env: {
-      ...(process.env.CONAN_HOME
-        ? { CONAN_HOME: path.resolve(process.env.CONAN_HOME) }
-        : {}),
-      ...options?.env,
-    },
-  });
-const json = async (args, options) =>
-  JSON.parse(await command([...args, "--format=json"], options));
 const credentials = ["CONAN_LOGIN_USERNAME", "CONAN_PASSWORD"];
 export async function remoteRuntime(input, github, load) {
+  const plan = await readPlan(input.root, input.slug);
+  if (!plan) {
+    return runRemote(input, github, load);
+  }
+  trust(plan);
+  if (
+    plan.registry !== "conan" ||
+    plan.role !== "deploy" ||
+    input.contribution ||
+    input.configure ||
+    !/^[-\w.]+$/.test(plan.remote ?? "")
+  ) {
+    return { status: "blocked", reason: "deploy-plan-required" };
+  }
+  const release = await resolveRelease(input, plan.release);
+  if (!input.execute) {
+    return publishRecipe(release, {});
+  }
+  return isolated(async (home) => {
+    const credentials = await exchange(plan);
+    return runRemote({ ...release, remote: plan.remote }, github, load, {
+      home,
+      plan,
+      ...credentials,
+    });
+  });
+}
+
+async function runRemote(input, github, load, runtime) {
+  const command = (args, options) =>
+    invoke("conan", [...args, "-cc", "core:non_interactive=True"], {
+      ...options,
+      env: {
+        ...(runtime
+          ? { CONAN_HOME: runtime.home }
+          : process.env.CONAN_HOME
+            ? { CONAN_HOME: path.resolve(process.env.CONAN_HOME) }
+            : {}),
+        ...options?.env,
+      },
+    });
+  const json = async (args, options) =>
+    JSON.parse(await command([...args, "--format=json"], options));
+
   const { root, slug, environment } = input;
   const scope = { repo: slug, ...(environment ? { environment } : {}) };
-  const secrets = Object.fromEntries(
-    credentials.map((k) => [k, process.env[k]]),
-  );
+  const secrets = runtime
+    ? { CONAN_LOGIN_USERNAME: runtime.actor, CONAN_PASSWORD: runtime.token }
+    : Object.fromEntries(credentials.map((k) => [k, process.env[k]]));
   let configured, actor;
   const native = async () => json(["remote", "list"]);
   const io = {
     async resolve(pkg) {
+      if (runtime) {
+        const url = `${runtime.plan.url}/artifactory/api/conan/${input.remote}`;
+        await command(["remote", "disable", "*"]);
+        await command(["remote", "add", input.remote, url, "--index", "0"]);
+        if (!input.profiles) {
+          await command(["profile", "detect"]);
+        }
+        return destination(await native(), input.remote, url);
+      }
       configured = slug
         ? (await github.variables(scope).effective("CONAN_REMOTE_URL")).value
         : null;
@@ -354,14 +371,20 @@ export async function remoteRuntime(input, github, load) {
       }
       return { status: "verified" };
     },
-    async create(pkg) {
+    async create(pkg, profile) {
       const cwd = path.resolve(root, path.dirname(pkg.manifest));
       if (
         !(await stat(path.join(cwd, "test_package", "conanfile.py"))).isFile()
       ) {
         throw new Error("test-package-required");
       }
-      const args = ["create", ".", "--build=missing"];
+      const args = [
+        "create",
+        ".",
+        "--build=missing",
+        ...(profile?.args ?? []),
+        ...(runtime ? ["-r", input.remote, `--version=${pkg.version}`] : []),
+      ];
       if (input.contribution) {
         args.push(`--name=${pkg.name}`, `--version=${pkg.version}`);
       }
@@ -369,95 +392,104 @@ export async function remoteRuntime(input, github, load) {
     },
     list: (remote, ref) => json(["list", `${ref}#*:*#*`, "-r", remote.name]),
     async permission(remote, target) {
-      // A dry run checks the artifact selection but does not demonstrate deploy access.
-      const match =
-        /^(https:\/\/[^/]+\/artifactory)\/api\/conan\/([\w.-]+)$/.exec(
-          remote.url,
-        );
-      if (
-        !match ||
-        !actor ||
-        secrets.CONAN_LOGIN_USERNAME !== actor ||
-        !secrets.CONAN_PASSWORD
-      ) {
+      const endpoint = artifactory(remote.url);
+      if (!endpoint) {
         return "write-permission-unknown";
       }
-      const response = await fetch(
-        `${match[1]}/api/storage/${match[2]}?permissions`,
-        {
-          headers: {
-            Authorization: `Basic ${Buffer.from(`${actor}:${secrets.CONAN_PASSWORD}`).toString("base64")}`,
-          },
-          redirect: "error",
-          signal: AbortSignal.timeout(15000),
-        },
+      const password =
+        actor === secrets.CONAN_LOGIN_USERNAME
+          ? secrets.CONAN_PASSWORD
+          : undefined;
+      const server = password
+        ? null
+        : await selectServer(undefined, endpoint.url);
+      if (server && (server.status || server.user !== actor)) {
+        return "write-permission-unknown";
+      }
+      return permission(
+        api(endpoint.url, { server, actor, password, token: runtime?.token }),
+        endpoint.repository,
+        actor,
+        target,
       );
-      if (!response.ok) {
-        return response.status === 403
-          ? "access-denied"
-          : "write-permission-unknown";
-      }
-      const permissions = (await response.json()).principals?.users?.[actor];
-      if (!permissions) {
-        return "write-permission-unknown";
-      }
-      if (!permissions.includes("w")) {
-        return "read-only";
-      }
-      await command([
-        "upload",
-        target.pattern,
-        "-r",
-        remote.name,
-        "--check",
-        "--dry-run",
-        "-c",
-      ]);
-      return "verified";
     },
-    async reconcile(pkg, remote) {
-      const workflows = pkg.distribution?.workflows ?? [];
+    async buildInfo(remote, info, results) {
+      if (
+        !runtime ||
+        ![info.name, info.number].every((v) => safeName.test(v))
+      ) {
+        return "unsupported";
+      }
+      try {
+        const doc = await api(runtime.plan.url, { token: runtime.token })(
+          `/artifactory/api/build/${info.name}/${info.number}?project=${runtime.plan.project}`,
+        );
+        const modules = doc?.buildInfo?.modules ?? [];
+        return results.every((r) =>
+          modules.some((m) => m.id === r.target.pattern),
+        )
+          ? "linked"
+          : "unverified";
+      } catch {
+        return "unavailable";
+      }
+    },
+    async reconcile(pkg, remote, targets) {
+      const workflows =
+        input.uploads?.map((w) => w.workflow) ??
+        pkg.distribution?.workflows?.map((w) => w.workflow) ??
+        [];
+      const uncertain = {
+        status: input.configure ? "blocked" : "unknown",
+        action:
+          "Review active upload job, authentication, exact endpoint and trusted run.",
+      };
       if (!slug || !workflows.length) {
+        return uncertain;
+      }
+      let rows;
+      try {
+        rows = await activeUploads(
+          github,
+          slug,
+          workflows,
+          (await load("yaml")).parse,
+        );
+      } catch {
+        return uncertain;
+      }
+      if (!rows.length || rows.some((r) => r.environment !== environment)) {
+        return uncertain;
+      }
+      const modes = rows.map((row) =>
+        uploadIdentity(row, remote, {
+          CONAN_REMOTE_URL:
+            configured ?? (input.configure ? remote.url : undefined),
+        }),
+      );
+      if (modes.every((m) => m === "oidc")) {
+        const proofs = [];
+        for (const row of rows) {
+          const proof = await publicationProof(
+            github,
+            slug,
+            row,
+            targets,
+          ).catch(() => null);
+          if (proof) {
+            proofs.push(proof);
+          }
+        }
         return {
-          status: input.configure ? "blocked" : "unknown",
-          action: "configure-reviewed-upload-workflow",
-          required: {
-            permissions: { contents: "read" },
-            variable: "CONAN_REMOTE_URL",
-            secrets: credentials,
-          },
+          mode: "oidc",
+          status: proofs.length === rows.length ? "verified" : "configured",
+          proofs,
         };
       }
-      for (const { workflow } of workflows) {
-        if (!/^[\w.-]+\.ya?ml$/.test(workflow)) {
-          return { status: "blocked", reason: "invalid-workflow" };
-        }
-        const active = await github.rest.request(
-          `/repos/${slug}/actions/workflows/${workflow}`,
-        );
-        if (
-          active.state !== "active" ||
-          active.path !== `.github/workflows/${workflow}`
-        ) {
-          return { status: "blocked", reason: "enable-upload-workflow" };
-        }
-        const file = await github.rest.request(
-          `/repos/${slug}/contents/${active.path}`,
-        );
-        const source = await invoke("git", ["show", `HEAD:${active.path}`], {
-          cwd: root,
-        });
-        if (
-          !file.content ||
-          Buffer.from(file.content, "base64").toString("utf8") !== source ||
-          !/conan\s+upload/.test(source)
-        ) {
-          return { status: "blocked", reason: "align-upload-workflow" };
-        }
+      if (runtime || !modes.every((m) => m === "token")) {
+        return uncertain;
       }
-      const names = credentials.filter((name) =>
-        workflows.some((w) => w.credential_names?.includes(name)),
-      );
+      const names = credentials;
       const missing = [];
       for (const name of names) {
         if (
@@ -469,7 +501,7 @@ export async function remoteRuntime(input, github, load) {
       }
       const variable =
         !configured &&
-        workflows.some((w) => w.remote_variable === "CONAN_REMOTE_URL");
+        rows.some((r) => r.uploads[0].url === "vars.CONAN_REMOTE_URL");
       if (!variable && !missing.length) {
         return { status: "configured" };
       }
@@ -508,7 +540,7 @@ export async function remoteRuntime(input, github, load) {
         { timeout: 600000 },
       );
     },
-    install: (remote, target) =>
+    install: (remote, target, profile) =>
       isolated((cwd) =>
         json(
           [
@@ -517,6 +549,7 @@ export async function remoteRuntime(input, github, load) {
             "-r",
             remote.name,
             "--build=never",
+            ...(profile?.args ?? []),
             "-cc",
             `core.cache:storage_path=${cwd}`,
           ],

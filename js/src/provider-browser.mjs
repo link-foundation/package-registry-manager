@@ -19,6 +19,8 @@ const unlock = () => waitForScreenUnlock({ wake: async () => {} });
 const passkey =
   /^(?:use|sign in with|log in with) (?:a |your )?(?:passkey|security key)$/i;
 const delegated = {
+  remote:
+    /^(?:sign in with |login with |log in with )?(?:sso|single sign.on|saml)$/i,
   github: /^(?:(?:continue|sign in|log in|login) with )?GitHub$/i,
   microsoft:
     /^(?:(?:continue|sign in|log in|login) with )?Microsoft(?: account)?$/i,
@@ -278,12 +280,54 @@ async function nativeSession(registry, github) {
 export async function onboard(input, github, commander) {
   const identities = await identitiesFor(input.registry);
   const id = (row) => row.username ?? row.email;
-  const native = await nativeSession(input.registry, github);
+  let native = await nativeSession(input.registry, github);
+  let tenant, server;
+  if (input.registry === "conan") {
+    const jf = await import("./jfrog.mjs");
+    tenant = jf.tenant(process.env.JF_URL);
+    server = await jf.selectServer(input.choice?.split(".")[0], tenant);
+    if (server?.status) {
+      return server;
+    }
+    tenant ??= server?.url;
+    if (server) {
+      input = {
+        ...input,
+        choice: input.choice?.includes(".")
+          ? `.${input.choice.split(".")[1]}`
+          : undefined,
+      };
+      native = { accounts: [server.user].filter(Boolean), stale: true };
+      try {
+        if (server.user) {
+          const info = await jf.api(tenant, { server })(
+            `/artifactory/api/security/users/${encodeURIComponent(server.user)}`,
+          );
+          if (info?.name === server.user) {
+            native = { ...native, active: info.name, verified: true };
+          }
+        }
+      } catch {
+        /* An expired profile can resume through the browser. */
+      }
+    }
+    if (!tenant && !identities.length && input.register) {
+      identities.push({ login: "https://jfrog.com/start-free/" });
+    }
+  }
   const result = await accountFlow(input, {
     identities: identities.map(id),
-    identity: async (name) => identities.find((row) => id(row) === name) ?? {},
+    identity: async (name) => ({
+      ...(identities.find((row) => id(row) === name) ?? {}),
+      ...(tenant ? { login: `${tenant}/ui/login`, signup: undefined } : {}),
+    }),
     checkpoint: (identity) =>
-      checkpoint([input.registry, identity.email, identity.signup]),
+      checkpoint([
+        input.registry,
+        identity.email,
+        identity.signup,
+        ...(tenant ? [tenant] : []),
+      ]),
     session: async () => native,
     open: (url) => openPage(url, input, commander),
     unlock,
@@ -333,6 +377,15 @@ export async function onboard(input, github, commander) {
         /* Private or new namespaces may not expose collaborators. */
       }
     }
+  }
+  if (input.registry === "conan" && tenant) {
+    return {
+      ...result,
+      tenant,
+      project: server?.project,
+      registration: "invitation-or-administrator",
+      resume: "jf login, then repeat --onboard",
+    };
   }
   return result;
 }

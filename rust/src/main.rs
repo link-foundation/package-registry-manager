@@ -510,6 +510,18 @@ async fn run_cli() -> Result<()> {
             .probe_registry_state(&discovered)
             .await
     };
+    let integrations = if matches!(args.command, Commands::Inspect | Commands::Plan { .. })
+        || inspection
+            .packages
+            .iter()
+            .any(|p| p.registry == Registry::Conan)
+    {
+        package_registry_manager::provider_driver::discover(&mut inspection)
+            .await
+            .unwrap_or_default()
+    } else {
+        serde_json::Value::Null
+    };
     let mut live_settings = LiveSettings::new();
     if args.verify_publishers && !matches!(args.command, Commands::Setup { .. }) {
         let (browser, profile) = verification_browser(&args)?;
@@ -551,7 +563,7 @@ async fn run_cli() -> Result<()> {
             } else {
                 Box::pin(branch_audit::audit(&inspection, None, vec![], vec![])).await
             };
-            return output_inspection(&inspection, args.format, &audit);
+            return output_inspection(&inspection, args.format, &audit, &integrations);
         }
         Commands::Plan { registry, .. } => registry.iter().copied().collect::<BTreeSet<_>>(),
         Commands::Setup { registry, .. } => registry.iter().copied().collect::<BTreeSet<_>>(),
@@ -585,6 +597,20 @@ async fn run_cli() -> Result<()> {
             publisher,
             ..
         } => {
+            if selected.len() == 1
+                && selected.contains(&Registry::Conan)
+                && package.is_none()
+                && !inspection
+                    .packages
+                    .iter()
+                    .any(|p| p.registry == Registry::Conan && p.publishable)
+                && integrations.is_array()
+            {
+                return write_stdout(&format!(
+                    "{}\n",
+                    serde_json::json!({"registry":"conan","packages":inspection.packages.iter().filter(|p|p.registry==Registry::Conan).count(),"integrations":integrations,"ok":true})
+                ));
+            }
             let options = PlanOptions {
                 container: {
                     let mut container = args.container.clone();

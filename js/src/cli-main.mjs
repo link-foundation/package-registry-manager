@@ -68,6 +68,7 @@ export async function main(args = process.argv.slice(2)) {
       "audit-provider": { type: "string" },
       "recover-audit": { type: "boolean" },
       "replace-audit": { type: "boolean" },
+      jfrog: { type: "boolean" },
       "publish-conan": { type: "boolean" },
       "configure-conan": { type: "boolean" },
       "conan-remote": { type: "string" },
@@ -229,6 +230,7 @@ async function runCommand(values, command, browserOptions, probeOptions) {
     );
   }
   const modes = [
+    values.jfrog,
     values.onboard,
     values["audit-provider"],
     values["publish-conan"],
@@ -251,7 +253,7 @@ async function runCommand(values, command, browserOptions, probeOptions) {
       modes.length !== 1 ||
       roots.length !== 1 ||
       registries.length !== 1 ||
-      (!values.onboard && registries[0] !== "conan") ||
+      (!values.jfrog && !values.onboard && registries[0] !== "conan") ||
       values.all ||
       values.user ||
       values.org ||
@@ -451,7 +453,7 @@ async function runCommand(values, command, browserOptions, probeOptions) {
     : await inspectRepository(repository, { includeSkipped: values.verbose });
   if (
     special ||
-    (command === "setup" &&
+    (["setup", "plan"].includes(command) &&
       registries.join() === "conan" &&
       !values.all &&
       !values.package &&
@@ -463,6 +465,8 @@ async function runCommand(values, command, browserOptions, probeOptions) {
       slug: repositorySlug(discovered.repository),
       packages: selectedPackages(discovered, registries, values.package),
       registry: registries[0],
+      jfrog: values.jfrog,
+      offline: values.offline,
       onboarding: values.onboard,
       register: values.register,
       choice: values.account,
@@ -817,6 +821,9 @@ function outputInspection(inspection, format) {
     return;
   }
   process.stdout.write(`Repository: ${inspection.repository.root}\n`);
+  for (const item of inspection.integrations ?? []) {
+    process.stdout.write(`${JSON.stringify(item)}\n`);
+  }
   if (inspection.branch_protection) {
     process.stdout.write(`${inspection.branch_protection.summary}\n`);
   }
@@ -903,6 +910,9 @@ function outputPlans(plans, format) {
     process.stdout.write(
       `  credentials: ${plan.credential_policy.description}\n`,
     );
+    for (const item of plan.package.distribution?.integrations ?? []) {
+      process.stdout.write(`${JSON.stringify(item)}\n`);
+    }
     if (plan.mode === "complete") {
       process.stdout.write("  trusted publishing is configured\n");
     }

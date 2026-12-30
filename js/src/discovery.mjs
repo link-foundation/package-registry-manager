@@ -2,6 +2,7 @@ import { auditNuget } from "./nuget-preflight.mjs";
 import { gitOrigin } from "./git-origin.mjs";
 import { reviewPath } from "./readiness.mjs";
 import { credentialRequirements } from "./credential-requirements.mjs";
+import { inventory } from "./conan-integrations.mjs";
 import { auditConfig, applyAuditConfig } from "./audit-config.mjs";
 import { cppDistribution } from "./cpp-distribution.mjs";
 import { gradleDistribution } from "./gradle-distribution.mjs";
@@ -340,6 +341,19 @@ export async function inspectRepository(repository, options = {}) {
     },
     packages,
   };
+  if (workflows.length || packages.some((p) => p.registry === "conan")) {
+    const integrations = await inventory(root, packages);
+    if (integrations.length) {
+      inspection.integrations = integrations;
+    }
+    for (const pkg of packages.filter(
+      (p) => p.registry === "conan" && p.distribution,
+    )) {
+      pkg.distribution.workflows =
+        integrations.find((i) => i.kind === "conan")?.upload_jobs ?? [];
+      pkg.distribution.integrations = integrations;
+    }
+  }
   const pages = pagesWorkflow(workflows);
   if (pages) {
     inspection.repository.pages_workflow = pages;
