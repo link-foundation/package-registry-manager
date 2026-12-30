@@ -744,7 +744,7 @@ jobs:
           JAVASCRIPT_SMOKE_BUDGET_SECONDS: 300
         run: >-
           bash scripts/run-with-budget-warning.sh "$JAVASCRIPT_SMOKE_BUDGET_SECONDS" "JavaScript browser smoke test"
-          xvfb-run -a node --test --test-timeout=180000 js/test/browser-parity.test.mjs js/test/publisher-dom.test.mjs
+          xvfb-run -a node --test --test-timeout=180000 js/test/browser-parity.test.mjs js/test/publisher-dom.test.mjs js/test/npm-delivery.test.mjs
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master @ 2026-10-01

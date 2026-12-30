@@ -97,12 +97,19 @@ test(
 
 test(
   "Chromium replaces a lost approval target without raising the tab",
-  { skip: !process.env.PRM_DELIVERY_SCREENSHOT, timeout: 20000 },
+  {
+    skip:
+      !process.env.PRM_DELIVERY_SCREENSHOT &&
+      process.env.PRM_BROWSER_SMOKE !== "1",
+    timeout: 20000,
+  },
   async (t) => {
     const { chromium } = await import("playwright");
     const { registryTarget } = await import("../src/registry-target.mjs");
     const browser = await chromium.launch({
-      executablePath: process.env.PRM_CHROMIUM,
+      ...(process.env.PRM_CHROMIUM
+        ? { executablePath: process.env.PRM_CHROMIUM }
+        : { channel: "chrome" }),
     });
     t.after(() => browser.close());
     const context = await browser.newContext({
@@ -141,7 +148,9 @@ test(
     await observer.setContent(
       `<main style="font:16px system-ui;margin:32px"><h2>npm approval delivery</h2><p>Login completed, then the tab closed.</p><p>Approval control available in a new tab: ${delivered}</p><p>Original window: ${visible}</p></main>`,
     );
-    await observer.screenshot({ path: process.env.PRM_DELIVERY_SCREENSHOT });
+    if (process.env.PRM_DELIVERY_SCREENSHOT) {
+      await observer.screenshot({ path: process.env.PRM_DELIVERY_SCREENSHOT });
+    }
     assert.equal(delivered, true);
     assert.equal(visible, "visible");
   },
