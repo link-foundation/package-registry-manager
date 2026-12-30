@@ -98,6 +98,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 
 
+
+## [0.33.6] - 2026-12-30
+
+### Fixed
+
+- Keep passive npm security-key controls in the background, report native prompt progress and stop on cancellation.
+
+### Fixed
+
+- Retain npm release evidence for excluded names and require build review before bootstrap checkout.
+
+### Fixed
+
+- Trace Conan workflow invocations through scripts, separating release archives, external recipes, provider scans and uploads.
+
+### Added
+
+- Compare JFrog OIDC bindings and repository settings, use isolated short-lived Conan credentials, and report audit, release matrix and clean install evidence separately.
+
+### Fixed
+
+- Recover a lost npm approval tab once, stop on delivery failure and check registry state before repeating a write.
+
+### Fixed
+
+- Recognize npm trusted publisher preflight failures, verify their cause at the selected commit and guard targeted recovery against duplicate releases.
+
 ## [0.33.5] - 2026-12-30
 
 ### Changed
