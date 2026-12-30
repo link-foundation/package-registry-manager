@@ -80,6 +80,8 @@ Unrecognized pages and unverified access remain blocked.
 
 ## Conan Audit
 
+See [the JFrog and Conan guide](issue-294/README.md) for read-only discovery, GitHub OIDC, private Audit, role-specific permissions and the opt-in live tests.
+
 ```sh
 package-registry-manager status --repository tests/fixtures/conan-consumer --registry conan --offline --format json
 package-registry-manager setup --registry conan --audit-provider conancenter --dry-run --offline
@@ -129,8 +131,8 @@ An administrator may need to provision the account. Use `--register` with
 approved login and signup URLs for self-service remotes.
 
 New uploads require positive write evidence. The Artifactory adapter checks
-effective user deploy permission. Group-only or unsupported permission
-responses leave access unknown. For an existing reviewed upload workflow,
+user and group grants on the specific deployment paths. Missing metadata
+leaves access unknown. Local verification and trusted automation are reported separately. For an existing reviewed upload workflow,
 `--configure-conan` allows PRM to supply missing URL and credential settings
 through gh-manager. The recipe must include a test_package. A repeat checks
 the exact recipe revision, package ID and binary revision before uploading,
