@@ -8,7 +8,7 @@ use super::APPROVAL_WINDOW;
 use crate::automation::Automation;
 use crate::{session_lock::ConsoleLock, sign_in_strategy::SignIn, Registry};
 
-pub(crate) const DISCONNECTED: &str = "target disconnected";
+pub const DISCONNECTED: &str = "target disconnected";
 const COOLDOWN: &str = "#cooldownOptin_didOptForCooldown";
 const KEY: &str = "[data-prm-npm-security-key]";
 
