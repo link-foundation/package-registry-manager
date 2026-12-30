@@ -538,6 +538,11 @@ jobs:
     # Backstop only. The budgeted steps below own the real deadline; see
     # scripts/run-with-budget-warning.sh for why that distinction matters.
     timeout-minutes: 30
+    # A cold Intel macOS build spent over 12 minutes compiling with debug
+    # symbols. Keep test assertions enabled and omit the symbol files.
+    env:
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
     concurrency:
       group: ${{ github.workflow }}-${{ (github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.ref) || (github.event_name == 'push' && github.sha) || github.run_id }}-test-${{ matrix.os }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' }}
@@ -596,10 +601,18 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-cargo-test-${{ runner.arch }}-
 
+      - name: Compile test binaries
+        shell: bash
+        env:
+          TEST_BUILD_BUDGET_SECONDS: 660
+        run: >-
+          bash scripts/run-with-budget-warning.sh "$TEST_BUILD_BUDGET_SECONDS" "Test build"
+          cargo test --manifest-path rust/Cargo.toml --all-features --no-run
+
       - name: Run tests
         shell: bash
         env:
-          TEST_BUDGET_SECONDS: 900
+          TEST_BUDGET_SECONDS: 420
         run: >-
           bash scripts/run-with-budget-warning.sh "$TEST_BUDGET_SECONDS" "Test suite"
           cargo test --manifest-path rust/Cargo.toml --all-features --verbose
@@ -612,7 +625,7 @@ jobs:
       - name: Run doc tests
         shell: bash
         env:
-          DOC_TEST_BUDGET_SECONDS: 300
+          DOC_TEST_BUDGET_SECONDS: 120
         run: >-
           bash scripts/run-with-budget-warning.sh "$DOC_TEST_BUDGET_SECONDS" "Doc tests"
           cargo test --manifest-path rust/Cargo.toml --doc --verbose
