@@ -102,7 +102,7 @@ export async function beforeWriteRetry(session, step) {
     const version = session.values.version ?? item.version;
     const state = await (session.options.probePackage ?? probePackage)(
       { ...item, version },
-      session.options,
+      { ...session.options, probeReads: undefined },
     );
     if (
       !version ||

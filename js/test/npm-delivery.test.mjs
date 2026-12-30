@@ -188,3 +188,19 @@ test("verify a live document and require positive absence before another write",
   session.runProcess = async () => ({ code: 0, stdout: "[]" });
   await beforeWriteRetry(session, trust);
 });
+
+test("a cached 404 cannot authorize a second publish after npm accepts the first", async () => {
+  const session = sessionFor();
+  const item = { registry: "npm", name: "example", version: "1.0.0" };
+  session.plan.package = item;
+  session.options.probeReads = new Map();
+  let accepted = false;
+  session.options.fetch = async () =>
+    accepted
+      ? { status: 200, ok: true, json: async () => item }
+      : { status: 404 };
+  const publish = { id: "first-publish" };
+  await beforeWriteRetry(session, publish);
+  accepted = true;
+  await assert.rejects(beforeWriteRetry(session, publish), /not repeated/);
+});
