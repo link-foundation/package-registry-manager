@@ -69,6 +69,11 @@ export async function withFreshLinks(
     }
     const expired = expiredApproval(result);
     const pageFailure = result.approvalPageFailure;
+    if (pageFailure === "authentication cancelled") {
+      throw new Error(
+        "Authentication cancelled. Run the command again when ready.",
+      );
+    }
     if (pageFailure === HUMAN_CHECK_PENDING) {
       // The profile is already being challenged; another link request is what
       // makes npm escalate the check. Stop and wait for the person instead.

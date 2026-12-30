@@ -197,7 +197,9 @@ test("a locked screen pauses approval clicks until the Mac is unlocked", async (
   assert.deepEqual(messages, [
     "The screen is locked; waiting for you to unlock it before continuing.",
     "Screen unlocked; continuing.",
-    '  Clicked "Use security key"; approve with Touch ID or your security key.',
+    "  Security key requested. Waiting for a native prompt.",
+    "  Security key prompt visibility unavailable. Check the existing browser window. Do not click again while pending.",
+    "  Security key approval expired. Resume with a fresh npm link.",
   ]);
 });
 
@@ -279,7 +281,9 @@ test("a Cloudflare human check is reported and pauses the deadline", async () =>
   assert.deepEqual(messages, [
     "  Cloudflare human check is showing; complete it in the browser window.",
     "  Human check passed; continuing.",
-    '  Clicked "Use security key"; approve with Touch ID or your security key.',
+    "  Security key requested. Waiting for a native prompt.",
+    "  Security key prompt visibility unavailable. Check the existing browser window. Do not click again while pending.",
+    "  Security key approval expired. Resume with a fresh npm link.",
   ]);
 });
 
@@ -529,4 +533,37 @@ test("explicit passkey cancellation ends the approval without retry", () => {
     document: { body: { innerText: "Passkey authentication cancelled" } },
   });
   assert.match(state.failure, /cancelled/);
+});
+
+test("a delayed native prompt reports progress without stealing tab focus or retrying cancellation", async () => {
+  const status = [];
+  let probes = 0,
+    clicks = 0;
+  await assert.rejects(
+    withFreshLinks(async () => ({
+      code: 1,
+      approvalPageFailure: await watchNpmApproval(
+        {
+          focus: assert.fail,
+          click: async () => {
+            clicks++;
+          },
+          evaluate: async () =>
+            probes === 2
+              ? { failure: "authentication cancelled" }
+              : { key: true },
+        },
+        {
+          pollIntervalMs: 1,
+          locked: async () => false,
+          log: () => {},
+          onStatus: (s) => status.push(s),
+          prompt: async () => (++probes === 1 ? "absent" : "raised"),
+        },
+      ),
+    })),
+    /cancelled/,
+  );
+  assert.deepEqual(status, ["requested", "unavailable", "visible", "pending"]);
+  assert.equal(clicks, 1);
 });

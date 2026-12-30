@@ -49,6 +49,7 @@ export async function watchNpmApproval(
   page,
   {
     signal,
+    onStatus,
     timeoutMs = APPROVAL_WINDOW_MS,
     pollIntervalMs = 500,
     log = console.log,
@@ -65,7 +66,7 @@ export async function watchNpmApproval(
     return undefined;
   }
   let deadline = Date.now() + timeoutMs;
-  const request = new KeyRequest();
+  const request = new KeyRequest(log, onStatus);
   let sawChallenge = false;
   let raised = false;
 
@@ -96,11 +97,13 @@ export async function watchNpmApproval(
       break;
     }
     if (state?.failure) {
+      if (/expired/.test(state.failure)) {
+        request.expired();
+      }
       await capture("failure");
       return state.failure;
     }
-    // CDP may report visible even while background animation frames are suspended.
-    if (!raised && (state?.key || state?.challenge)) {
+    if (!raised && state?.challenge) {
       raised = true;
       await page.focus?.();
     }
@@ -124,7 +127,7 @@ export async function watchNpmApproval(
     if (signal?.aborted) {
       break;
     }
-    const keyLabel = state?.keyLabel || "Use security key";
+
     if (!request.pending && state?.cooldown === false) {
       await page.click(COOLDOWN, { timeout: 1_000 }).catch(() => {});
     } else if (!request.pending && state?.key) {
@@ -132,22 +135,18 @@ export async function watchNpmApproval(
         break;
       }
       // A click can start navigation before its driver acknowledgement arrives.
-      request.pending = true;
-      const clicked = await page.click(KEY, { timeout: 1_000 }).then(
-        () => true,
-        () => {
-          log(`  Could not click "${keyLabel}"`);
-          return false;
-        },
-      );
-      if (clicked && !signal?.aborted) {
-        log(
-          `  Clicked "${keyLabel}"; approve with Touch ID or your security key.`,
-        );
-      }
+      request.requested();
+      await page.click(KEY, { timeout: 1_000 }).catch(() => {
+        if (!signal?.aborted) {
+          log(
+            "  Click acknowledgement unavailable. Waiting for the existing request.",
+          );
+        }
+      });
     }
     if (Date.now() >= deadline) {
       await capture("deadline");
+      request.expired();
       return "the browser approval deadline elapsed";
     }
     await delay(pollIntervalMs, undefined, { signal }).catch(() => {});

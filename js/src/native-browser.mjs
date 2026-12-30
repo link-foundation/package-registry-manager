@@ -287,6 +287,7 @@ export async function driveNativeSignIn(
     app,
     log = console.error,
     signal,
+    onStatus,
     timeoutMs = APPROVAL_WINDOW_MS,
     pollIntervalMs = 500,
     run = osascript,
@@ -302,7 +303,7 @@ export async function driveNativeSignIn(
   }
   let deadline = Date.now() + timeoutMs;
   let submitted = false;
-  const request = new KeyRequest();
+  const request = new KeyRequest(log, onStatus);
   let focused = false;
   let read = 0;
   let sawChallenge = false;
@@ -352,6 +353,12 @@ export async function driveNativeSignIn(
         sawChallenge = false;
         log(CHALLENGE_PASSED);
       }
+      if (parsed.state?.failure) {
+        if (/expired/.test(parsed.state.failure)) {
+          request.expired();
+        }
+        return parsed.state.failure;
+      }
       await request.observe(parsed.state, signal);
       if (signal?.aborted) {
         return;
@@ -368,7 +375,7 @@ export async function driveNativeSignIn(
         submitted = true;
       }
       if (step.requestedKey) {
-        request.pending = true;
+        request.requested();
       }
       if (step.focused) {
         focused = true;
@@ -377,10 +384,6 @@ export async function driveNativeSignIn(
         const pressed = await run(tabScript(app, id, PRESS.key));
         if (pressed.stdout === "missing") {
           request.pending = false;
-        } else if (pressed.stdout === "clicked") {
-          log(
-            `  Clicked "${parsed.state?.keyLabel || "Use security key"}"; approve with Touch ID or your security key.`,
-          );
         }
       } else if (step.press === "submit") {
         const pressed = await run(tabScript(app, id, PRESS.submit));
@@ -394,6 +397,7 @@ export async function driveNativeSignIn(
       }
     }
     if (Date.now() >= deadline) {
+      request.expired();
       return "the browser approval deadline elapsed";
     }
     await delay(pollIntervalMs, undefined, { signal }).catch(() => {});
