@@ -256,6 +256,25 @@ export async function traceJobs(doc, workflow, read) {
           }
           if (/^(?:create|install)\s/.test(args)) {
             const info = build(args, file);
+            info.step = index;
+            if (info.command === "install") {
+              const flags = args.replace(/["']/g, "");
+              const remotes = [
+                ...flags.matchAll(/\s(?:--remote|-r)[=\s]+(\S+)/g),
+              ];
+              const policy = [
+                ...flags.matchAll(/\s(?:--build|-b)[=\s]+(\S+)/g),
+              ];
+              const target =
+                remotes.length === 1 ? clean(remotes[0][1]) : undefined;
+              info.remote = target;
+              info.binary_only =
+                policy.length === 1 && policy[0][1] === "never";
+              if (target && remote?.name === target && login?.name === target) {
+                info.url = remote.url;
+                info.authentication = login.mode;
+              }
+            }
             if (
               info.version === "from-script" &&
               typeof env.VERSION === "string"

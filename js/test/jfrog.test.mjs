@@ -136,6 +136,9 @@ test("read-only preview, explicit local/remote/virtual provisioning, repeat, dri
   let writes = 0;
   const request = async (route, method = "GET", value) => {
     if (method === "GET") {
+      if (route.endsWith("/identity_mappings")) {
+        return [...state.values()].filter((value) => value.claims);
+      }
       return state.get(route) ?? null;
     }
     writes++;
@@ -174,6 +177,9 @@ test("read-only preview, explicit local/remote/virtual provisioning, repeat, dri
   assert.equal(await verify(), "write-permission-unknown");
   deploy.repo["exclude-patterns"] = [];
   const mapping = [...state.values()].at(-1);
+  state.set("another", { ...mapping, name: "catch-all", claims: {} });
+  assert.equal((await syncResources(desired, request)).at(-1).state, "drift");
+  state.delete("another");
   mapping.claims.ref = "*";
   assert.equal(
     (await syncResources(desired, request, true)).at(-1).state,
@@ -214,7 +220,11 @@ test("gh-manager compares current SHA and writes the selected workflow once", as
   };
   const { mapping, provider } = trust(plan);
   const request = async (route) =>
-    route.endsWith("/release") ? mapping : provider;
+    route.endsWith("/identity_mappings")
+      ? [mapping]
+      : route.endsWith("/release")
+        ? mapping
+        : provider;
   const run = (execute) =>
     reconcileTrust(
       { execute, slug: plan.repository, registry: "conan" },
@@ -546,6 +556,32 @@ test("an authenticated consumer installs with public remotes disabled and no dep
   assert.equal(
     (await workflowPlan(consumer, next.source, yaml, read)).changed,
     false,
+  );
+});
+
+test("consumer trust requires a binary-only install in the selected step on the intended remote", async () => {
+  const consumer = { ...plan, role: "read", group: "team-read" };
+  for (const command of [
+    "conan install . -r public --build=never",
+    "conan install . -r packages --build=missing",
+    "conan install . -r packages --build=never --build=missing",
+    "echo pending\n      - run: conan install . -r packages --build=never",
+  ]) {
+    await assert.rejects(
+      workflowPlan(
+        consumer,
+        workflow.replace("bash release.sh", command),
+        yaml,
+        read,
+      ),
+      /review-install-command/,
+    );
+  }
+  await assert.rejects(
+    workflowPlan(plan, workflow, yaml, async () =>
+      (await read()).replaceAll("packages", "other"),
+    ),
+    /review-upload-command/,
   );
 });
 

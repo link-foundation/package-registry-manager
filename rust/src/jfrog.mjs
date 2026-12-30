@@ -454,6 +454,18 @@ export async function syncResources(plan, request, execute = false) {
         : matches(actual, desired)
           ? "aligned"
           : "drift";
+    // A less restrictive sibling can match the same token before this
+    // mapping. Require a dedicated provider and visibility into its rules.
+    if (desired.claims && rows.at(-1)?.actual) {
+      const rules = await request(post);
+      if (
+        !Array.isArray(rules) ||
+        rules.length !== (actual ? 1 : 0) ||
+        rules.some((rule) => rule.name !== desired.name)
+      ) {
+        state = "drift";
+      }
+    }
     // Never widen, retarget or replace an existing mapping, proxy or repository.
     if (execute && state === "missing") {
       if ((await request(route)) !== null) {
@@ -579,11 +591,7 @@ export async function workflowPlan(plan, source, yaml, read) {
       `CONAN_AUDIT_PROVIDER_TOKEN_${plan.auditProvider.toUpperCase().replaceAll("-", "_")}`
     ] = output("oidc-token");
   } else if (plan.registry === "conan") {
-    if (
-      !key(plan.remote) ||
-      (plan.role === "read" &&
-        !current?.builds.some((b) => b.command === "install"))
-    ) {
+    if (!key(plan.remote)) {
       throw new Error("missing-remote");
     }
     env.CONAN_LOGIN_USERNAME = output("oidc-user");
@@ -667,12 +675,37 @@ export async function workflowPlan(plan, source, yaml, read) {
   const next = (await traceJobs(updated, plan.workflow, read)).find(
     (r) => r.job === plan.job,
   );
+  const runtimeStep = updated.jobs[plan.job].steps.findIndex(
+    (step) => step.id === plan.step,
+  );
+  if (plan.registry === "conan" && plan.role === "read") {
+    const installs = next?.builds.filter(
+      (b) => b.command === "install" && b.step === runtimeStep,
+    );
+    if (
+      !installs?.length ||
+      next.uploads.length ||
+      installs.some(
+        (b) =>
+          !b.binary_only ||
+          b.remote !== plan.remote ||
+          b.url !== env.CONAN_REMOTE_URL ||
+          b.authentication !== "oidc",
+      )
+    ) {
+      throw new Error("review-install-command");
+    }
+  }
   if (
     plan.registry === "conan" &&
     plan.role === "deploy" &&
     (!next?.uploads.length ||
       next.uploads.some(
-        (u) => u.auth?.mode !== "oidc" || u.url !== env.CONAN_REMOTE_URL,
+        (u) =>
+          u.step !== runtimeStep ||
+          u.remote !== plan.remote ||
+          u.auth?.mode !== "oidc" ||
+          u.url !== env.CONAN_REMOTE_URL,
       ))
   ) {
     throw new Error("review-upload-command");
