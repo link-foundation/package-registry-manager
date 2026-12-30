@@ -151,8 +151,10 @@ test("bootstrap review is visible in plans and pins the fetched commit before ch
       ],
       { encoding: "utf8" },
     );
+  const text = render("text");
+  assert.match(text, /PRM_REVIEWED_BIN_SMOKE/);
   assert.match(
-    render("text"),
+    text,
     /PRM_REVIEWED_NPM_BUILD.*npm ci --ignore-scripts.*prepack.*prepare/,
   );
   assert.deepEqual(JSON.parse(render("json"))[0].package.npm_build_hooks, [

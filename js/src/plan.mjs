@@ -506,10 +506,9 @@ function flowPlan(inspection, packageInfo, options) {
   const plan = basePlan(inspection, packageInfo, steps);
   if (
     packageInfo.authentication_gate &&
-    !packageInfo.authentication_gate.ineffective &&
-    steps.length
+    !packageInfo.authentication_gate.ineffective
   ) {
-    steps[0].description += ` ${guidance(packageInfo, environment, workflow)}`;
+    plan.credential_policy.description += ` ${guidance(packageInfo, environment, workflow)}`;
   }
   if (mode) {
     plan.mode = mode;

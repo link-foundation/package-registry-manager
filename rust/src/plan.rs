@@ -574,14 +574,14 @@ fn flow_plan(inspection: &Inspection, package: &Package, options: &PlanOptions) 
         .as_ref()
         .is_some_and(|gate| !gate.ineffective)
     {
-        if let Some(step) = plan.steps.first_mut() {
-            step.description.push(' ');
-            step.description.push_str(&crate::activation::guidance(
+        plan.credential_policy.description.push(' ');
+        plan.credential_policy
+            .description
+            .push_str(&crate::activation::guidance(
                 package,
                 workflow.as_deref(),
                 environment.as_deref(),
             ));
-        }
     }
     plan.mode = mode;
     plan.prerequisites = plan_prerequisites(&plan, options.environment.as_ref(), &options.browser);

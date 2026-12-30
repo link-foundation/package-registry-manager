@@ -19,7 +19,7 @@ fn consumer(item: &Package, id: &str, job: &Value) -> Option<Value> {
                 Registry::Npm => {
                     s["env"]
                         .get("NPM_PACKAGE")
-                        .unwrap_or(&job["env"]["NPM_PACKAGE"])
+                        .unwrap_or_else(|| &job["env"]["NPM_PACKAGE"])
                         .as_str()
                         == Some(item.name.as_str())
                         && (run.contains("verify-npm-trust.mjs")
@@ -40,13 +40,18 @@ fn consumer(item: &Package, id: &str, job: &Value) -> Option<Value> {
         .map(str::to_owned)
         .or_else(|| auth["uses"].as_str().map(|s| format!("Run {s}")));
     let upload = item.registry != Registry::Npm && item.workflow_jobs.iter().any(|j| j == id);
-    Some(
-        json!({"workflow":item.workflow,"job":id,"name":job["name"].as_str().unwrap_or(id),
- "environment":job["environment"].get("name").unwrap_or(&job["environment"]),
- "role":if upload{"upload"}else{"authentication-only"},"step":step,
- "step_gate":item.authentication_gate.as_ref().is_some_and(|gate|condition.contains(&format!("vars.{}",gate.variable))),
- "excludes_pr":condition.contains("github.event_name != 'pull_request'"),"legacy_key":legacy}),
-    )
+    let environment = &job["environment"];
+    Some(json!({
+        "workflow": item.workflow,
+        "job": id,
+        "name": job["name"].as_str().unwrap_or(id),
+        "environment": environment.get("name").unwrap_or(environment),
+        "role": if upload { "upload" } else { "authentication-only" },
+        "step": step,
+        "step_gate": item.authentication_gate.as_ref().is_some_and(|gate|condition.contains(&format!("vars.{}",gate.variable))),
+        "excludes_pr": condition.contains("github.event_name != 'pull_request'"),
+        "legacy_key": legacy
+    }))
 }
 
 pub(crate) fn audit(items: &mut [Package], workflows: &[Workflow]) {
@@ -153,9 +158,14 @@ fn observation(item: &Package, c: &Value, release: &Value) -> Option<Value> {
     } else {
         "unconfirmed"
     };
-    Some(
-        json!({"job":c["job"],"job_id":job["id"],"version":release["version"],"head_sha":release["run"]["head_sha"],"at":login["completedAt"].as_str().or(job["completedAt"].as_str()).or(release["run"]["updated_at"].as_str()),"exchange":exchange,"upload":upload}),
-    )
+    let at = login["completedAt"]
+        .as_str()
+        .or_else(|| job["completedAt"].as_str())
+        .or_else(|| release["run"]["updated_at"].as_str());
+    Some(json!({
+        "job": c["job"], "job_id": job["id"], "version": release["version"],
+        "head_sha": release["run"]["head_sha"], "at": at, "exchange": exchange, "upload": upload
+    }))
 }
 
 /// Keep historical publication, workflow activation and registry settings independent.

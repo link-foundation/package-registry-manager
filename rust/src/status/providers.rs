@@ -49,13 +49,12 @@ pub(super) async fn gate_state(
     } else {
         scopes[&repo]
     };
-    let resolve = |env: Option<&str>| match env {
-        None => inherited,
-        Some(e) => match scopes.get(&env_path(e)).copied() {
+    let resolve = |env: Option<&str>| {
+        env.map_or(inherited, |e| match scopes.get(&env_path(e)).copied() {
             Some("absent") => inherited,
             Some(state) => state,
             None => "unknown",
-        },
+        })
     };
     let effective = resolve(item.environment.as_deref());
     if let Some(consumers) = item

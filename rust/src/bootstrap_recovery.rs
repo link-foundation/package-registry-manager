@@ -112,8 +112,11 @@ mod first_publication {
         let message="npm trusted publisher verification failed for @org/server (HTTP 404). The package is unavailable publicly. A maintainer must publish the first public version";
         let names = |log| super::bootstrap_for(log, Some(("@org/server", "server.yml")));
         assert_eq!(names(message), ["@org/server"]);
-        assert!(names("HTTP 404").is_empty());
-        assert!(names(&message.replace("server", "other")).is_empty());
+        assert_eq!(names("HTTP 404"), Vec::<String>::new());
+        assert_eq!(
+            names(&message.replace("server", "other")),
+            Vec::<String>::new()
+        );
     }
     #[test]
     fn diagnostic_requires_both_identifiers() {
