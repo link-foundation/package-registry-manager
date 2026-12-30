@@ -45,7 +45,7 @@ export function matrix(release) {
       ]) {
         for (const v of values) {
           if (
-            !/^[hb]:[\w.*:+-]+=[\w.+-]+$/.test(v) ||
+            !/^[hb]:(?:[\w.*+-]+\/[\w.*+-]+:)?[\w.*:+-]+=[\w.+-]+$/.test(v) ||
             /^h:(?:os|arch)=/.test(v) ||
             /token|secret|password/i.test(v)
           ) {

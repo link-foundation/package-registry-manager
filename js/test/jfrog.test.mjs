@@ -464,9 +464,10 @@ test("interrupted multi-profile upload resumes missing binaries and refuses a co
       build: "build",
       host: arch,
       settings: ["h:compiler.cppstd=23"],
-      options: ["h:shared=False"],
+      options: ["h:lib/*:shared=False"],
     })),
   });
+  assert.deepEqual(profiles[0].args.slice(-2), ["-o:h", "lib/*:shared=False"]);
   const packages = [{ registry: "conan", name: "lib", version: "1" }];
   const graph = (p) => ({
     graph: {

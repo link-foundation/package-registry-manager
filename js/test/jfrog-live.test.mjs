@@ -124,6 +124,10 @@ test(
           '    name = "prmprobe"',
           '    version = "1.0"',
           '    settings = "os", "arch"',
+          '    options = {"shared": [True, False]}',
+          '    default_options = {"shared": True}',
+          "    def validate(self):",
+          "        assert not self.options.shared",
         ].join("\n"),
       );
       await file(
@@ -155,6 +159,7 @@ test(
             arch,
             host: "profile",
             build: "profile",
+            options: ["h:prmprobe/*:shared=False"],
           })),
         },
       );
