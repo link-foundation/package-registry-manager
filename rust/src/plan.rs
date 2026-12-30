@@ -113,11 +113,13 @@ fn build_plan(inspection: &Inspection, package: &Package, options: &PlanOptions)
         .next()
         .unwrap_or_default()
         .to_ascii_lowercase();
-    let reason = if package
-        .audit
-        .get("registry_identity")
-        .and_then(serde_json::Value::as_str)
-        == Some("possible foreign package collision")
+    let reason = if (package.registry == Registry::Npm
+        && package.audit.contains_key("registry_identity"))
+        || package
+            .audit
+            .get("registry_identity")
+            .and_then(serde_json::Value::as_str)
+            == Some("possible foreign package collision")
     {
         Some("confirm registry package ownership")
     } else if package
@@ -530,6 +532,16 @@ fn flow_plan(inspection: &Inspection, package: &Package, options: &PlanOptions) 
         {
             fetch.command.as_mut().expect("fetch command").args[2].clone_from(reference);
             fetch.title = format!("Fetch bootstrap ref {reference}");
+        }
+    }
+    if package.audit.contains_key("npm_build_hooks")
+        && steps.iter().any(|s| s.id == "prepare-worktree")
+    {
+        if let Some(sign) = steps.iter().position(|s| s.id == "check-sign-in") {
+            let check = steps.remove(sign);
+            if let Some(index) = steps.iter().position(|s| s.id == "prepare-worktree") {
+                steps.insert(index + 1, check);
+            }
         }
     }
     // Pages readiness belongs to the repository, so it is checked in every mode.

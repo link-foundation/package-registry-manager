@@ -21,7 +21,8 @@ export async function workflowReport(inspection, options) {
       inspection.packages
         .filter(
           (item) =>
-            !exclusion(item) &&
+            (!exclusion(item) ||
+              (item.registry === "npm" && item.publishable)) &&
             (!options.package || item.name === options.package) &&
             (!options.registries?.length ||
               options.registries.includes(item.registry)),

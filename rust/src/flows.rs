@@ -271,7 +271,7 @@ pub fn npm_flow(package: &Package, context: &FlowContext<'_>) -> Vec<SetupStep> 
             "pack",
             "Pack the package",
             StepKind::Command,
-            "Pack the clean checkout without lifecycle scripts and print the file list and size for review.",
+            crate::npm_package::build_description(package),
         )
         .command(
             "npm",

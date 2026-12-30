@@ -295,3 +295,40 @@ fn names_the_development_directories_a_tarball_would_publish() {
         Vec::<String>::new()
     );
 }
+
+#[test]
+fn build_review_precedes_checkout_and_sign_in() {
+    let plan = npm_plan(
+        |p| {
+            p.exists_on_registry = Some(false);
+            p.audit.insert(
+                "npm_build_hooks".into(),
+                serde_json::json!(["prepack", "prepare"]),
+            );
+        },
+        false,
+    );
+    let steps = ids(&plan);
+    assert!(
+        steps.iter().position(|id| *id == "fetch-default-branch")
+            < steps.iter().position(|id| *id == "check-sign-in")
+    );
+    let pack = plan.steps.iter().find(|s| s.id == "pack").unwrap();
+    assert!(pack.description.contains("PRM_REVIEWED_NPM_BUILD"));
+    assert!(pack.description.contains("npm ci --ignore-scripts, then npm run --ignore-scripts prepack, then npm run --ignore-scripts prepare"));
+}
+
+#[test]
+fn foreign_registry_identity_blocks_even_a_matching_workflow() {
+    let plan = npm_plan(
+        |p| {
+            registry_state(true, false)(p);
+            p.audit.insert(
+                "registry_identity".into(),
+                serde_json::json!("likely unrelated package name collision"),
+            );
+        },
+        false,
+    );
+    assert!(plan.steps.is_empty());
+}

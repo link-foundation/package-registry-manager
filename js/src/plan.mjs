@@ -472,6 +472,17 @@ function flowPlan(inspection, packageInfo, options) {
       fetch.title = `Fetch bootstrap ref ${ref}`;
     }
   }
+  if (packageInfo.npm_build_hooks?.length) {
+    const sign = steps.findIndex((s) => s.id === "check-sign-in");
+    if (sign >= 0 && steps.some((s) => s.id === "prepare-worktree")) {
+      const [check] = steps.splice(sign, 1);
+      steps.splice(
+        steps.findIndex((s) => s.id === "prepare-worktree") + 1,
+        0,
+        check,
+      );
+    }
+  }
   // Pages readiness belongs to the repository, so it is checked in every mode.
   const pages = inspection.repository.pages_workflow;
   if (slug && pages) {

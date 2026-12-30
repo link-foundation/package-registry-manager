@@ -23,6 +23,19 @@ export function validatePlan(plan, execute = true) {
   if (execute && plan.skipped_reason && !proposesWorkflow(plan)) {
     throw new Error(plan.skipped_reason);
   }
+  if (
+    execute &&
+    plan.package.exists_on_registry === false &&
+    plan.package.npm_build_hooks?.length &&
+    !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(
+      process.env.PRM_REVIEWED_NPM_BUILD ?? "",
+    )
+  ) {
+    const pack = plan.steps.find((s) => s.id === "pack");
+    if (pack) {
+      throw new Error(pack.description);
+    }
+  }
   const python = plan.prerequisites?.find(
     (item) => item.id === "python" && item.ok === false,
   );

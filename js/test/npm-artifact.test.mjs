@@ -99,3 +99,59 @@ test(
     );
   },
 );
+
+test("bootstrap review is visible in plans and pins the fetched commit before checkout", async (t) => {
+  const { execFileSync } = await import("node:child_process");
+  const { inspectRepository } = await import("../src/discovery.mjs");
+  const { buildPlans } = await import("../src/plan.mjs");
+  const { validatePlan } = await import("../src/setup-batch.mjs");
+  const { checkFetchedBuild } = await import("../src/npm-artifact.mjs");
+  const root = await temporary(t);
+  const git = (...args) =>
+    execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+  git("init", "-q");
+  await writeFile(
+    path.join(root, "package.json"),
+    JSON.stringify({
+      name: "@org/demo",
+      version: "1.0.0",
+      scripts: { prepare: "exit 1", prepack: "exit 1" },
+    }),
+  );
+  git("add", ".");
+  git(
+    "-c",
+    "user.name=test",
+    "-c",
+    "user.email=t@example.com",
+    "commit",
+    "-qm",
+    "one",
+  );
+  const inspection = await inspectRepository(root);
+  Object.assign(inspection.packages[0], {
+    exists_on_registry: false,
+    workflow: "release.yml",
+  });
+  const [plan] = buildPlans(inspection);
+  assert.deepEqual(plan.package.npm_build_hooks, ["prepack", "prepare"]);
+  assert.match(
+    plan.steps.find((s) => s.id === "pack").description,
+    /npm ci --ignore-scripts.*prepack.*prepare/,
+  );
+  const before = process.env.PRM_REVIEWED_NPM_BUILD;
+  t.after(() => {
+    if (before === undefined) {
+      delete process.env.PRM_REVIEWED_NPM_BUILD;
+    } else {
+      process.env.PRM_REVIEWED_NPM_BUILD = before;
+    }
+  });
+  delete process.env.PRM_REVIEWED_NPM_BUILD;
+  assert.throws(() => validatePlan(plan), /PRM_REVIEWED_NPM_BUILD/);
+  git("fetch", "-q", ".", "HEAD");
+  const sha = git("rev-parse", "HEAD");
+  assert.throws(() => checkFetchedBuild(plan, "0".repeat(40)), new RegExp(sha));
+  assert.equal(checkFetchedBuild(plan, sha), sha);
+  assert.equal(checkFetchedBuild(plan, sha), sha);
+});

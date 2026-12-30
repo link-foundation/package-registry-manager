@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import {
+  checkFetchedBuild,
   prepareBuild,
   validateExports,
   artifactDigest,
@@ -518,6 +519,22 @@ export class SetupSession extends SetupChecks {
       }
     }
     if (step.id === "prepare-worktree") {
+      if (
+        this.plan.package.registry === "npm" &&
+        (this.plan.package.npm_build_hooks?.length ||
+          existsSync(
+            path.join(this.plan.repository.root, ".git", "FETCH_HEAD"),
+          ))
+      ) {
+        const sha = checkFetchedBuild(this.plan);
+        step = {
+          ...step,
+          command: {
+            ...step.command,
+            args: [...step.command.args.slice(0, -1), sha],
+          },
+        };
+      }
       this.temporary = await mkdtemp(path.join(os.tmpdir(), "prm-release-"));
       this.ensureCleanupRegistered();
       this.values.worktree = path.join(this.temporary, "worktree");

@@ -31,6 +31,16 @@ fn validate_plan(plan: &SetupPlan, execute: bool) -> Result<()> {
         }
     }
     if execute {
+        if plan.package.exists_on_registry == Some(false)
+            && plan.package.audit.contains_key("npm_build_hooks")
+        {
+            if let Some(pack) = plan.steps.iter().find(|s| s.id == "pack") {
+                let pin = std::env::var("PRM_REVIEWED_NPM_BUILD").unwrap_or_default();
+                if !matches!(pin.len(), 40 | 64) || !pin.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    bail!("{}", pack.description);
+                }
+            }
+        }
         if let Some(item) = plan
             .prerequisites
             .iter()

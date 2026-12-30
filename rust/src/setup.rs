@@ -620,6 +620,22 @@ impl<'a> Session<'a> {
                 return Ok(());
             }
         }
+        let mut pinned;
+        let step = if step.id == "prepare-worktree"
+            && self.plan.package.registry == crate::Registry::Npm
+            && (self.plan.package.audit.contains_key("npm_build_hooks")
+                || std::path::Path::new(&self.plan.repository.root)
+                    .join(".git/FETCH_HEAD")
+                    .is_file())
+        {
+            pinned = step.clone();
+            if let Some(arg) = pinned.command.as_mut().and_then(|c| c.args.last_mut()) {
+                *arg = pack_session::check_fetched_build(self.plan)?;
+            }
+            &pinned
+        } else {
+            step
+        };
         if step.id == "prepare-worktree" {
             let temporary = tempfile::Builder::new().prefix("prm-release-").tempdir()?;
             let destination = temporary.path().to_string_lossy().into_owned();

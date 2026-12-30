@@ -121,10 +121,7 @@ fn validate_exports(target: &serde_json::Value, packed: &serde_json::Value) -> R
 pub(super) fn prepare_build(cwd: &std::path::Path, worktree: Option<&String>) -> Result<()> {
     let manifest: serde_json::Value =
         serde_json::from_slice(&std::fs::read(cwd.join("package.json"))?)?;
-    let hooks: Vec<_> = ["prepack", "prepare"]
-        .into_iter()
-        .filter(|key| manifest["scripts"][*key].is_string())
-        .collect();
+    let hooks = crate::npm_package::build_hooks(&manifest);
     if hooks.is_empty() {
         return Ok(());
     }
@@ -158,6 +155,29 @@ pub(super) fn prepare_build(cwd: &std::path::Path, worktree: Option<&String>) ->
         run(&["run", "--ignore-scripts", hook])?;
     }
     Ok(())
+}
+
+pub(super) fn check_fetched_build(plan: &crate::SetupPlan) -> Result<String> {
+    let git = |args: &[&str]| -> Result<String> {
+        let output = std::process::Command::new("git")
+            .args(args)
+            .current_dir(&plan.repository.root)
+            .output()?;
+        if !output.status.success() {
+            bail!("Cannot inspect the fetched npm build revision");
+        }
+        Ok(String::from_utf8(output.stdout)?.trim().to_owned())
+    };
+    let sha = git(&["rev-parse", "--verify", "FETCH_HEAD^{commit}"])?;
+    let manifest = serde_json::from_str(&git(&[
+        "show",
+        &format!("{sha}:{}", plan.package.manifest),
+    ])?)?;
+    let hooks = crate::npm_package::build_hooks(&manifest);
+    if !hooks.is_empty() && std::env::var("PRM_REVIEWED_NPM_BUILD").as_ref() != Ok(&sha) {
+        bail!("Fetched revision differs from build review. Review {hooks:?} and dependencies, then resume with PRM_REVIEWED_NPM_BUILD={sha}.");
+    }
+    Ok(sha)
 }
 
 #[cfg(test)]

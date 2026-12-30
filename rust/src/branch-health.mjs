@@ -116,6 +116,20 @@ export async function ciHealth({ reader, slug, branch, tip, releases = [] }) {
           job.conclusion === "failure" ? await reader.log(job.id) : "",
         );
       }
+      if (
+        release &&
+        job.conclusion === "failure" &&
+        /verify npm (?:trusted publisher|access)|npm.*preflight/i.test(job.name)
+      ) {
+        const log = await reader.log(job.id).catch(() => null);
+        if (
+          /\[cause\]:.*HTTP 404/i.test(log) &&
+          /at token .*npm-identity|token exchange/i.test(log)
+        ) {
+          item.cause = "npm-token-exchange-http-404";
+          item.publisher_settings = "unknown";
+        }
+      }
       result.jobs.push(item);
     }
   }

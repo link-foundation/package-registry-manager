@@ -252,3 +252,32 @@ pub async fn verify_bins(source: &Path, prefix: &Path, name: &str, verbose: bool
     }
     Ok(())
 }
+
+pub(crate) fn build_hooks(manifest: &serde_json::Value) -> Vec<&'static str> {
+    ["prepack", "prepare"]
+        .into_iter()
+        .filter(|key| {
+            manifest["scripts"][*key]
+                .as_str()
+                .is_some_and(|v| !v.is_empty())
+        })
+        .collect()
+}
+
+pub(crate) fn build_description(package: &crate::Package) -> String {
+    let pack="Run npm pack --ignore-scripts in the disposable worktree and print the file list and size for review.";
+    let Some(hooks) = package
+        .audit
+        .get("npm_build_hooks")
+        .and_then(serde_json::Value::as_array)
+    else {
+        return pack.into();
+    };
+    let commands = hooks
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .map(|h| format!("npm run --ignore-scripts {h}"))
+        .collect::<Vec<_>>()
+        .join(", then ");
+    format!("Review dependencies and hooks at the exact pushed revision. Set PRM_REVIEWED_NPM_BUILD to its full commit SHA and rerun. Run npm ci --ignore-scripts, then {commands}. {pack}")
+}

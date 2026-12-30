@@ -598,7 +598,7 @@ function parseNpm(contents, manifest) {
     return null;
   }
   const publishable = metadata.private !== true;
-  return packageInfo(
+  const result = packageInfo(
     "npm",
     metadata.name,
     metadata.version ?? null,
@@ -606,6 +606,11 @@ function parseNpm(contents, manifest) {
     publishable,
     publishable ? [] : ["package.json marks this package as private"],
   );
+  const hooks = ["prepack", "prepare"].filter((key) => metadata.scripts?.[key]);
+  if (hooks.length) {
+    result.npm_build_hooks = hooks;
+  }
+  return result;
 }
 
 async function cargoContents(contents, manifestPath, root) {

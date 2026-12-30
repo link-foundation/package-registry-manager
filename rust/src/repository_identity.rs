@@ -97,6 +97,59 @@ pub fn manifest_urls(contents: &str, manifest: &str) -> Vec<String> {
     urls
 }
 
+pub(crate) async fn npm_mismatch(
+    package: &mut Package,
+    repo: &RepositoryInfo,
+    verbose: bool,
+) -> bool {
+    let remote = package.audit.remove("registry_description");
+    let Some(old) = package
+        .audit
+        .get("registry_repository")
+        .and_then(Value::as_str)
+        .and_then(github_slug)
+    else {
+        return false;
+    };
+    if repository_slug(repo).is_none_or(|slug| old.eq_ignore_ascii_case(&slug)) {
+        return false;
+    }
+    package.trusted_publishing = None;
+    let root = Path::new(&repo.root);
+    if let Some(current) = identity_command(
+        "gh",
+        &["api", &format!("repos/{old}"), "--jq", ".full_name"],
+        root,
+        verbose,
+    )
+    .await
+    .and_then(|s| github_slug(&s))
+    {
+        package
+            .audit
+            .insert("registry_canonical".into(), Value::from(current));
+    }
+    if let Some(local) = std::fs::read(root.join(&package.manifest))
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+    {
+        if let (Some(a), Some(b)) = (
+            local["description"].as_str(),
+            remote.as_ref().and_then(Value::as_str),
+        ) {
+            if !a.trim().is_empty()
+                && !b.trim().is_empty()
+                && !a.trim().eq_ignore_ascii_case(b.trim())
+            {
+                package
+                    .audit
+                    .insert("purpose_differs".into(), Value::Bool(true));
+            }
+        }
+    }
+    true
+}
+
 /// Compare evidence and produce warnings without confusing provenance with settings.
 pub fn compare_repositories(package: &mut Package, repository: &RepositoryInfo, urls: &[String]) {
     let Some(slug) = repository_slug(repository) else {
@@ -118,13 +171,43 @@ pub fn compare_repositories(package: &mut Package, repository: &RepositoryInfo, 
                 .split('/')
                 .zip(slug.split('/'))
                 .any(|(a, b)| a.eq_ignore_ascii_case(b));
+            let owner = repository.github_owner.as_deref().unwrap_or_default();
+            let foreign = package.registry == Registry::Npm
+                && old
+                    .split_once('/')
+                    .is_some_and(|(o, _)| !o.eq_ignore_ascii_case(owner))
+                && package
+                    .audit
+                    .get("registry_owners")
+                    .and_then(Value::as_array)
+                    .is_some_and(|names| {
+                        !names.is_empty()
+                            && names
+                                .iter()
+                                .all(|n| n.as_str().is_some_and(|v| !v.eq_ignore_ascii_case(owner)))
+                    });
             package.audit.insert(
                 "registry_identity".into(),
-                Value::from(if related {
-                    "possible transfer or rename"
-                } else {
-                    "possible foreign package collision"
-                }),
+                Value::from(
+                    if package
+                        .audit
+                        .get("registry_canonical")
+                        .and_then(Value::as_str)
+                        .is_some_and(|v| v.eq_ignore_ascii_case(&slug))
+                    {
+                        "verified transfer or rename"
+                    } else if foreign
+                        && package.audit.get("purpose_differs") == Some(&Value::Bool(true))
+                    {
+                        "likely unrelated package name collision"
+                    } else if package.registry == Registry::Npm {
+                        "unknown identity, possible transfer or name collision"
+                    } else if related {
+                        "possible transfer or rename"
+                    } else {
+                        "possible foreign package collision"
+                    },
+                ),
             );
             pairs.push(("registry", old));
         }
@@ -159,6 +242,29 @@ pub fn compare_repositories(package: &mut Package, repository: &RepositoryInfo, 
                 "repository mismatch: {} still names {}; repository being set up is {slug}",
                 finding.source, finding.repository
             ));
+            if source == "registry" && package.registry == Registry::Npm {
+                let identity = package
+                    .audit
+                    .get("registry_identity")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                let scope = if package.name.starts_with('@') || identity.starts_with("verified") {
+                    String::new()
+                } else {
+                    format!(
+                        ". Consider @{}/{} after checking scope ownership and availability",
+                        repository
+                            .github_owner
+                            .as_deref()
+                            .unwrap_or_default()
+                            .to_lowercase(),
+                        package.name
+                    )
+                };
+                package.warnings.push(format!(
+                    "repository mismatch: {identity}. Confirm ownership{scope}"
+                ));
+            }
             package.repository_mismatches.push(finding);
         }
     }

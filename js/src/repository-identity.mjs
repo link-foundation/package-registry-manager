@@ -142,13 +142,27 @@ export function compareRepositories(packageInfo, repository, evidence = {}) {
   for (const finding of packageInfo.repository_mismatches ?? []) {
     if (finding.source === "registry") {
       const [owner, name] = finding.repository.toLowerCase().split("/");
+      const foreign =
+        owner !== repository.github_owner.toLowerCase() &&
+        packageInfo.registry_owners?.length &&
+        packageInfo.registry_owners.every(
+          (o) =>
+            typeof o === "string" &&
+            o.toLowerCase() !== repository.github_owner.toLowerCase(),
+        );
       packageInfo.registry_identity =
-        owner === repository.github_owner.toLowerCase() ||
-        name === repository.github_repository.toLowerCase()
-          ? "possible transfer or rename"
-          : "possible foreign package collision";
+        packageInfo.registry_canonical?.toLowerCase() === slug.toLowerCase()
+          ? "verified transfer or rename"
+          : foreign && evidence.purpose_differs
+            ? "likely unrelated package name collision"
+            : packageInfo.registry === "npm"
+              ? "unknown identity, possible transfer or name collision"
+              : owner === repository.github_owner.toLowerCase() ||
+                  name === repository.github_repository.toLowerCase()
+                ? "possible transfer or rename"
+                : "possible foreign package collision";
       warnings.push(
-        `repository mismatch: registry names ${finding.repository}; ${packageInfo.registry_identity}, confirm ownership before publishing from ${slug}`,
+        `repository mismatch: registry names ${finding.repository}; ${packageInfo.registry_identity}, confirm ownership before publishing from ${slug}${packageInfo.registry === "npm" && !packageInfo.name.startsWith("@") && !packageInfo.registry_identity.startsWith("verified") ? `. Consider @${repository.github_owner.toLowerCase()}/${packageInfo.name} after checking scope ownership and availability` : ""}`,
       );
       continue;
     }
@@ -256,6 +270,38 @@ export async function identityCommand(program, args, options = {}) {
     }
     return undefined;
   }
+}
+
+export async function npmMismatch(item, repo, evidence, options) {
+  const old = githubSlug(item.registry_repository);
+  if (
+    !old ||
+    old.toLowerCase() === repositorySlug(repo)?.toLowerCase() ||
+    !repositorySlug(repo)
+  ) {
+    return;
+  }
+  item.registry_canonical =
+    githubSlug(
+      await identityCommand(
+        "gh",
+        ["api", `repos/${old}`, "--jq", ".full_name"],
+        options,
+      ),
+    ) ?? undefined;
+  delete item.trusted_publishing;
+  const contents = await readFile(
+    path.join(repo.root ?? ".", item.manifest),
+    "utf8",
+  ).catch(() => "{}");
+  const local = JSON.parse(contents).description;
+  const remote = evidence.registry_description;
+  evidence.purpose_differs =
+    typeof local === "string" &&
+    !!local.trim() &&
+    typeof remote === "string" &&
+    !!remote.trim() &&
+    local.trim().toLowerCase() !== remote.trim().toLowerCase();
 }
 
 /** Resolve redirects through GitHub's canonical full_name before comparison. */
