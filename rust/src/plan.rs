@@ -114,7 +114,10 @@ fn build_plan(inspection: &Inspection, package: &Package, options: &PlanOptions)
         .unwrap_or_default()
         .to_ascii_lowercase();
     let reason = if (package.registry == Registry::Npm
-        && package.audit.contains_key("registry_identity"))
+        && package
+            .audit
+            .get("registry_identity")
+            .is_some_and(|v| v != "verified transfer or rename"))
         || package
             .audit
             .get("registry_identity")

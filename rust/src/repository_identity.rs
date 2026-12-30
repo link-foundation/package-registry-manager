@@ -114,7 +114,6 @@ pub(crate) async fn npm_mismatch(
     if repository_slug(repo).is_none_or(|slug| old.eq_ignore_ascii_case(&slug)) {
         return false;
     }
-    package.trusted_publishing = None;
     let root = Path::new(&repo.root);
     if let Some(current) = identity_command(
         "gh",
@@ -125,10 +124,16 @@ pub(crate) async fn npm_mismatch(
     .await
     .and_then(|s| github_slug(&s))
     {
+        let transferred =
+            repository_slug(repo).is_some_and(|slug| current.eq_ignore_ascii_case(&slug));
         package
             .audit
             .insert("registry_canonical".into(), Value::from(current));
+        if transferred {
+            return false;
+        }
     }
+    package.trusted_publishing = None;
     if let Some(local) = std::fs::read(root.join(&package.manifest))
         .ok()
         .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
