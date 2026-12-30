@@ -192,14 +192,19 @@ test(
           raises++;
           await focus();
         };
+        const states = [];
         const failure = await watchNpmApproval(attached, {
+          onStatus: (state) => states.push(state),
           timeoutMs: 5_000,
           pollIntervalMs: 10,
           locked: async () => false,
           log: () => {},
         });
         assert.match(failure, /Something went wrong/);
-        assert.equal(raises, 1);
+        // A trusted click can fail on the web page before any native
+        // prompt appears. It must leave the approval tab in the background.
+        assert.equal(raises, 0);
+        assert.deepEqual(states, ["requested"]);
         assert.equal(
           await attached.evaluate("document.querySelector('input').checked"),
           true,
