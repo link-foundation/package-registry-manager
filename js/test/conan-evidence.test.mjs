@@ -82,11 +82,23 @@ test("inspect, plan, setup and status agree offline for a repository without loc
 });
 
 test("an independent report stays unverified and exposes gaps in build coverage", async (t) => {
-  const { mkdtemp, writeFile, rm } = await import("node:fs/promises");
+  const { mkdtemp, writeFile, rm, symlink, mkdir } =
+    await import("node:fs/promises");
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
-  const dir = await mkdtemp(join(tmpdir(), "prm-coverage-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  const base = await mkdtemp(join(tmpdir(), "prm-coverage-"));
+  t.after(() => rm(base, { recursive: true, force: true }));
+  const dir = join(base, "checkout");
+  const target = join(base, "source");
+  await mkdir(target);
+  await symlink(target, dir, "junction");
+  // A canonicalized workspace root is legitimate. A redirect below it is not.
+  const outside = join(base, "elsewhere");
+  await mkdir(outside);
+  await symlink(outside, join(dir, "outside"), "junction");
+  await writeFile(join(outside, "external.sh"), "conan upload secret");
+  const { localSource } = await import("../src/conan-evidence.mjs");
+  assert.equal(await localSource(dir)("outside/external.sh"), undefined);
   await writeFile(
     join(dir, "conan.lock"),
     JSON.stringify({ requires: ["lib/1#abc"], build_requires: ["tool/2#abc"] }),

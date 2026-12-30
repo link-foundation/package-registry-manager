@@ -5,6 +5,9 @@ const safe = /^[\w.+/-]+$/;
 const clean = (s) =>
   typeof s === "string" && safe.test(s) && s.length < 200 ? s : undefined;
 export function localSource(root) {
+  // Resolve an OS-provided alias (such as a short temp path) once. Only
+  // the root may be an alias, never a script or lockfile beneath it.
+  let canonicalRoot;
   return async (file) => {
     if (
       !safe.test(file) ||
@@ -13,13 +16,14 @@ export function localSource(root) {
     ) {
       return;
     }
-    const name = path.resolve(root, file);
     try {
+      canonicalRoot ??= realpath(root);
+      const name = path.resolve(await canonicalRoot, file);
       const info = await lstat(name);
       if (
         info.isFile() &&
         info.size < 524288 &&
-        (await realpath(name)) === name
+        path.relative(name, await realpath(name)) === ""
       ) {
         return await readFile(name, "utf8");
       }
