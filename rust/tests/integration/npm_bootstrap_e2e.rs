@@ -762,7 +762,7 @@ fn reruns_the_release_npm_refused_before_trust_and_watches_the_rerun() {
 }
 
 #[test]
-fn enables_github_pages_for_a_workflow_that_deploys_there() {
+fn scoped_npm_setup_skips_unrelated_pages_deployments() {
     let temporary = TempDir::new().expect("create temporary directory");
     let Some((repository, state)) = prepare(&temporary) else {
         return;
@@ -770,8 +770,36 @@ fn enables_github_pages_for_a_workflow_that_deploys_there() {
     fs::write(
         repository.join(".github/workflows/docs.yml"),
         "on: push\njobs:\n  deploy:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/deploy-pages@v5\n",
-    )
-    .expect("write Pages workflow");
+    ).unwrap();
+    let output = setup_command(
+        &repository,
+        &state,
+        &published_registry(),
+        &["--no-browser"],
+        &[("FAKE_PAGES", "missing")],
+    );
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let commands = step_commands(&read_log(&state));
+    assert!(commands
+        .iter()
+        .any(|c| c.contains("repos/acme/pipeline-app")));
+    assert!(!commands.iter().any(|c| c.contains("pipeline-app/pages")));
+}
+
+#[test]
+fn enables_github_pages_for_a_workflow_that_deploys_there() {
+    let temporary = TempDir::new().expect("create temporary directory");
+    let Some((repository, state)) = prepare(&temporary) else {
+        return;
+    };
+    let release = repository.join(".github/workflows/release.yml");
+    let mut contents = fs::read_to_string(&release).unwrap();
+    contents.push_str("\n  deploy:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/deploy-pages@v5\n");
+    fs::write(release, contents).expect("add a deployment to the publishing workflow");
     let registry = published_registry();
     let output = setup_command(
         &repository,
