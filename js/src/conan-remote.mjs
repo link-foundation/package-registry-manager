@@ -127,6 +127,40 @@ export function presence(list, remote, target) {
   return packages[id].revisions[prev] ? "present" : "binary-conflict";
 }
 
+export async function verifyBuildInfo(read, project, info, results) {
+  const { name, number } = info;
+  if (
+    typeof name !== "string" ||
+    !safeName.test(name) ||
+    !(typeof number === "string" || Number.isSafeInteger(number)) ||
+    !safeName.test(number)
+  ) {
+    return "unsupported";
+  }
+  let doc;
+  try {
+    doc = await read(
+      `/artifactory/api/build/${name}/${number}?project=${project}`,
+    );
+  } catch {
+    return "unavailable";
+  }
+  const build = doc?.buildInfo;
+  return build?.name === name &&
+    build.number === String(number) &&
+    Array.isArray(build.modules) &&
+    results.length &&
+    results.every(({ target }) =>
+      build.modules.some(
+        (m) =>
+          m?.id === target.pattern &&
+          (m.type === undefined || m.type === "conan"),
+      ),
+    )
+    ? "linked"
+    : "unverified";
+}
+
 export async function publishRecipe(input, io) {
   const { packages, execute } = input;
   const recipes = packages.filter(
@@ -147,7 +181,12 @@ export async function publishRecipe(input, io) {
   if (input.contribution && !pkg.version) {
     pkg.version = input.version;
   }
-  if (!safeName.test(pkg.name) || !pkg.version || !safeName.test(pkg.version)) {
+  if (
+    typeof pkg.name !== "string" ||
+    !safeName.test(pkg.name) ||
+    !pkg.version ||
+    !safeName.test(pkg.version)
+  ) {
     return blocked("exact-version-required");
   }
   const ref = `${pkg.name}/${pkg.version}`;
@@ -419,25 +458,14 @@ async function runRemote(input, github, load, runtime) {
       );
     },
     async buildInfo(remote, info, results) {
-      if (
-        !runtime ||
-        ![info.name, info.number].every((v) => safeName.test(v))
-      ) {
-        return "unsupported";
-      }
-      try {
-        const doc = await api(runtime.plan.url, { token: runtime.token })(
-          `/artifactory/api/build/${info.name}/${info.number}?project=${runtime.plan.project}`,
-        );
-        const modules = doc?.buildInfo?.modules ?? [];
-        return results.every((r) =>
-          modules.some((m) => m.id === r.target.pattern),
-        )
-          ? "linked"
-          : "unverified";
-      } catch {
-        return "unavailable";
-      }
+      return runtime
+        ? verifyBuildInfo(
+            api(runtime.plan.url, { token: runtime.token }),
+            runtime.plan.project,
+            info,
+            results,
+          )
+        : "unsupported";
     },
     async reconcile(pkg, remote, targets) {
       const workflows =

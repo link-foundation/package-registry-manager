@@ -41,9 +41,14 @@ test(
       assert.equal(result?.identity, "verified");
       assert.equal(result.deploy, "verified");
       assert.equal(result.consumer, "verified");
+      const identity = ({ name, os, arch }) => ({ name, os, arch });
       assert.deepEqual(
-        result.profiles.map((p) => p.name),
-        plan.release.profiles.map((p) => p.name),
+        result.profiles.map(identity),
+        plan.release.profiles.map(identity),
+      );
+      assert.equal(
+        result.build_info,
+        plan.release.buildInfo ? "linked" : "not-requested",
       );
       for (const p of result.profiles) {
         assert.equal(p.consumer, "verified");
@@ -109,15 +114,17 @@ test(
     const { profileArguments, resolveRelease } =
       await import("../src/conan-release.mjs");
     const { binary } = await import("../src/conan-remote.mjs");
-    const { mkdir, readFile, writeFile } = await import("node:fs/promises");
-    const { join } = await import("node:path");
+    const { mkdir, readFile, realpath, writeFile } =
+      await import("node:fs/promises");
+    const { dirname, join } = await import("node:path");
     await isolated(async (root) => {
       const writer = join(root, "writer");
-      const recipe = join(root, "recipe");
+      const checkout = join(root, "recipes");
+      const recipe = join(checkout, "probe");
       await mkdir(join(recipe, "test_package"), { recursive: true });
       const file = (name, body) => writeFile(join(root, name), body);
       await file(
-        "recipe/conanfile.py",
+        "recipes/probe/conanfile.py",
         [
           "from conan import ConanFile",
           "class Probe(ConanFile):",
@@ -131,7 +138,7 @@ test(
         ].join("\n"),
       );
       await file(
-        "recipe/test_package/conanfile.py",
+        "recipes/probe/test_package/conanfile.py",
         [
           "from conan import ConanFile",
           "class ProbeTest(ConanFile):",
@@ -149,23 +156,65 @@ test(
         python_requires: [],
       });
       await file("conan.lock", original);
-      const { profiles } = await resolveRelease(
-        { root },
-        {
-          lockfile: "conan.lock",
-          profiles: ["x86_64", "armv8"].map((arch) => ({
-            name: arch,
-            os: "Linux",
-            arch,
-            host: "profile",
-            build: "profile",
-            options: ["h:prmprobe/*:shared=False"],
-          })),
-        },
+      const git = async (...args) =>
+        (await invoke("git", args, { cwd: checkout })).trim();
+      const repository = "linksplatform/conan-center-index";
+      await git("init", "-q");
+      await git(
+        "remote",
+        "add",
+        "origin",
+        `https://github.com/${repository}.git`,
+      );
+      await git("add", "probe");
+      await git(
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.invalid",
+        "commit",
+        "--no-gpg-sign",
+        "-qm",
+        "Pin recipe",
+      );
+      const external = {
+        repository,
+        sha: await git("rev-parse", "HEAD"),
+        checkout: "recipes",
+        recipe: "probe/conanfile.py",
+        name: "prmprobe",
+        version: "1.0",
+      };
+      const release = {
+        external,
+        lockfile: "conan.lock",
+        profiles: ["x86_64", "armv8"].map((arch) => ({
+          name: arch,
+          os: "Linux",
+          arch,
+          host: "profile",
+          build: "profile",
+          options: ["h:prmprobe/*:shared=False"],
+        })),
+      };
+      await assert.rejects(
+        resolveRelease(
+          { root },
+          { ...release, external: { ...external, sha: "0".repeat(40) } },
+        ),
+        /unverified-checkout/,
+      );
+      const { profiles, packages } = await resolveRelease({ root }, release);
+      assert.equal(
+        packages[0].manifest,
+        await realpath(join(recipe, "conanfile.py")),
       );
       const run = (home, ...args) =>
-        invoke("conan", args, { cwd: recipe, env: { CONAN_HOME: home } });
-      const ref = "prmprobe/1.0";
+        invoke("conan", args, {
+          cwd: dirname(packages[0].manifest),
+          env: { CONAN_HOME: home },
+        });
+      const ref = `${packages[0].name}/${packages[0].version}`;
       const ids = new Set();
       for (const profile of profiles) {
         const flags = profileArguments(profile, writer);
@@ -209,6 +258,11 @@ test(
       }
       assert.equal(ids.size, 2);
       assert.equal(await readFile(join(root, "conan.lock"), "utf8"), original);
+      await file("recipes/probe/conanfile.py", "# modified");
+      await assert.rejects(
+        resolveRelease({ root }, release),
+        /unverified-checkout/,
+      );
     });
   },
 );

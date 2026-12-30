@@ -128,7 +128,7 @@ export function checkedTarget(graph, ref, profile, binary) {
     return target;
   }
   const node = Object.values(graph.graph.nodes).find(
-    (n) => n.package_id === target.id,
+    (n) => n.ref?.split("#")[0] === ref && n.package_id === target.id,
   );
   return node?.settings?.os === profile.os &&
     node.settings.arch === profile.arch

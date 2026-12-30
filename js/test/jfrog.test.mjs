@@ -16,8 +16,12 @@ import {
 } from "../src/jfrog-runtime.mjs";
 import { traceJobs } from "../src/conan-evidence.mjs";
 import { scannerCoverage } from "../src/conan-coverage.mjs";
-import { matrix } from "../src/conan-release.mjs";
-import { publishRecipe } from "../src/conan-remote.mjs";
+import { checkedTarget, matrix } from "../src/conan-release.mjs";
+import {
+  binary,
+  publishRecipe,
+  verifyBuildInfo,
+} from "../src/conan-remote.mjs";
 import { setupAudit } from "../src/conan-integrations.mjs";
 const url = "https://example.jfrog.io";
 const plan = {
@@ -454,6 +458,88 @@ test("scanner and private audit coverage remain independent, including missing b
   }
 });
 
+test("a missing external recipe name cannot become a literal undefined reference", async () => {
+  const packages = [{ registry: "conan", version: "1" }];
+  assert.equal((await publishRecipe({ packages }, {})).status, "blocked");
+});
+
+test("profile settings must belong to the expected recipe even with identical package IDs", () => {
+  const profile = { os: "Linux", arch: "armv8" };
+  const node = {
+    ref: `${ref}#${revision}`,
+    package_id: id,
+    prev,
+    settings: profile,
+  };
+  const graph = {
+    graph: {
+      nodes: [
+        {
+          ...node,
+          ref: `other/1#${revision}`,
+          settings: { ...profile, arch: "x86" },
+        },
+        node,
+      ],
+    },
+  };
+  assert.deepEqual(checkedTarget(graph, ref, profile, binary), target);
+  assert.equal(
+    checkedTarget(graph, ref, { ...profile, arch: "x86" }, binary),
+    null,
+  );
+});
+
+test("Build Info matches the requested project, build and every Conan binary revision", async () => {
+  const info = { name: "release", number: 42 };
+  const modules = [id, "d".repeat(40)].map((pkg) => ({
+    type: "conan",
+    id: target.pattern.replace(id, pkg),
+  }));
+  const results = modules.map((m) => ({ target: { pattern: m.id } }));
+  const buildInfo = { ...info, number: "42", modules };
+  let route;
+  const check = (doc, request = info) =>
+    verifyBuildInfo(
+      async (path) => {
+        route = path;
+        return doc;
+      },
+      plan.project,
+      request,
+      results,
+    );
+  assert.equal(await check({ buildInfo }), "linked");
+  assert.equal(route, "/artifactory/api/build/release/42?project=team");
+  for (const override of [
+    { name: "different" },
+    { number: "43" },
+    { modules: modules.slice(1) },
+    { modules: [{ ...modules[0], type: "npm" }, modules[1]] },
+    { modules: [{ id: target.pattern.replace(prev, revision) }, modules[1]] },
+  ]) {
+    assert.equal(
+      await check({ buildInfo: { ...buildInfo, ...override } }),
+      "unverified",
+    );
+  }
+  assert.equal(await check(null), "unverified");
+  route = undefined;
+  assert.equal(await check({ buildInfo }, { name: info.name }), "unsupported");
+  assert.equal(route, undefined);
+  assert.equal(
+    await verifyBuildInfo(
+      async () => {
+        throw new Error("offline");
+      },
+      plan.project,
+      info,
+      results,
+    ),
+    "unavailable",
+  );
+});
+
 test("interrupted multi-profile upload resumes missing binaries and refuses a conflicting revision", async () => {
   const profiles = matrix({
     lockfile: "conan.lock",
@@ -508,6 +594,7 @@ test("interrupted multi-profile upload resumes missing binaries and refuses a co
   const result = await run();
   assert.equal(result.status, "local-verified");
   assert.equal(result.profiles.length, 2);
+  assert.equal(result.build_info, "not-requested");
   await run();
   assert.equal(count, 3);
   uploaded[id].revisions = { other: {} };
