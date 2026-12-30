@@ -1,3 +1,4 @@
+import { guidance } from "./activation.mjs";
 import { validateIdentities } from "./identity-conflicts.mjs";
 import { rm } from "node:fs/promises";
 import { registerCleanup } from "./cleanup.mjs";
@@ -214,6 +215,14 @@ export async function executePlans(plans, options, summary = true) {
           ) {
             console.log(
               `npm publisher settings ${plan.package.publisher_settings_verified ? "verified" : "unverified"}. A release through ${plan.trusted_publisher.workflow} remains unverified.`,
+            );
+          } else if (plan.package.authentication_gate) {
+            console.log(
+              guidance(
+                plan.package,
+                plan.trusted_publisher.environment,
+                plan.trusted_publisher.workflow,
+              ),
             );
           } else {
             console.log(

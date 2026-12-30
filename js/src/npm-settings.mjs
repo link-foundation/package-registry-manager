@@ -77,6 +77,15 @@ export async function npmSettings(item, repository, output, options) {
       );
       const age = Date.now() - created;
       if (
+        publisher.workflow === item.workflow &&
+        registry === context(item, options).registry &&
+        account === context(item, options).account &&
+        (age < 0 || age >= 7200000)
+      ) {
+        item.publisher_settings_reason =
+          "stale npm receipt. Refresh publisher settings with --verify-publishers";
+      }
+      if (
         registry === context(item, options).registry &&
         account === context(item, options).account &&
         age >= 0 &&
@@ -87,7 +96,7 @@ export async function npmSettings(item, repository, output, options) {
         (publisher.environment ?? null) ===
           (options.publisherEnvironment ?? item.environment ?? null)
       ) {
-        item.publisher_receipt = { age_ms: age, registry, account };
+        item.publisher_receipt = { created, age_ms: age, registry, account };
         item.publisher_settings_reason = "recently confirmed npm publisher";
         return [publisher];
       }

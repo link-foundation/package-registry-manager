@@ -1,3 +1,4 @@
+import { consumers } from "./activation.mjs";
 import { auditNuget } from "./nuget-preflight.mjs";
 import { gitOrigin } from "./git-origin.mjs";
 import { reviewPath } from "./readiness.mjs";
@@ -333,6 +334,9 @@ export async function inspectRepository(repository, options = {}) {
   }
   await auditNuget(root, workflows, packages);
   await auditWrappers(root, packages);
+  for (const p of packages) {
+    consumers(p, workflows);
+  }
   const inspection = {
     schema_version: 1,
     repository: {

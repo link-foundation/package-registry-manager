@@ -288,7 +288,7 @@ pub fn detect_publisher(root: &Path, workflows: &[Workflow], registry: Registry)
                 .as_ref()
                 .map_or("gate", |gate| gate.variable.as_str());
             result.warnings.push(format!(
-                "publishing selects OIDC only when the repository variable {variable} is 'true' and otherwise uses the token; register the trusted publisher, verify it, then set the variable"
+                "publishing selects OIDC only when the variable {variable} matches the workflow condition. Check every job environment before enabling OIDC and retain the token fallback"
             ));
         } else if matches!(policy.as_str(), "token-only" | "authentication-unverified") {
             result.warnings.push(format!(

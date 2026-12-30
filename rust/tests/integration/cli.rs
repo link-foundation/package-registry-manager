@@ -535,3 +535,24 @@ fn npm_review_is_visible_in_text_and_json_before_execution() {
         assert!(report.contains("npm ci --ignore-scripts, then npm run --ignore-scripts prepack, then npm run --ignore-scripts prepare"));
     }
 }
+
+#[test]
+fn scoped_setup_skips_pending_npm_and_other_registries() {
+    let registry = MockRegistry::start(|path| {
+        path.starts_with("/npm/")
+            .then(|| r#"{"name":"@acme/widgets","version":"0.0.0-stage"}"#.into())
+    });
+    run(
+        &[
+            "--repository",
+            &polyglot(),
+            "setup",
+            "--registry",
+            "crates-io",
+            "--package",
+            "acme-widgets",
+        ],
+        Some(&registry),
+    );
+    assert_eq!(registry.requests(), ["/crates/crates/acme-widgets"]);
+}

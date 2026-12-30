@@ -224,6 +224,7 @@ async function runCommand(values, command, browserOptions, probeOptions) {
   }
   if (command === "status") {
     probeOptions.statusOnly = true;
+    probeOptions.noRelease = values["no-release"];
     probeOptions.containerTag = nonEmpty(
       values["container-tag"],
       "--container-tag",
@@ -496,10 +497,9 @@ async function runCommand(values, command, browserOptions, probeOptions) {
     }
     return;
   }
-  const probeSelection =
-    command === "status"
-      ? selectedInspection(discovered, { registries, package: values.package })
-      : discovered;
+  const scope = (inspection) =>
+    selectedInspection(inspection, { registries, package: values.package });
+  const probeSelection = scope(discovered);
   if (
     command === "status" &&
     values.package &&
@@ -580,6 +580,7 @@ async function runCommand(values, command, browserOptions, probeOptions) {
     npm: needsTool("npm"),
   });
   const planOptions = {
+    scoped: Boolean(values.package),
     container: await containerOptions(values, needsTool("docker-hub")),
     rotateToken,
     migrate: values.migrate,
@@ -635,7 +636,7 @@ async function runCommand(values, command, browserOptions, probeOptions) {
     });
     const checked = values.offline
       ? local
-      : await probeRegistryState(local, probeOptions);
+      : await probeRegistryState(scope(local), probeOptions);
     plans.push(
       ...buildPlans(checked, registries, {
         ...planOptions,

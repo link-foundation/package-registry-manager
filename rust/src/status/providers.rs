@@ -18,6 +18,7 @@ pub(super) async fn gate_state(
     }
     scopes.push(format!("{root}/actions/variables"));
     scopes.push(format!("{root}/actions/organization-variables"));
+    let mut effective = "absent";
     for scope in scopes {
         let pages = match cache.entry(scope) {
             std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
@@ -28,31 +29,28 @@ pub(super) async fn gate_state(
                 entry.insert(pages)
             }
         };
-        let pages = pages.as_array()?;
-        if pages.is_empty() {
-            return None;
+        if effective == "absent" {
+            effective = scope_state(pages, &gate.variable, &gate.value).unwrap_or("inaccessible");
         }
-        for page in pages {
-            for variable in page["variables"].as_array()? {
-                if variable["name"]
-                    .as_str()?
-                    .eq_ignore_ascii_case(&gate.variable)
-                {
-                    return Some(
-                        if variable["value"]
-                            .as_str()?
-                            .eq_ignore_ascii_case(&gate.value)
-                        {
-                            "enabled"
-                        } else {
-                            "disabled"
-                        },
-                    );
-                }
+    }
+    Some(effective)
+}
+
+fn scope_state(pages: &Value, name: &str, expected: &str) -> Option<&'static str> {
+    for page in pages.as_array().filter(|p| !p.is_empty())? {
+        for variable in page["variables"].as_array()? {
+            if variable["name"].as_str()?.eq_ignore_ascii_case(name) {
+                let value = variable["value"].as_str()?;
+                let enabled = if expected == "nonempty" {
+                    !value.is_empty()
+                } else {
+                    value.eq_ignore_ascii_case(expected)
+                };
+                return Some(if enabled { "enabled" } else { "disabled" });
             }
         }
     }
-    None
+    Some("absent")
 }
 
 fn merge_publications(versions: &mut serde_json::Map<String, Value>, log: &str, names: &[String]) {
@@ -217,6 +215,10 @@ mod tests {
                 json!([{"variables":[{"name":"MODE","value":"OIDC"}]}]),
             ),
         ]);
+        cache.insert(
+            "repos/org/repo/actions/organization-variables".into(),
+            json!([{"variables":[]}]),
+        );
         assert_eq!(
             gate_state(&item, "org/repo", &mut cache).await,
             Some("disabled")
@@ -225,7 +227,10 @@ mod tests {
             "repos/org/repo/environments/prod/variables".into(),
             Value::Null,
         );
-        assert_eq!(gate_state(&item, "org/repo", &mut cache).await, None);
+        assert_eq!(
+            gate_state(&item, "org/repo", &mut cache).await,
+            Some("inaccessible")
+        );
         item.environment = None;
         assert_eq!(
             gate_state(&item, "org/repo", &mut cache).await,

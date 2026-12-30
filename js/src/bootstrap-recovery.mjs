@@ -11,6 +11,18 @@ import {
 /** Bootstrap is a repaired prerequisite, separate from OIDC rejection. */
 export function bootstrapNames(log, plan) {
   const names = [];
+  for (const [, name] of log.matchAll(
+    /npm trusted publisher verification failed for ((?:@[a-z0-9._-]+\/)?[a-z0-9][a-z0-9._-]*) \(HTTP 404\)\. The package is unavailable publicly\. A maintainer must publish the first\b/g,
+  )) {
+    if (
+      !plan ||
+      (plan.registry === "npm" &&
+        plan.package.name === name &&
+        plan.trusted_publisher?.workflow)
+    ) {
+      names.push(name);
+    }
+  }
   for (const [, name, workflow] of log.matchAll(
     /Publish ((?:@[a-z0-9._-]+\/)?[a-z0-9][a-z0-9._-]*) manually once, then configure npm trusted publishing for ([\w.-]+\.ya?ml)\b/g,
   )) {
@@ -44,10 +56,25 @@ export async function verifyBootstrapRecovery(session) {
   for (const name of session.bootstrapNames) {
     const state = await (session.options.probePackage ?? probePackage)(
       { ...session.plan.package, name },
-      { ...session.options, probeReads: undefined },
+      {
+        ...session.options,
+        probeReads: undefined,
+        requireIntegrity: session.firstPublication,
+      },
     );
     if (state.exists !== true) {
       throw new Error(`bootstrap preflight still unresolved for ${name}`);
+    }
+    if (
+      session.firstPublication &&
+      (!session.plan.package.version ||
+        state.version !== session.plan.package.version ||
+        !state.integrity_valid ||
+        state.trusted !== false)
+    ) {
+      throw new Error(
+        "Retry requires the exact bootstrap version and public integrity metadata.",
+      );
     }
     if (session.preflightId) {
       if (
@@ -116,6 +143,13 @@ export async function verifyBootstrapRecovery(session) {
       throw new Error(
         "Retry skipped because the preflight has already been retried or publication changed.",
       );
+    }
+    return;
+  }
+  if (session.firstPublication) {
+    await guardRetry(session);
+    if (!firstFailure(session.releaseSelection.run)) {
+      throw new Error("Bootstrap run changed or was retried");
     }
     return;
   }
@@ -192,7 +226,8 @@ export async function recoverBootstrap(session) {
     ) ?? [];
   if (
     !changes.length ||
-    (session.preflightId && !changes.includes(session.plan.package.name))
+    ((session.preflightId || session.firstPublication) &&
+      !changes.includes(session.plan.package.name))
   ) {
     throw new Error(
       "no verified configuration change in this setup; CI was not restarted",
@@ -205,7 +240,7 @@ export async function recoverBootstrap(session) {
     !latest ||
     latest.databaseId !== selection.run.databaseId ||
     latest.conclusion !== "failure" ||
-    (session.preflightId &&
+    ((session.preflightId || session.firstPublication) &&
       (!firstFailure(latest) || latest.headSha !== selection.run.headSha))
   ) {
     throw new Error(

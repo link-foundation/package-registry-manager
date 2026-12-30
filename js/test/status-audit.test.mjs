@@ -254,7 +254,6 @@ test("select registry and package before requests and reuse manifest results", a
   assert.equal(report.packages.length, 1);
   assert.equal(report.packages[0].state, "published");
   assert.deepEqual(calls, [
-    "gh",
     "https://crates.io/api/v1/crates/a",
     "https://crates.io/api/v1/crates/a/1.0.0",
     "a",
@@ -379,9 +378,9 @@ test("each workflow read once, unrelated failures and unverified versions stay s
 
 test("effective variable lookup is shared per scope and fails closed", async () => {
   for (const [output, state] of [
-    ['["true",null]', "enabled"],
-    ['["false",null]', "disabled"],
-    [undefined, "unknown"],
+    ['[{"variables":[{"name":"TRUST","value":"true"}]}]', "enabled"],
+    ['[{"variables":[{"name":"TRUST","value":"false"}]}]', "disabled"],
+    [undefined, "inaccessible"],
   ]) {
     let calls = 0;
     const options = {
@@ -401,12 +400,12 @@ test("effective variable lookup is shared per scope and fails closed", async () 
     await Promise.all(
       items.map((item) => checkGate(item, repository, options)),
     );
-    assert.equal(calls, 1);
+    assert.equal(calls, 2);
     assert.equal(items[0].authentication_gate.state, state);
     assert.equal(
       readiness(items[0]).state,
       state === "enabled"
-        ? "verified"
+        ? "enabled"
         : state === "disabled"
           ? "missing"
           : "unknown",
@@ -554,8 +553,8 @@ test("absent variables inherit only repository-accessible organization values", 
     runIdentity: async (_, args) => {
       calls.push(args[1]);
       return args[1].endsWith("organization-variables")
-        ? '["true","selected"]'
-        : "";
+        ? '[{"variables":[{"name":"TRUST","value":"true"}]}]'
+        : '[{"variables":[]}]';
     },
   });
   assert.equal(item.authentication_gate.state, "enabled");

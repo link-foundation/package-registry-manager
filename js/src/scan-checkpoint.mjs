@@ -22,6 +22,13 @@ export function checkpointPath(options, slug) {
     options.checkpoint,
     `v1-js-${scope}-${account}`,
     mode,
+    ...(options.package || options.registries?.length
+      ? [
+          encodeURIComponent(
+            JSON.stringify([options.registries, options.package]),
+          ),
+        ]
+      : []),
     `${owner}--${repository}.json`,
   );
 }

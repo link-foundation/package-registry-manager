@@ -31,7 +31,7 @@ pub struct Options {
     #[arg(long,default_value_t=1_800_000,value_parser=clap::value_parser!(u64).range(1..))]
     timeout_ms: u64,
     #[arg(long)]
-    no_release: bool,
+    pub(super) no_release: bool,
     #[arg(long)]
     require_published: bool,
     /// Show independent default branch jobs and their revisions.
@@ -497,11 +497,14 @@ impl Options {
                         .insert("nuget_user_state".into(), json!(state));
                 }
             }
-            if !args.offline && item.authentication_gate.is_some() && !excluded(item) {
+            if !skipped && item.authentication_gate.is_some() && !excluded(item) {
                 if let Some(name) = &slug {
                     let state = providers::gate_state(item, name, &mut variables)
                         .await
                         .unwrap_or("unknown");
+                    updated
+                        .warnings
+                        .retain(|s| !s.starts_with("publishing selects OIDC only"));
                     updated.audit.insert("gate_state".into(), json!(state));
                 }
             }
@@ -765,10 +768,11 @@ fn package_status(
             .publishing_policy
             .as_deref()
             .is_some_and(|mode| mode.contains("oidc"))
-        || (item.authentication_gate.is_some() && !matches!(gate, Some("enabled" | "disabled")))
+        || (item.authentication_gate.is_some()
+            && !matches!(gate, Some("enabled" | "disabled" | "absent")))
     {
         "unknown"
-    } else if gate == Some("disabled") {
+    } else if matches!(gate, Some("disabled" | "absent")) {
         "missing"
     } else if staged {
         "staged"
@@ -840,6 +844,7 @@ fn package_status(
             row["action"] = json!("Check manifest and release tag version drift. Do not republish");
         }
     }
+    package_registry_manager::activation::annotate(item, &mut row, release);
     row["capabilities"] = json!({"publisher_settings":oidc,"publication":if matches!(item.registry,Registry::Swiftpm|Registry::GoModules){"tag"}else{"registry"}});
     row["workflow_intent"] = json!({"workflow":item.workflow,"policy":item.publishing_policy,"operation":row["publish_operation"].as_str().unwrap_or("direct")});
     row["registry_settings"] = json!({"verified":item.publisher_settings_verified,"source":if cached{"receipt"}else if item.configured_publishers.is_some(){"live"}else{"unknown"}});
@@ -930,6 +935,22 @@ fn render(report: &Value) -> Result<()> {
             row["state"],
             row["readiness"]["state"]
         ))?;
+        if let Some(action) = row["readiness"]["action"].as_str().filter(|a| *a != "none") {
+            write_stdout(&format!("  publisher next: {action}\n"))?;
+        }
+        if let Some(method) = row["authentication_gate"]["selected_method"].as_str() {
+            write_stdout(&format!("  authentication: {method}\n"))?;
+        }
+        for e in row["authentication_evidence"]
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            write_stdout(&format!(
+                "  {} exchange {}, upload {}\n",
+                e["job"], e["exchange"], e["upload"]
+            ))?;
+        }
         if row["registry"] == "nuget" {
             if let Some(action) = row["action"].as_str().filter(|s| *s != "none") {
                 write_stdout(&format!("  next: {action}\n"))?;

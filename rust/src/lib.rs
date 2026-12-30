@@ -1,6 +1,7 @@
 //! Repository discovery and package-registry setup planning.
 
 mod account_scan_files;
+pub mod activation;
 pub mod approvals;
 pub mod audit_discovery;
 pub mod auth_urls;

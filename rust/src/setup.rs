@@ -522,6 +522,10 @@ impl<'a> Session<'a> {
                                 .map_or("", |p| p.workflow.as_str()),
                         )),
                     );
+                    if output.contains("npm trusted publisher verification failed for ") {
+                        self.values
+                            .insert("first_publication".into(), "true".into());
+                    }
                     println!("  Bootstrap preflight requires {}; fresh existence and publisher checks are required before retry.", names.join(", "));
                     self.values
                         .insert("bootstrap_names".into(), serde_json::to_string(&names)?);

@@ -317,6 +317,21 @@ enum OutputFormat {
     Json,
 }
 
+fn scope_packages(inspection: &mut Inspection, registries: &[Registry], name: Option<&str>) {
+    inspection.packages.retain(|p| {
+        (registries.is_empty() || registries.contains(&p.registry))
+            && name.is_none_or(|n| n == p.name)
+    });
+    if name.is_some()
+        && !inspection
+            .packages
+            .iter()
+            .any(|p| p.workflow == inspection.repository.pages_workflow)
+    {
+        inspection.repository.pages_workflow = None;
+    }
+}
+
 impl Commands {
     fn verification_scope(&self) -> (&[Registry], Option<&str>) {
         match self {
@@ -503,8 +518,16 @@ async fn run_cli() -> Result<()> {
     if provider_cli::setup(&args, &discovered).await? {
         return Ok(());
     }
-    let mut inspection = if args.offline {
+    if matches!(args.command, Commands::Plan { .. } | Commands::Setup { .. }) {
+        let (registries, name) = args.command.verification_scope();
+        scope_packages(&mut discovered, registries, name);
+    }
+    let mut inspection = if args.offline || discovered.packages.is_empty() {
         discovered
+    } else if matches!(&args.command,Commands::Status(options) if options.no_release) {
+        RegistryClient::new(endpoints.clone(), args.verbose)
+            .probe_known_repository(&discovered)
+            .await
     } else {
         RegistryClient::new(endpoints.clone(), args.verbose)
             .probe_registry_state(&discovered)
@@ -755,6 +778,11 @@ async fn run_cli() -> Result<()> {
                         include_skipped: args.verbose,
                     },
                 )?;
+                scope_packages(
+                    &mut local,
+                    &selected.iter().copied().collect::<Vec<_>>(),
+                    package.as_deref(),
+                );
                 if !args.offline {
                     local = RegistryClient::new(options.endpoints.clone(), args.verbose)
                         .probe_registry_state(&local)

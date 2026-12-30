@@ -460,6 +460,9 @@ export class SetupSession extends SetupChecks {
           console.error("warning: could not read the failed release log");
         } else if (bootstrapNames(output, this.plan).length) {
           this.bootstrapNames = bootstrapNames(output, this.plan);
+          this.firstPublication = output.includes(
+            "npm trusted publisher verification failed for ",
+          );
           this.conditions.add("release-failed-publish");
           console.log(
             `  Bootstrap preflight requires ${this.bootstrapNames.join(", ")}; fresh existence and publisher checks are required before retry.`,

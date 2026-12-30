@@ -1,3 +1,4 @@
+import { observations } from "./activation.mjs";
 import { nugetStages, remediation } from "./nuget-evidence.mjs";
 import { githubPages } from "./github-pages.mjs";
 import {
@@ -628,6 +629,12 @@ const ACTIONS = {
 export function packageStatuses(packages, release) {
   return packages.map((packageInfo) => {
     const related = matchingRelease(packageInfo, release);
+    if (packageInfo.authentication_consumers) {
+      packageInfo = {
+        ...packageInfo,
+        authentication_evidence: observations(packageInfo, related),
+      };
+    }
     const reason = exclusion(packageInfo);
     const expected =
       packageInfo.expected_version ?? packageInfo.version ?? null;

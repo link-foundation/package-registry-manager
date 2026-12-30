@@ -160,6 +160,10 @@ pub(crate) fn policy(text: &str, registry: Registry, grant: bool) -> &'static st
     resolved_policy(text, registry, grant, None)
 }
 
+fn nuget_gate(text: &str) -> bool {
+    rx(r#"(?i)vars\.NUGET_USER\s*==\s*['"]{2}\s*&&\s*secrets\.NUGET_API_KEY\s*\|\|\s*steps\.[\w-]+\.outputs\.NUGET_API_KEY\b"#).is_match(text)
+}
+
 fn resolved_policy(
     text: &str,
     registry: Registry,
@@ -168,6 +172,9 @@ fn resolved_policy(
 ) -> &'static str {
     if registry == Registry::NuGet {
         let oidc = grant && text.contains("NuGet/login@");
+        if oidc && nuget_gate(text) {
+            return "variable-gated-oidc-with-token-fallback";
+        }
         if oidc
             && rx(r#"(?i)(?:inputs\.nuget-user|vars\.NUGET_USER)\s*!=\s*['"]{2}"#).is_match(text)
             && rx(r#"(?i)outputs\.NUGET_API_KEY\s*\|\|\s*(?:\((?:inputs\.nuget-user|vars\.NUGET_USER)\s*==\s*['"]{2}\s*&&\s*)?(?:inputs|secrets)\.[\w-]+"#).is_match(text)
@@ -260,7 +267,13 @@ pub fn authentication_facts(text: &str, registry: Registry) -> AuthenticationFac
         Registry::NuGet => step.contains("NuGet/login@"),
         _ => false,
     });
-    if let Some(gate) =
+    if registry == Registry::NuGet && auth.is_some() && nuget_gate(text) {
+        facts.gate = Some(AuthenticationGate {
+            variable: "NUGET_USER".into(),
+            value: "nonempty".into(),
+            ineffective: false,
+        });
+    } else if let Some(gate) =
         auth.and_then(|step| rx(r#"(?s)\bif:.*\bvars\.(\w+)\s*==\s*['"]true['"]"#).captures(step))
     {
         facts.gate = Some(AuthenticationGate {

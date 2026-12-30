@@ -16,7 +16,8 @@ impl Session<'_> {
             .get("preflight_id")
             .map(|id| id.parse::<u64>())
             .transpose()?;
-        if preflight.is_some() {
+        let first = self.values.contains_key("first_publication");
+        if preflight.is_some() || first {
             self.guard_retry().await?;
         }
         let publisher = self
@@ -30,6 +31,14 @@ impl Session<'_> {
             let state = self.client.probe_package(&item).await;
             if state.exists != Some(true) {
                 bail!("bootstrap preflight still unresolved for {name}");
+            }
+            if first
+                && (item.version.is_none()
+                    || state.version != item.version
+                    || state.trusted != Some(false)
+                    || state.audit.get("integrity_valid") != Some(&Value::Bool(true)))
+            {
+                bail!("Retry requires the exact bootstrap version and public integrity metadata.");
             }
             if preflight.is_some() {
                 if !self.values.contains_key("publisher_stored") {
@@ -56,9 +65,11 @@ impl Session<'_> {
             }
             let result = self.capture(&step).await?;
             if result.code != 0
-                || !npm_publishers(&result.stdout)
-                    .iter()
-                    .any(|p| publisher_matches(p, publisher))
+                || !npm_publishers(&result.stdout).iter().any(|p| {
+                    publisher_matches(p, publisher)
+                        && (!first
+                            || crate::repository_identity::grants_match(p, &item) == Some(true))
+                })
             {
                 bail!("bootstrap publisher is not verified for {name}");
             }
@@ -70,6 +81,9 @@ impl Session<'_> {
         let run = selection.run.context("failed run is missing")?;
         let slug =
             repository_slug(&self.plan.repository).context("GitHub repository is missing")?;
+        if first && !first_failure(&run) {
+            bail!("Bootstrap run changed or was retried");
+        }
         let mut ids = Vec::new();
         if let Some(id) = preflight {
             if !first_failure(&run)
@@ -137,7 +151,7 @@ impl Session<'_> {
         if latest.first().is_none_or(|current| {
             current["databaseId"] != run["databaseId"]
                 || current["conclusion"] != "failure"
-                || (preflight.is_some()
+                || ((preflight.is_some() || first)
                     && (!first_failure(current) || current["headSha"] != run["headSha"]))
         }) {
             bail!("The failed bootstrap run was superseded or changed. No jobs were restarted.");

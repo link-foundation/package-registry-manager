@@ -36,6 +36,9 @@ pub fn bootstrap_for(log: &str, expected: Option<(&str, &str)>) -> Vec<String> {
             .expect("regex");
     let valid = Regex::new(r"^(?:@[a-z0-9._-]+/)?[a-z0-9][a-z0-9._-]*$").expect("regex");
     let mut names = Vec::new();
+    for m in Regex::new(r"npm trusted publisher verification failed for ((?:@[a-z0-9._-]+/)?[a-z0-9][a-z0-9._-]*) \(HTTP 404\)\. The package is unavailable publicly\. A maintainer must publish the first\b").expect("diagnostic").captures_iter(log) {
+        if expected.is_none_or(|(name,file)| name==&m[1] && !file.is_empty()) && !names.iter().any(|n|n==&m[1]) {names.push(m[1].to_owned());}
+    }
     for m in Regex::new(r"Publish ((?:@[a-z0-9._-]+/)?[a-z0-9][a-z0-9._-]*) manually once, then configure npm trusted publishing for ([\w.-]+\.ya?ml)\b").expect("regex").captures_iter(log){
         if expected.is_none_or(|(name,file)|name==&m[1]&&file==&m[2])&&!names.iter().any(|n|n==&m[1]){names.push(m[1].to_owned());}
     }
@@ -94,6 +97,14 @@ mod tests {
 
 #[cfg(test)]
 mod first_publication {
+    #[test]
+    fn first_version_requires_exact_package() {
+        let message="npm trusted publisher verification failed for @org/server (HTTP 404). The package is unavailable publicly. A maintainer must publish the first public version";
+        let names = |log| super::bootstrap_for(log, Some(("@org/server", "server.yml")));
+        assert_eq!(names(message), ["@org/server"]);
+        assert!(names("HTTP 404").is_empty());
+        assert!(names(&message.replace("server", "other")).is_empty());
+    }
     #[test]
     fn diagnostic_requires_both_identifiers() {
         let log = "Publish git-hosting-sync manually once, then configure npm trusted publishing for test.yml";

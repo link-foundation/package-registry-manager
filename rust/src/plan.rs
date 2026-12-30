@@ -78,7 +78,17 @@ pub fn build_plans_with(
         .packages
         .iter()
         .filter(|package| selected.is_empty() || selected.contains(&package.registry))
-        .map(|package| build_plan(inspection, package, options))
+        .map(|package| {
+            let mut plan = build_plan(inspection, package, options);
+            if !selected.is_empty()
+                && inspection.repository.pages_workflow.as_ref()
+                    != options.workflow.as_ref().or(package.workflow.as_ref())
+            {
+                plan.steps
+                    .retain(|s| s.id != "check-pages" && !PAGES_CHANGES.contains(&s.id.as_str()));
+            }
+            plan
+        })
         .collect()
 }
 
@@ -315,16 +325,24 @@ fn build_setup_plan(
             .authentication_gate
             .as_ref()
             .map(|gate| gate.variable.as_str());
-        return base_plan(inspection, package, vec![SetupStep::new(
-            "enable-oidc-variable",
-            &format!("Register trust, then set {} to true", gate.unwrap_or("the OIDC opt-in variable")),
-            StepKind::Manual,
-            format!(
-                "The workflow exchanges OIDC only when {} is 'true' and otherwise keeps the existing token. Register the trusted publisher for {}, set the variable, and verify the next release selected OIDC; the token fallback is retained.",
-                gate.unwrap_or("its repository variable"),
-                package.workflow.as_deref().unwrap_or("the caller workflow")
-            ),
-        ).confirmed()]);
+        return base_plan(
+            inspection,
+            package,
+            vec![SetupStep::new(
+                "enable-oidc-variable",
+                &format!(
+                    "Check authentication claims before enabling {}",
+                    gate.unwrap_or("OIDC")
+                ),
+                StepKind::Manual,
+                crate::activation::guidance(
+                    package,
+                    options.workflow.as_deref(),
+                    options.publisher_environment.as_deref(),
+                ),
+            )
+            .confirmed()],
+        );
     }
     if (options.migrate || options.add_publish_job)
         && matches!(
@@ -547,7 +565,7 @@ fn flow_plan(inspection: &Inspection, package: &Package, options: &PlanOptions) 
             }
         }
     }
-    // Pages readiness belongs to the repository, so it is checked in every mode.
+    // Scoped plans filter unrelated deployments in build_plans_with.
     if let (Some(slug), Some(pages)) = (&context.slug, &repository.pages_workflow) {
         steps.extend(pages_steps(slug, pages));
     }

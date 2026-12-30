@@ -342,7 +342,7 @@ export function npmFlow(packageInfo, context) {
       "verify-bins",
       "Verify the packed bin entries",
       "check",
-      "Compare the bin entries of the packed package.json with package.json and check that each installed bin prints its version for --version.",
+      "Compare packed and installed bin entries. Static checks do not run unreviewed code. After reviewing the executable, opt into a CLI check with PRM_REVIEWED_BIN_SMOKE=<package>:<bin>:--version.",
       { when: "package-missing" },
     ),
     step(

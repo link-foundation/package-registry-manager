@@ -27,6 +27,7 @@ const cli = path.resolve(here, "../src/cli.mjs");
 const fixture = path.resolve(here, "../../tests/fixtures/polyglot");
 const requests = [];
 let server;
+let pending = false;
 let registryEnv;
 
 before(async (t) => {
@@ -35,6 +36,13 @@ before(async (t) => {
   // A registry where nothing is published yet, so tests never touch the network.
   server = createServer((request, response) => {
     requests.push(request.url);
+    if (request.url.startsWith("/npm/") && pending) {
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(
+        JSON.stringify({ name: "@acme/widgets", version: "0.0.0-stage" }),
+      );
+      return;
+    }
     response.writeHead(404, { "content-type": "application/json" });
     response.end("{}");
   });
@@ -417,4 +425,20 @@ test("migration validates canonical registry aliases before planning", async () 
     ]);
     assert.match(stdout, /acme-widgets/);
   }
+});
+
+test("scoped setup never polls unrelated pending npm metadata", async () => {
+  const start = requests.length;
+  pending = true;
+  await executeNode([
+    cli,
+    "--repository",
+    fixture,
+    "setup",
+    "--registry",
+    "crates-io",
+    "--package",
+    "acme-widgets",
+  ]);
+  assert.deepEqual(requests.slice(start), ["/crates/crates/acme-widgets"]);
 });
