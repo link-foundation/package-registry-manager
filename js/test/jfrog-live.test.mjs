@@ -100,3 +100,110 @@ test(
     await assert.rejects(access(home), { code: "ENOENT" });
   },
 );
+
+test(
+  "Conan 2 restores a checked archive and installs each profile with the newly created revision locked",
+  { skip: process.env.PRM_CONAN_LOCAL !== "1", timeout: 60000 },
+  async () => {
+    const { isolated, invoke } = await import("../src/conan-runtime.mjs");
+    const { profileArguments, resolveRelease } =
+      await import("../src/conan-release.mjs");
+    const { binary } = await import("../src/conan-remote.mjs");
+    const { mkdir, readFile, writeFile } = await import("node:fs/promises");
+    const { join } = await import("node:path");
+    await isolated(async (root) => {
+      const writer = join(root, "writer");
+      const recipe = join(root, "recipe");
+      await mkdir(join(recipe, "test_package"), { recursive: true });
+      const file = (name, body) => writeFile(join(root, name), body);
+      await file(
+        "recipe/conanfile.py",
+        [
+          "from conan import ConanFile",
+          "class Probe(ConanFile):",
+          '    name = "prmprobe"',
+          '    version = "1.0"',
+          '    settings = "os", "arch"',
+        ].join("\n"),
+      );
+      await file(
+        "recipe/test_package/conanfile.py",
+        [
+          "from conan import ConanFile",
+          "class ProbeTest(ConanFile):",
+          "    def requirements(self):",
+          "        self.requires(self.tested_reference_str)",
+          "    def test(self):",
+          "        pass",
+        ].join("\n"),
+      );
+      await file("profile", "[settings]\nos=Linux\narch=x86_64\n");
+      const original = JSON.stringify({
+        version: "0.5",
+        requires: [],
+        build_requires: [],
+        python_requires: [],
+      });
+      await file("conan.lock", original);
+      const { profiles } = await resolveRelease(
+        { root },
+        {
+          lockfile: "conan.lock",
+          profiles: ["x86_64", "armv8"].map((arch) => ({
+            name: arch,
+            os: "Linux",
+            arch,
+            host: "profile",
+            build: "profile",
+          })),
+        },
+      );
+      const run = (home, ...args) =>
+        invoke("conan", args, { cwd: recipe, env: { CONAN_HOME: home } });
+      const ref = "prmprobe/1.0";
+      const ids = new Set();
+      for (const profile of profiles) {
+        const flags = profileArguments(profile, writer);
+        const built = binary(
+          JSON.parse(
+            await run(
+              writer,
+              "create",
+              ".",
+              "--build=missing",
+              "-nr",
+              "-f",
+              "json",
+              ...flags.create,
+            ),
+          ),
+          ref,
+        );
+        const archive = join(root, `${profile.name}.tgz`);
+        await run(writer, "cache", "save", built.pattern, "--file", archive);
+        const reader = join(root, profile.name);
+        await run(reader, "cache", "restore", archive);
+        await run(reader, "cache", "check-integrity", `${ref}:*`);
+        const installed = binary(
+          JSON.parse(
+            await run(
+              reader,
+              "install",
+              `--requires=${ref}#${built.revision}`,
+              "-nr",
+              "--build=never",
+              "-f",
+              "json",
+              ...flags.install,
+            ),
+          ),
+          ref,
+        );
+        assert.deepEqual(installed, built);
+        ids.add(installed.id);
+      }
+      assert.equal(ids.size, 2);
+      assert.equal(await readFile(join(root, "conan.lock"), "utf8"), original);
+    });
+  },
+);

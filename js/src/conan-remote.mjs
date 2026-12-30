@@ -12,7 +12,11 @@ import {
   publicationProof,
   exchange,
 } from "./jfrog-runtime.mjs";
-import { publishMatrix, resolveRelease } from "./conan-release.mjs";
+import {
+  profileArguments,
+  publishMatrix,
+  resolveRelease,
+} from "./conan-release.mjs";
 import path from "node:path";
 import { stat } from "node:fs/promises";
 import { invoke, isolated } from "./conan-runtime.mjs";
@@ -382,7 +386,7 @@ async function runRemote(input, github, load, runtime) {
         "create",
         ".",
         "--build=missing",
-        ...(profile?.args ?? []),
+        ...profileArguments(profile, runtime?.home).create,
         ...(runtime ? ["-r", input.remote, `--version=${pkg.version}`] : []),
       ];
       if (input.contribution) {
@@ -566,7 +570,7 @@ async function runRemote(input, github, load, runtime) {
             "-r",
             remote.name,
             "--build=never",
-            ...(profile?.args ?? []),
+            ...profileArguments(profile, runtime?.home).install,
             "-cc",
             `core.cache:storage_path=${cwd}`,
           ],

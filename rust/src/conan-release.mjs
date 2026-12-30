@@ -258,3 +258,20 @@ export async function publishMatrix(
     build_info,
   };
 }
+
+// The input lock pins dependencies only. Conan adds the built recipe's exact
+// revision to the output lock. Use it for the clean install without enabling
+// --lockfile-partial or modifying the operator's lockfile.
+export function profileArguments(profile, home) {
+  const args = profile?.args ?? [];
+  if (!profile?.lockfile || !home) {
+    return { create: args, install: args };
+  }
+  const lock = path.join(home, `consumer-${profile.name}.lock`);
+  return {
+    create: [...args, `--lockfile-out=${lock}`],
+    install: args.map((arg) =>
+      arg.startsWith("--lockfile=") ? `--lockfile=${lock}` : arg,
+    ),
+  };
+}
