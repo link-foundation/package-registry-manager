@@ -1,3 +1,4 @@
+import { correlatePreflight, npmPreflight } from "./npm-preflight.mjs";
 import { nugetStages } from "./nuget-evidence.mjs";
 import { githubPages } from "./github-pages.mjs";
 import { repositorySlug } from "./repository-identity.mjs";
@@ -33,7 +34,8 @@ export function failedPublishingJob(jobs) {
   return jobs.some(
     (job) =>
       job.conclusion === "failure" &&
-      (PUBLISH_JOB.test(job.name ?? "") ||
+      (npmPreflight(job) ||
+        PUBLISH_JOB.test(job.name ?? "") ||
         job.steps?.some(
           (step) =>
             step.conclusion === "failure" && PUBLISH_JOB.test(step.name ?? ""),
@@ -258,6 +260,11 @@ export async function failureLog(session, step) {
     return session.capture(step);
   }
   const logs = [];
+  const preflight = jobs.find(npmPreflight);
+  if (preflight) {
+    session.conditions.delete("release-dispatch");
+    session.conditions.delete("verify-release");
+  }
   const rest = await session.options?.releaseGateway?.();
   for (const job of jobs) {
     if (rest) {
@@ -282,6 +289,16 @@ export async function failureLog(session, step) {
       return result;
     }
     logs.push(result.stdout);
+  }
+  if (preflight) {
+    const log = logs[jobs.indexOf(preflight)];
+    const reason = await correlatePreflight(session, log);
+    if (reason) {
+      console.log(`  npm preflight retry skipped because ${reason}.`);
+      return { code: 0, stdout: "", skipped: true };
+    }
+    session.preflightId = preflight.databaseId;
+    return { code: 0, stdout: log };
   }
   return { code: 0, stdout: logs.join("\n") };
 }

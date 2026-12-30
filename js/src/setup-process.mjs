@@ -1,5 +1,8 @@
+import { deliverApproval, beforeWriteRetry } from "./npm-delivery.mjs";
 import {
   approvalDeadline,
+  ApprovalOpenFailure,
+  APPROVAL_WINDOW_MS,
   TWO_FACTOR_HINT,
   withFreshLinks,
 } from "./approvals.mjs";
@@ -45,7 +48,12 @@ export async function runProcess(session, step, mirror, extra) {
     };
   }
   const trustCreate = npm && step.id === "attach-trusted-publisher";
+  let attempted = false;
   const run = async () => {
+    if (npm && attempted) {
+      await beforeWriteRetry(session, step);
+    }
+    attempted = true;
     session.approvalInterrupted = false;
     const result = await runInteractive(command, {
       cwd,
@@ -97,6 +105,7 @@ export async function openLink(
   { drive = driveNativeSignIn, openTab = openNativeTab } = {},
 ) {
   const log = session.options.log ?? console.log;
+  const deadline = Date.now() + APPROVAL_WINDOW_MS;
   log(approvalDeadline(kind));
   if (kind === "approve") {
     log(TWO_FACTOR_HINT);
@@ -121,19 +130,20 @@ export async function openLink(
       return drive(session.nativeTab, { app, signal, log, onLock });
     }
     if (signal?.aborted || session.nativeTab) {
-      return undefined;
+      return signal?.aborted
+        ? undefined
+        : new ApprovalOpenFailure("native tab unavailable");
     }
   }
-  try {
-    await session.open(url, automate, {
-      reuse:
-        session.approvalPage === session.automation &&
-        Boolean(session.automation),
-    });
-    session.approvalPage = session.automation;
-  } catch {
-    console.error("warning: could not open approval link");
-    return undefined;
+  const failure = await deliverApproval(
+    session,
+    url,
+    automate,
+    signal,
+    deadline,
+  );
+  if (failure) {
+    return failure;
   }
   if (!automate) {
     return undefined;

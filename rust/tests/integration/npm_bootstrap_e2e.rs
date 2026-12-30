@@ -311,7 +311,7 @@ fn runs_the_whole_npm_bootstrap_with_web_sign_in_and_resumes_safely() {
         "Open https://www.npmjs.com/auth/cli/fake-trust",
         "  npm stored the trusted publisher.",
         TWO_FACTOR_HINT,
-        "Future releases publish from release.yml through trusted publishing; no login is needed.",
+        "npm publisher settings verified. A release through release.yml remains unverified.",
     ] {
         assert!(run.stdout.lines().any(|output| output == line), "{line}");
     }

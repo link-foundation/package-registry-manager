@@ -1,7 +1,7 @@
 import { KeyRequest } from "./npm-prompt.mjs";
 import { setTimeout as delay } from "node:timers/promises";
 
-import { APPROVAL_WINDOW_MS } from "./approvals.mjs";
+import { ApprovalOpenFailure, APPROVAL_WINDOW_MS } from "./approvals.mjs";
 import {
   CHALLENGE_PASSED,
   CHALLENGE_SHOWING,
@@ -49,6 +49,7 @@ export async function watchNpmApproval(
   page,
   {
     signal,
+    onStatus,
     timeoutMs = APPROVAL_WINDOW_MS,
     pollIntervalMs = 500,
     log = console.log,
@@ -65,9 +66,10 @@ export async function watchNpmApproval(
     return undefined;
   }
   let deadline = Date.now() + timeoutMs;
-  const request = new KeyRequest();
+  const request = new KeyRequest(log, onStatus);
   let sawChallenge = false;
   let raised = false;
+  let lost = 0;
 
   const captured = new Set();
   // One text snapshot per reason per attempt; it is the readable record of a
@@ -79,7 +81,7 @@ export async function watchNpmApproval(
     captured.add(reason);
     await Promise.resolve()
       .then(() => snapshot(reason))
-      .catch((error) => log(`  Could not snapshot the page: ${error.message}`));
+      .catch(() => log("  Could not snapshot the approval page."));
   };
   while (!signal?.aborted) {
     const started = Date.now();
@@ -92,15 +94,21 @@ export async function watchNpmApproval(
     });
     deadline += lockedFor;
     const state = await page.evaluate(npmApprovalState).catch(() => null);
+    lost = state === null ? lost + 1 : 0;
+    if (!signal?.aborted && (page.closed?.() || lost >= 5)) {
+      return new ApprovalOpenFailure("target closed or disconnected");
+    }
     if (signal?.aborted) {
       break;
     }
     if (state?.failure) {
+      if (/expired/.test(state.failure)) {
+        request.expired();
+      }
       await capture("failure");
       return state.failure;
     }
-    // CDP may report visible even while background animation frames are suspended.
-    if (!raised && (state?.key || state?.challenge)) {
+    if (!raised && state?.challenge) {
       raised = true;
       await page.focus?.();
     }
@@ -124,30 +132,33 @@ export async function watchNpmApproval(
     if (signal?.aborted) {
       break;
     }
-    const keyLabel = state?.keyLabel || "Use security key";
-    if (!request.pending && state?.cooldown === false) {
-      await page.click(COOLDOWN, { timeout: 1_000 }).catch(() => {});
-    } else if (!request.pending && state?.key) {
+
+    if (!request.pending && (state?.cooldown === false || state?.key)) {
+      const selector = state.cooldown === false ? COOLDOWN : KEY;
+      // A missing or covered target can be checked again. Once dispatch
+      // starts, even a lost acknowledgement can mean a pending request.
+      const click = page.prepareApprovalClick
+        ? await page.prepareApprovalClick(selector)
+        : () => page.click(selector, { timeout: 1_000 });
       if (signal?.aborted) {
         break;
       }
-      // A click can start navigation before its driver acknowledgement arrives.
-      request.pending = true;
-      const clicked = await page.click(KEY, { timeout: 1_000 }).then(
-        () => true,
-        () => {
-          log(`  Could not click "${keyLabel}"`);
-          return false;
-        },
-      );
-      if (clicked && !signal?.aborted) {
-        log(
-          `  Clicked "${keyLabel}"; approve with Touch ID or your security key.`,
-        );
+      if (click) {
+        if (selector === KEY) {
+          request.requested();
+        }
+        await click().catch(() => {
+          if (selector === KEY && !signal?.aborted) {
+            log(
+              "  Click acknowledgement unavailable. Waiting for the existing request.",
+            );
+          }
+        });
       }
     }
     if (Date.now() >= deadline) {
       await capture("deadline");
+      request.expired();
       return "the browser approval deadline elapsed";
     }
     await delay(pollIntervalMs, undefined, { signal }).catch(() => {});

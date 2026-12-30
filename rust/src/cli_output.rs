@@ -12,6 +12,7 @@ pub fn output_inspection(
     inspection: &Inspection,
     format: OutputFormat,
     audit: &serde_json::Value,
+    integrations: &serde_json::Value,
 ) -> Result<()> {
     match format {
         OutputFormat::Json => {
@@ -19,6 +20,9 @@ pub fn output_inspection(
                 "{}\n",
                 serde_json::to_string_pretty(&{
                     let mut document = serde_json::to_value(inspection)?;
+                    if !integrations.is_null() {
+                        document["integrations"] = integrations.clone();
+                    }
                     if !audit.is_null() {
                         document["branch_protection"] = audit.clone();
                     }
@@ -28,6 +32,9 @@ pub fn output_inspection(
         }
         OutputFormat::Text => {
             let mut output = format!("Repository: {}\n", inspection.repository.root);
+            for row in integrations.as_array().into_iter().flatten() {
+                writeln!(output, "{row}")?;
+            }
             if let Some(summary) = audit["summary"].as_str() {
                 output.push_str(summary);
                 output.push('\n');
@@ -150,6 +157,16 @@ pub fn output_plans(plans: &[SetupPlan], format: OutputFormat) -> Result<()> {
         OutputFormat::Text => {
             let mut output = String::new();
             for plan in plans {
+                for row in plan
+                    .package
+                    .audit
+                    .get("distribution")
+                    .and_then(|d| d["integrations"].as_array())
+                    .into_iter()
+                    .flatten()
+                {
+                    writeln!(output, "{row}")?;
+                }
                 let mode = plan.mode.map_or_default(|mode| format!(" ({mode})"));
                 writeln!(output, "{}: {}{mode}", plan.registry, plan.package.name)?;
                 writeln!(
@@ -187,7 +204,10 @@ pub fn output_plans(plans: &[SetupPlan], format: OutputFormat) -> Result<()> {
                         .as_ref()
                         .map_or_default(|when| format!(" [when {when}]"));
                     writeln!(output, "  {}. {}{when}", index + 1, step.title)?;
-                    if matches!(step.id.as_str(), "publish-container" | "recover-release") {
+                    if matches!(
+                        step.id.as_str(),
+                        "publish-container" | "recover-release" | "pack"
+                    ) {
                         writeln!(output, "     {}", step.description)?;
                     }
                     if let Some(command) = &step.command {

@@ -69,6 +69,11 @@ export async function withFreshLinks(
     }
     const expired = expiredApproval(result);
     const pageFailure = result.approvalPageFailure;
+    if (pageFailure === "authentication cancelled") {
+      throw new Error(
+        "Authentication cancelled. Run the command again when ready.",
+      );
+    }
     if (pageFailure === HUMAN_CHECK_PENDING) {
       // The profile is already being challenged; another link request is what
       // makes npm escalate the check. Stop and wait for the person instead.
@@ -115,4 +120,15 @@ export async function withFreshLinks(
 /** The closing note once a package publishes through trusted publishing. */
 export function oidcReleaseNote(workflow) {
   return `Future releases publish from ${workflow} through trusted publishing; no login is needed.`;
+}
+
+// Navigation exceptions can contain the complete one-time credential.
+export class ApprovalOpenFailure extends Error {
+  constructor(reason) {
+    super(
+      `npm approval delivery failed (${reason}). Reconnect the browser and check registry and publisher state before resuming setup.`,
+    );
+    this.code = "NPM_APPROVAL_OPEN_FAILED";
+    this.reason = reason;
+  }
 }

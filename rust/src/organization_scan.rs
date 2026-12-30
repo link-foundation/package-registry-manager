@@ -54,6 +54,7 @@ pub fn scan_matches() -> Vec<String> {
             ".github/actions/**/action.yml",
             ".github/actions/**/action.yaml",
             ".package-registry-manager.json",
+            ".package-registry-manager-scans.json",
         ]
         .map(str::to_owned),
     );
@@ -167,6 +168,9 @@ pub struct ScannedRepository {
     pub repository: String,
     /// Default branch from gh-manager discovery.
     pub default_branch: Option<String>,
+    /// Workflow, cache, scanner and identity evidence.
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    pub integrations: Value,
     /// Parsed packages and registry evidence.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub inspection: Option<Inspection>,
@@ -308,6 +312,7 @@ pub async fn scan_repositories_with_checkpoints(
         bail!("invalid account name");
     }
     let workspace = tempfile::tempdir()?;
+    let tenant = crate::provider_driver::tenant(offline).await;
     let scope = if org.is_some() { "--org" } else { "--user" };
     let args = [
         "repo",
@@ -446,7 +451,7 @@ pub async fn scan_repositories_with_checkpoints(
             })
         }
         .await;
-        let inspection = match result {
+        let mut inspection = match result {
             Ok(inspection) => {
                 report.findings.extend(findings(&inspection));
                 if !offline {
@@ -493,7 +498,15 @@ pub async fn scan_repositories_with_checkpoints(
                 .collect::<Vec<_>>()
                 .join("; ")
         });
+        let integrations = if let Some(row) = &mut inspection {
+            crate::provider_driver::discover(row, &tenant)
+                .await
+                .unwrap_or(Value::Null)
+        } else {
+            Value::Null
+        };
         let item = ScannedRepository {
+            integrations,
             repository: slug.into(),
             default_branch: branch.map(str::to_owned),
             inspection,
@@ -624,6 +637,9 @@ impl ScanReport {
                     "{}\t-\t-\tscan incomplete: {error}",
                     repo.repository
                 );
+            }
+            for row in repo.integrations.as_array().into_iter().flatten() {
+                let _ = writeln!(output, "{} {row}", repo.repository);
             }
             if let Some(inspection) = &repo.inspection {
                 for package in &inspection.packages {

@@ -118,7 +118,7 @@ test(
     assert.ok(
       lines.some((line) =>
         line.includes(
-          "Future releases publish from release.yml through trusted publishing; no login is needed.",
+          "npm publisher settings verified. A release through release.yml remains unverified.",
         ),
       ),
     );
@@ -180,6 +180,8 @@ test(
       browser: "default",
       automation: {
         goto: async (url) => urls.push(url),
+        evaluate: async (script) =>
+          script === "location.href" ? urls.at(-1) : null,
         close: async () => {},
       },
     });

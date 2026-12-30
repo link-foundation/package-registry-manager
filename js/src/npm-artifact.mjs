@@ -83,3 +83,27 @@ export async function artifactDigest(file, expected) {
   }
   return integrity;
 }
+
+export function checkFetchedBuild(
+  plan,
+  pin = process.env.PRM_REVIEWED_NPM_BUILD,
+) {
+  const git = (args) =>
+    execFileSync("git", args, {
+      cwd: plan.repository.root,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    }).trim();
+  const sha = git(["rev-parse", "--verify", "FETCH_HEAD^{commit}"]);
+  if (plan.package.generated_alias || plan.package.generated_artifact) {
+    return sha;
+  }
+  const manifest = JSON.parse(git(["show", `${sha}:${plan.package.manifest}`]));
+  const hooks = ["prepack", "prepare"].filter((key) => manifest.scripts?.[key]);
+  if (hooks.length && sha !== pin) {
+    throw new Error(
+      `Fetched revision differs from build review. Review ${hooks.join(", ")} and dependencies, then resume with PRM_REVIEWED_NPM_BUILD=${sha}.`,
+    );
+  }
+  return sha;
+}

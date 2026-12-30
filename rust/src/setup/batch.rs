@@ -31,6 +31,16 @@ fn validate_plan(plan: &SetupPlan, execute: bool) -> Result<()> {
         }
     }
     if execute {
+        if plan.package.exists_on_registry == Some(false)
+            && plan.package.audit.contains_key("npm_build_hooks")
+        {
+            if let Some(pack) = plan.steps.iter().find(|s| s.id == "pack") {
+                let pin = std::env::var("PRM_REVIEWED_NPM_BUILD").unwrap_or_default();
+                if !matches!(pin.len(), 40 | 64) || !pin.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    bail!("{}", pack.description);
+                }
+            }
+        }
         if let Some(item) = plan
             .prerequisites
             .iter()
@@ -406,7 +416,17 @@ pub async fn execute_plans_with_output(
             };
             outcomes.push(format!("{status}{details}"));
             if let Some(prefill) = &plan.oidc_publisher {
-                println!("\n{}", oidc_release_note(&prefill.workflow));
+                if plan.registry == crate::Registry::Npm && !session.holds("oidc-release-verified")
+                {
+                    let settings = if session.values.contains_key("publisher_stored") {
+                        "verified"
+                    } else {
+                        "unverified"
+                    };
+                    println!("npm publisher settings {settings}. A release through {} remains unverified.",prefill.workflow);
+                } else {
+                    println!("\n{}", oidc_release_note(&prefill.workflow));
+                }
             }
         }
         sessions.push((session, deferred));

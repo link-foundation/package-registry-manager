@@ -77,6 +77,17 @@ esac
         self.assertIn("os: ubuntu-24.04, node: '26.14.0'", release)
         self.assertIn("github.event.pull_request.draft", release)
 
+    def test_cold_build_does_not_consume_the_rust_test_budget(self):
+        release = (ROOT / ".github/workflows/release.yml").read_text()
+        job = release.split("  test:\n")[1].split("  javascript:\n")[0]
+        self.assertIn("CARGO_PROFILE_TEST_DEBUG: '0'", job)
+        compile_step, suite = job.split("      - name: Run tests\n")
+        command = "cargo test --manifest-path rust/Cargo.toml --all-features"
+        self.assertIn(command + " --no-run", compile_step)
+        self.assertIn(command + " --verbose", suite)
+        self.assertIn('run-with-budget-warning.sh "$TEST_BUILD_BUDGET_SECONDS"', compile_step)
+        self.assertIn('run-with-budget-warning.sh "$TEST_BUDGET_SECONDS"', suite)
+
     def test_both_docker_tags_require_distinct_platform_images(self):
         def image(arch, digest):
             return {"mediaType": "application/vnd.oci.image.manifest.v1+json",

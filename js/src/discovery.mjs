@@ -2,6 +2,8 @@ import { auditNuget } from "./nuget-preflight.mjs";
 import { gitOrigin } from "./git-origin.mjs";
 import { reviewPath } from "./readiness.mjs";
 import { credentialRequirements } from "./credential-requirements.mjs";
+import { discoverTenant } from "./jfrog.mjs";
+import { inventory } from "./conan-integrations.mjs";
 import { auditConfig, applyAuditConfig } from "./audit-config.mjs";
 import { cppDistribution } from "./cpp-distribution.mjs";
 import { gradleDistribution } from "./gradle-distribution.mjs";
@@ -340,6 +342,26 @@ export async function inspectRepository(repository, options = {}) {
     },
     packages,
   };
+  if (workflows.length || packages.some((p) => p.registry === "conan")) {
+    const integrations = await inventory(root, packages, {
+      tenant:
+        options.tenant ??
+        (options.discoverTenant ? await discoverTenant() : null),
+      slug:
+        coordinates.github_owner &&
+        `${coordinates.github_owner}/${coordinates.github_repository}`,
+    });
+    if (integrations.length) {
+      inspection.integrations = integrations;
+    }
+    for (const pkg of packages.filter(
+      (p) => p.registry === "conan" && p.distribution,
+    )) {
+      pkg.distribution.workflows =
+        integrations.find((i) => i.kind === "conan")?.upload_jobs ?? [];
+      pkg.distribution.integrations = integrations;
+    }
+  }
   const pages = pagesWorkflow(workflows);
   if (pages) {
     inspection.repository.pages_workflow = pages;
@@ -598,7 +620,7 @@ function parseNpm(contents, manifest) {
     return null;
   }
   const publishable = metadata.private !== true;
-  return packageInfo(
+  const result = packageInfo(
     "npm",
     metadata.name,
     metadata.version ?? null,
@@ -606,6 +628,11 @@ function parseNpm(contents, manifest) {
     publishable,
     publishable ? [] : ["package.json marks this package as private"],
   );
+  const hooks = ["prepack", "prepare"].filter((key) => metadata.scripts?.[key]);
+  if (hooks.length) {
+    result.npm_build_hooks = hooks;
+  }
+  return result;
 }
 
 async function cargoContents(contents, manifestPath, root) {

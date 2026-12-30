@@ -20,6 +20,13 @@ export function auditVerdict(job, log = "") {
   if (/activation pending|not activated|confirm your email/i.test(log)) {
     return "activation-pending";
   }
+  if (
+    /missing-curation|does not have JFrog Curation|\b404\b.*\/catalog\/api\/v0\/public\/graphql/i.test(
+      log,
+    )
+  ) {
+    return "curation-unavailable";
+  }
   if (/\b40[13]\b|access denied|forbidden/i.test(log)) {
     return "access-denied";
   }
@@ -115,6 +122,20 @@ export async function ciHealth({ reader, slug, branch, tip, releases = [] }) {
           job,
           job.conclusion === "failure" ? await reader.log(job.id) : "",
         );
+      }
+      if (
+        release &&
+        job.conclusion === "failure" &&
+        /verify npm (?:trusted publisher|access)|npm.*preflight/i.test(job.name)
+      ) {
+        const log = await reader.log(job.id).catch(() => null);
+        if (
+          /\[cause\]:.*HTTP 404/i.test(log) &&
+          /at token .*npm-identity|token exchange/i.test(log)
+        ) {
+          item.cause = "npm-token-exchange-http-404";
+          item.publisher_settings = "unknown";
+        }
       }
       result.jobs.push(item);
     }

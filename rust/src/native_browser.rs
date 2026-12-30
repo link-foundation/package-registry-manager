@@ -195,6 +195,9 @@ impl NativeTab {
                             continue;
                         }
                         if !state.failure.is_empty() {
+                            if state.failure.contains("expired") {
+                                crate::approvals::browser::expired();
+                            }
                             return Some(state.failure);
                         }
                         prompt
@@ -212,6 +215,7 @@ impl NativeTab {
                 Ok(None) => {}
             }
             if Instant::now() >= deadline {
+                crate::approvals::browser::expired();
                 return Some("the browser approval deadline elapsed".to_owned());
             }
             sleep(Duration::from_millis(500)).await;
@@ -231,12 +235,9 @@ impl NativeTab {
                 progress.focused = true;
                 eprintln!("  Choose the browser's saved login if prompted.");
             }
-            (Action::Key, None) => progress.requested_key = true,
-            (Action::Key, Some("clicked")) => {
+            (Action::Key, None | Some("clicked")) => {
                 progress.requested_key = true;
-                eprintln!(
-                    "  Clicked \"Use security key\"; approve with Touch ID or your security key."
-                );
+                crate::approvals::browser::requested();
             }
             (Action::Submit, Some("clicked")) => progress.submitted = true,
             _ => {}

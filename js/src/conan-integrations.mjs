@@ -1,5 +1,8 @@
+import { references, coverage, scannerCoverage } from "./conan-coverage.mjs";
+import { relatedSettings } from "./jfrog.mjs";
+import { successfulStep } from "./jfrog-runtime.mjs";
 import path from "node:path";
-import { readdir, readFile, lstat } from "node:fs/promises";
+import { readdir } from "node:fs/promises";
 import { auditVerdict, branchReader } from "./branch-health.mjs";
 
 const ignored = new Set([
@@ -16,14 +19,13 @@ const ignored = new Set([
 ]);
 const tokenPrefix = "CONAN_AUDIT_PROVIDER_TOKEN_";
 
+import { traceJobs, localSource } from "./conan-evidence.mjs";
 // Inventory is independent of package discovery. No recipes or scripts are run.
-export async function inventory(root, items = []) {
+export async function inventory(root, items = [], input = {}) {
   const files = [],
-    providers = new Map(),
-    workflows = [],
-    scripts = [];
-  let cache = false,
-    upload = false;
+    rows = [],
+    callers = new Map();
+  const read = localSource(root);
   async function walk(directory, depth) {
     if (depth > 16 || files.length > 10000) {
       return;
@@ -33,140 +35,175 @@ export async function inventory(root, items = []) {
     })) {
       const name = entry.name;
       const relative = path.posix.join(directory, name);
-      if (
-        entry.isDirectory() &&
-        !ignored.has(name) &&
-        (!name.startsWith(".") || name === ".github")
-      ) {
+      if (entry.isDirectory() && !ignored.has(name) && !name.startsWith(".")) {
         await walk(relative, depth + 1);
       }
-      if (!entry.isFile()) {
-        continue;
-      }
-      if (/^(conanfile\.(txt|py)|conan\.lock)$/i.test(name)) {
+      if (entry.isFile() && /^(conanfile\.(txt|py)|conan\.lock)$/i.test(name)) {
         files.push(relative);
-      }
-      const workflow =
-        relative.startsWith(".github/workflows/") && /\.ya?ml$/.test(name);
-      if (!workflow && !/\.(sh|bash|py|ps1|m?js|ya?ml|bat|cmake)$/.test(name)) {
-        continue;
-      }
-      if (
-        !workflow &&
-        !/conan|audit|scripts\/|\.github\/actions\/|\.(sh|bash|ps1|bat|cmake)$|^[^/]+\.(py|m?js)$/i.test(
-          relative,
-        )
-      ) {
-        continue;
-      }
-      const file = path.join(root, relative);
-      if ((await lstat(file)).size > 524288) {
-        continue;
-      }
-      const source = (await readFile(file, "utf8")).replace(/^\s*#.*$/gm, "");
-      if (workflow) {
-        workflows.push({ name, source });
-        cache ||= /conan\s+cache\s+save/i.test(source);
-        upload ||= /conan\s+upload/i.test(source);
-      }
-      const names = new Set(
-        [...source.matchAll(/CONAN_AUDIT_PROVIDER_TOKEN_([A-Z0-9_]+)/g)].map(
-          (m) => m[1],
-        ),
-      );
-      for (const match of source.matchAll(
-        /conan["']?[,\s"']+audit\b[^\n]*?(?:--provider|-p)[=\s]+([\w]+)/gi,
-      )) {
-        names.add(match[1].toUpperCase());
-      }
-      if (
-        !names.size &&
-        /(?:^|[\s"'=])conan["']?[,\s"']+audit\b(?:["',\s]|$)|uses:\s+[^\s]*(?:audit[-_]conan|conan[-_]audit)/im.test(
-          source,
-        )
-      ) {
-        names.add("CONANCENTER");
-      }
-      for (const provider of names) {
-        if (!providers.has(provider)) {
-          providers.set(provider, new Set());
-        }
-        providers.get(provider).add(relative);
-        if (!workflow) {
-          scripts.push({ relative, provider });
-        }
       }
     }
   }
   await walk("", 0);
+  const local = input.workflowDocuments;
+  const parse = local ? null : (await import("yaml")).parse;
+  const directory = ".github/workflows";
+  const names = local
+    ? Object.keys(local)
+    : await readdir(path.join(root, directory)).catch(() => []);
+  for (const name of names.sort()) {
+    if (!/^[\w.-]+\.ya?ml$/.test(name)) {
+      continue;
+    }
+    let doc;
+    try {
+      doc = local
+        ? local[name]
+        : parse((await read(`${directory}/${name}`)) ?? "");
+    } catch {
+      continue;
+    }
+    for (const job of Object.values(doc?.jobs ?? {})) {
+      const used = /^\.\/?\.github\/workflows\/([\w.-]+)$/.exec(job?.uses)?.[1];
+      if (used && job.if !== false) {
+        callers.set(name, used);
+      }
+    }
+    rows.push(...(await traceJobs(doc, name, read)));
+  }
   const recipes = items.filter(
     (p) => p.registry === "conan" && p.publishable !== false,
   );
-  const integrations = [];
-  if (files.length || recipes.length) {
-    integrations.push({
+  const external = rows
+    .filter((r) => r.builds.some((b) => b.command === "create"))
+    .flatMap((r) => r.external_recipes);
+  const uploads = rows.filter((r) => r.uploads.length);
+  const cache = rows.flatMap((r) => r.cache);
+  const builds = rows.flatMap((r) => r.builds);
+  const result = [];
+  if (
+    files.length ||
+    recipes.length ||
+    builds.length ||
+    uploads.length ||
+    cache.length
+  ) {
+    result.push({
       kind: "conan",
-      channel: recipes.length
-        ? upload
-          ? "remote"
-          : cache
-            ? "release-cache"
-            : "recipe"
-        : "dependency-only",
+      channel: uploads.length
+        ? "remote"
+        : cache.includes("save")
+          ? "release-cache"
+          : recipes.length || external.length
+            ? "recipe"
+            : "dependency-only",
       files: files.sort(),
-      remote_upload: upload,
-      cache_archive: cache,
+      external_recipes: external,
+      builds,
+      remote_upload: !!uploads.length,
+      upload_jobs: uploads,
+      cache_archive: cache.includes("save"),
+      cache_restore: cache.includes("restore"),
+      cache_integrity: cache.includes("check-integrity"),
       publication: "unknown",
+      automation: "unverified",
+      ci: { status: "unknown" },
     });
   }
-  for (const [provider, sources] of providers) {
-    const matches = new Set(
-      workflows
-        .filter(
-          (w) =>
-            sources.has(`.github/workflows/${w.name}`) ||
-            scripts.some(
-              (s) => s.provider === provider && w.source.includes(s.relative),
-            ),
-        )
-        .map((w) => w.name),
-    );
-    for (let i = 0; i < workflows.length; i++) {
-      const before = matches.size;
-      for (const w of workflows) {
-        if (
-          [...matches].some((name) =>
-            w.source.includes(`.github/workflows/${name}`),
-          )
-        ) {
-          matches.add(w.name);
+  const locks = files.filter((f) => f.endsWith("conan.lock"));
+  const expected = await references(root, locks).catch(() => ({
+    runtime: [],
+    build: [],
+    unmapped: ["unreadable-lockfile"],
+  }));
+  const providers = new Map();
+  for (const row of rows) {
+    for (const audit of row.audits) {
+      if (!providers.has(audit.provider)) {
+        providers.set(audit.provider, []);
+      }
+      providers
+        .get(audit.provider)
+        .push({ ...audit, workflow: row.workflow, job: row.job });
+    }
+  }
+  for (const [provider, targets] of providers) {
+    const matches = new Set(targets.map((t) => t.workflow));
+    for (let i = 0; i < callers.size; i++) {
+      for (const [caller, used] of callers) {
+        if (matches.has(used)) {
+          matches.add(caller);
         }
       }
-      if (matches.size === before) {
-        break;
-      }
     }
-    integrations.push({
+    const modes = new Set(targets.map((t) => t.mode));
+    const mode = modes.size === 1 ? targets[0].mode : "ambiguous";
+    const center = provider === "CONANCENTER";
+    result.push({
       kind: "conan-audit",
       provider,
-      secret: tokenPrefix + provider,
-      sources: [...sources].sort(),
-      locks: files.filter((f) => f.endsWith("conan.lock")).sort(),
+      mode,
+      targets,
+      service: center ? "ConanCenter" : "JFrog Advanced Security with Curation",
+      secret: mode === "token" ? tokenPrefix + provider : undefined,
+      sources: [...new Set(targets.map((t) => t.source))].sort(),
+      locks,
+      coverage: coverage(expected),
       workflows: [...matches].sort(),
       status: "unknown",
-      registration:
-        provider === "CONANCENTER"
-          ? "https://conan.io/audit/register"
-          : "provider-managed",
-      steps: [
-        "check-effective-secret",
-        "verify-activation",
-        "deliver-repository-secret",
-        "verify-audit",
-      ],
+      registration: center
+        ? "https://conan.io/audit/register"
+        : "provider-managed",
+      steps:
+        mode === "token"
+          ? [
+              "check-effective-secret",
+              "verify-activation",
+              "deliver-repository-secret",
+              "verify-audit",
+            ]
+          : [
+              "verify-provider",
+              "verify-trusted-exchange",
+              "verify-effective-access",
+              "verify-complete-audit",
+            ],
     });
   }
-  return integrations;
+  let scans = input.scans;
+  if (!scans && rows.some((r) => r.scanners.length)) {
+    try {
+      scans = JSON.parse(
+        (await read(".package-registry-manager-scans.json")) ?? "null",
+      );
+    } catch {
+      /* An invalid report supplies no evidence. */
+    }
+  }
+  for (const row of rows) {
+    for (const scanner of row.scanners) {
+      result.push({
+        kind: "independent-scanner",
+        coverage: scannerCoverage(
+          expected,
+          scans?.[row.workflow]?.[row.job]?.[scanner],
+        ),
+        scanner,
+        workflow: row.workflow,
+        job: row.job,
+        status: "unverified",
+      });
+    }
+  }
+  const exchanges = rows.filter((r) => r.exchanges.length);
+  if (exchanges.length) {
+    result.push({
+      kind: "jfrog",
+      jobs: exchanges,
+      actual: relatedSettings(input.tenant, exchanges, input.slug),
+      status: "unverified",
+    });
+  }
+  return result;
 }
 
 export async function effectiveSecret(github, slug, name, environment) {
@@ -197,13 +234,23 @@ export async function effectiveSecret(github, slug, name, environment) {
   throw new Error("Incomplete secret metadata");
 }
 
-function auditTargets(jobs, secret) {
-  return Object.entries(jobs ?? {}).filter(([, target]) => {
-    const secrets = new Set(
-      JSON.stringify(target).match(/CONAN_AUDIT_PROVIDER_TOKEN_[A-Z0-9_]+/g),
-    );
-    return secrets.size === 1 && secrets.has(secret);
+async function auditTargets(doc, integration, run, read) {
+  const name = run.path.split("/").at(-1);
+  const jobs = await traceJobs(doc, name, async (file) => {
+    const data = await read(file);
+    return data?.content
+      ? Buffer.from(data.content, "base64").toString("utf8")
+      : undefined;
   });
+  return jobs
+    .filter(
+      (row) =>
+        !row.uploads.length &&
+        row.audits.length === 1 &&
+        row.audits[0].provider === integration.provider &&
+        row.audits[0].mode === integration.mode,
+    )
+    .map((row) => [row.job, doc.jobs[row.job], row.audits[0]]);
 }
 
 function matchesJob(key, target, name) {
@@ -236,7 +283,9 @@ export async function auditRun(github, slug, integration, parse) {
   );
   const yaml = parse ?? (await import("yaml")).parse;
   const config = yaml(Buffer.from(file.content, "base64").toString("utf8"));
-  const targets = auditTargets(config.jobs, integration.secret);
+  const targets = await auditTargets(config, integration, run, (f) =>
+    reader.read(`/repos/${slug}/contents/${f}?ref=${run.head_sha}`),
+  );
   if (!targets.length) {
     return { status: "unavailable" };
   }
@@ -264,12 +313,54 @@ export async function auditRun(github, slug, integration, parse) {
   }
   const log = job.conclusion === "failure" ? await reader.log(job.id) : "";
   const tokens = log.match(/CONAN_AUDIT_PROVIDER_TOKEN_[A-Z0-9_]+/g) ?? [];
-  if (tokens.length && !tokens.includes(integration.secret)) {
+  if (
+    integration.secret &&
+    tokens.length &&
+    !tokens.includes(integration.secret)
+  ) {
     return { status: "unavailable" };
   }
-  const status = auditVerdict(job, log);
+  const invocation = matches[0][2];
+  let status = auditVerdict(job, log);
+  if (
+    job.status === "in_progress" &&
+    invocation.mode === "oidc" &&
+    invocation.exchange?.permission &&
+    successfulStep(job, target.steps[invocation.exchange.step]) &&
+    !job.steps?.some(
+      (step) =>
+        step.name === target.steps[invocation.step]?.name &&
+        ["skipped", "failure", "cancelled"].includes(step.conclusion),
+    )
+  ) {
+    status = "exchange-in-progress";
+  }
+  if (job.conclusion === "success") {
+    const scan = target.steps[invocation.step];
+    if (!successfulStep(job, scan)) {
+      status = "inventory-only";
+    } else if (invocation.mode === "oidc") {
+      const ex = invocation.exchange;
+      status =
+        ex?.permission &&
+        ex.provider &&
+        ex.audience &&
+        ex.tenant &&
+        successfulStep(job, target.steps[ex.step]) &&
+        run.head_sha === tip
+          ? "exchange-observed"
+          : "exchange-unverified";
+    } else if (
+      invocation.scope === "runtime" &&
+      integration.coverage?.expected.build.length
+    ) {
+      status = "incomplete-coverage";
+    }
+  }
   return {
     status,
+    invocation,
+    key: matches[0][0],
     run: run.id,
     attempt: run.run_attempt,
     job: job.id,
@@ -310,7 +401,12 @@ export async function retryAudit(
   );
   const doc = parse(Buffer.from(file.content, "base64").toString("utf8"));
   const jobs = Object.entries(doc.jobs);
-  const targets = auditTargets(doc.jobs, integration.secret);
+  const targets = await auditTargets(
+    doc,
+    integration,
+    { path: workflow },
+    (f) => github.rest.request(`/repos/${slug}/contents/${f}?ref=${sha}`),
+  );
   if (targets.length !== 1) {
     return false;
   }
@@ -370,6 +466,9 @@ export async function setupAudit(integration, io, options = {}) {
   });
   if (!options.execute) {
     return response("planned");
+  }
+  if (integration.mode && integration.mode !== "token") {
+    return response("runtime-verification-required");
   }
   const current = await io.evidence();
   if (current.status === "environment-unverified") {
@@ -431,7 +530,12 @@ export async function setupAudit(integration, io, options = {}) {
     return response("verification-pending", { job: current.job, scan, scope });
   }
   if (scan) {
-    return response(scan.status, { scope, scan, evidence: current });
+    return response(scan.status, {
+      scope,
+      scan,
+      evidence: current,
+      ...(io.coverage ? { coverage: io.coverage } : {}),
+    });
   }
   return response(
     delivered

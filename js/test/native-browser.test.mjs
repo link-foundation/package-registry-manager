@@ -172,7 +172,8 @@ test("driveNativeSignIn focuses, submits, presses the key, then reports the fail
   );
   assert.deepEqual(messages, [
     "  Filled the sign-in form; submitted it.",
-    '  Clicked "Use security key"; approve with Touch ID or your security key.',
+    "  Security key requested. Waiting for a native prompt.",
+    "  Security key approval expired. Resume with a fresh npm link.",
   ]);
   assert.equal(
     scripts.filter((source) => source.includes("password.focus()")).length,
@@ -285,7 +286,8 @@ test("driveNativeSignIn reports a Cloudflare check and waits it out", async () =
   assert.deepEqual(messages, [
     "  Cloudflare human check is showing; complete it in the browser window.",
     "  Human check passed; continuing.",
-    '  Clicked "Use security key"; approve with Touch ID or your security key.',
+    "  Security key requested. Waiting for a native prompt.",
+    "  Security key approval expired. Resume with a fresh npm link.",
   ]);
 });
 

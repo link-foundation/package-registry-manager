@@ -1,4 +1,5 @@
-import { releaseHistory } from "./release-runs.mjs";
+import { firstFailure, npmPreflight } from "./npm-preflight.mjs";
+import { guardRetry, releaseHistory } from "./release-runs.mjs";
 import { trustNpmSpec } from "./prerequisites.mjs";
 import { probePackage } from "./registry-state.mjs";
 import {
@@ -43,10 +44,35 @@ export async function verifyBootstrapRecovery(session) {
   for (const name of session.bootstrapNames) {
     const state = await (session.options.probePackage ?? probePackage)(
       { ...session.plan.package, name },
-      session.options,
+      { ...session.options, probeReads: undefined },
     );
     if (state.exists !== true) {
       throw new Error(`bootstrap preflight still unresolved for ${name}`);
+    }
+    if (session.preflightId) {
+      if (
+        !session.publisherStored ||
+        !session.plan.package.configured_publishers?.some((entry) =>
+          publisherMatches(
+            entry,
+            session.plan.trusted_publisher,
+            session.plan.package,
+          ),
+        )
+      ) {
+        throw new Error(
+          "Retry skipped because the new npm publisher was not verified.",
+        );
+      }
+      if (
+        state.trusted !== false ||
+        state.version !== session.plan.package.version
+      ) {
+        throw new Error(
+          "Retry skipped because a release may already be published or the bootstrap version changed.",
+        );
+      }
+      continue;
     }
     const trust = session.plan.steps?.find(
       (step) => step.id === "verify-trusted-publisher",
@@ -74,6 +100,24 @@ export async function verifyBootstrapRecovery(session) {
     ) {
       throw new Error(`bootstrap publisher is not verified for ${name}`);
     }
+  }
+  if (session.preflightId) {
+    await guardRetry(session);
+    const { run, jobs } = session.releaseSelection;
+    if (
+      !firstFailure(run) ||
+      !jobs.some(
+        (job) => job.databaseId === session.preflightId && npmPreflight(job),
+      ) ||
+      !jobs.some(
+        (job) => job.conclusion === "skipped" && /\bpublish\b/i.test(job.name),
+      )
+    ) {
+      throw new Error(
+        "Retry skipped because the preflight has already been retried or publication changed.",
+      );
+    }
+    return;
   }
   const slug = repositorySlug(session.plan.repository);
   const result = await session.capture({
@@ -103,8 +147,8 @@ export async function recoverBootstrap(session) {
   await verifyBootstrapRecovery(session);
   const selection = session.releaseSelection;
   const slug = repositorySlug(session.plan.repository);
-  const jobIds = [];
-  for (const job of selection.jobs ?? []) {
+  const jobIds = session.preflightId ? [session.preflightId] : [];
+  for (const job of session.preflightId ? [] : (selection.jobs ?? [])) {
     if (job.conclusion !== "failure") {
       continue;
     }
@@ -146,7 +190,10 @@ export async function recoverBootstrap(session) {
     session.options.recoveryChanges?.get(
       `${slug}:${session.plan.trusted_publisher.workflow}`,
     ) ?? [];
-  if (!changes.length) {
+  if (
+    !changes.length ||
+    (session.preflightId && !changes.includes(session.plan.package.name))
+  ) {
     throw new Error(
       "no verified configuration change in this setup; CI was not restarted",
     );
@@ -157,7 +204,9 @@ export async function recoverBootstrap(session) {
   if (
     !latest ||
     latest.databaseId !== selection.run.databaseId ||
-    latest.conclusion !== "failure"
+    latest.conclusion !== "failure" ||
+    (session.preflightId &&
+      (!firstFailure(latest) || latest.headSha !== selection.run.headSha))
   ) {
     throw new Error(
       "The failed bootstrap run was superseded or changed. No jobs were restarted.",

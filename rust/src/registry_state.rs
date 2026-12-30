@@ -652,6 +652,8 @@ impl RegistryClient {
                     "stable_tag",
                     "tagged_release_exists",
                     "registry_identity",
+                    "registry_canonical",
+                    "purpose_differs",
                 ] {
                     package.audit.remove(key);
                 }
@@ -664,6 +666,17 @@ impl RegistryClient {
                 package.provenance_repositories = state.provenance_repositories;
                 package.configured_publishers = state.configured_publishers;
                 if package.registry == Registry::Npm && state.exists == Some(true) {
+                    if crate::repository_identity::npm_mismatch(
+                        package,
+                        &probed.repository,
+                        self.verbose,
+                    )
+                    .await
+                    {
+                        let urls = package.manifest_urls.clone();
+                        compare_repositories(package, &probed.repository, &urls);
+                        continue;
+                    }
                     if package
                         .audit
                         .get("registry_owners")

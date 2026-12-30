@@ -19,6 +19,9 @@ pub struct Options {
     /// Resume a masked GitHub account choice.
     #[arg(long)]
     github_account: Option<String>,
+    /// Compare or apply an external `PRM_JFROG_PLAN` on both services.
+    #[arg(long, conflicts_with_all=["onboard","audit_provider","publish_conan","all"])]
+    jfrog: bool,
     /// Verify or provision a named Conan Audit provider.
     #[arg(long, conflicts_with_all=["publish_conan","all"])]
     audit_provider: Option<String>,
@@ -43,7 +46,7 @@ pub struct Options {
 
 impl Options {
     pub(super) const fn selected(&self) -> bool {
-        self.onboard || self.audit_provider.is_some() || self.publish_conan
+        self.jfrog || self.onboard || self.audit_provider.is_some() || self.publish_conan
     }
 }
 
@@ -61,13 +64,17 @@ pub fn validate(args: &Args) -> Result<()> {
     {
         if !p.selected() && (p.register || p.account.is_some() || p.github_account.is_some())
             || p.audit_provider.as_ref().is_some_and(|name| {
-                name.is_empty() || !name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+                name.is_empty()
+                    || !name
+                        .bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
             })
         {
             bail!("Missing or invalid provider operation");
         }
         if p.selected()
-            && ((!p.onboard && *registry != Some(Registry::Conan))
+            && ((registry.is_none()
+                || !p.jfrog && !p.onboard && *registry != Some(Registry::Conan))
                 || args.repository.len() > 1
                 || args.org.is_some()
                 || args.user.is_some()
@@ -114,12 +121,12 @@ pub async fn setup(args: &Args, inspection: &Inspection) -> Result<bool> {
     {
         return Ok(false);
     }
-    let online = *execute && p.selected();
+    let online = (*execute || (p.jfrog && !args.offline)) && p.selected();
     let input = json!({
         "operation":"setup","root":std::path::absolute(&inspection.repository.root)?,"slug":repository_slug(&inspection.repository),
         "registry":registry,"packages":packages,"onboarding":p.onboard,"register":p.register,"choice":p.account,"githubAccount":p.github_account,
         "auditProvider":p.audit_provider,"replace":p.replace_audit,"recover":p.recover_audit,"publish":p.publish_conan,"remote":p.conan_remote,
-        "configure":p.configure_conan,"contribution":p.conan_contribution,"execute":online,"noBrowser":no_browser,
+        "configure":p.configure_conan,"contribution":p.conan_contribution,"jfrog":p.jfrog,"offline":args.offline,"execute":*execute && online,"noBrowser":no_browser,
         "channel":args.browser_channel,"environment":publisher.environment()?
     });
     let mut result = provider_driver::run(input, online).await?;

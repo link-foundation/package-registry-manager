@@ -244,8 +244,10 @@ fn cargo_cache_keys_are_scoped_by_job() {
         "Windows test cache should use a test registry key"
     );
     assert!(
-        test.contains("key: ${{ runner.os }}-cargo-test-${{ hashFiles('**/Cargo.lock') }}"),
-        "Unix test cache should use a test target key"
+        test.contains(
+            "key: ${{ runner.os }}-cargo-test-${{ runner.arch }}-${{ hashFiles('**/Cargo.lock') }}"
+        ),
+        "Unix test targets must be cached separately for each architecture"
     );
     assert!(
         !workflow.contains("key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}"),

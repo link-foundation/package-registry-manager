@@ -8,6 +8,7 @@ use super::APPROVAL_WINDOW;
 use crate::automation::Automation;
 use crate::{session_lock::ConsoleLock, sign_in_strategy::SignIn, Registry};
 
+pub const DISCONNECTED: &str = "target disconnected";
 const COOLDOWN: &str = "#cooldownOptin_didOptForCooldown";
 const KEY: &str = "[data-prm-npm-security-key]";
 
@@ -46,8 +47,10 @@ struct State {
 }
 
 #[derive(Default)]
+#[allow(clippy::struct_excessive_bools)]
 pub struct Prompt {
     seen: bool,
+    unavailable: bool,
     retried: bool,
     dismissed: bool,
 }
@@ -67,6 +70,14 @@ fn focus_native_prompt() -> std::future::Ready<bool> {
     std::future::ready(false)
 }
 
+pub fn requested() {
+    eprintln!("  Security key requested. Waiting for a native prompt.");
+}
+
+pub fn expired() {
+    eprintln!("  Security key approval expired. Resume with a fresh npm link.");
+}
+
 impl Prompt {
     pub async fn observe<F: std::future::Future<Output = bool>>(
         &mut self,
@@ -78,8 +89,16 @@ impl Prompt {
             *pending = false;
             self.retried = true;
             self.seen = false;
+            self.unavailable = false;
         } else if *pending && !self.seen {
             self.seen = focus().await;
+            if self.seen {
+                eprintln!("  Security key prompt visible.");
+                eprintln!("  Security key user approval pending.");
+            } else if !self.unavailable {
+                self.unavailable = true;
+                eprintln!("  Security key prompt visibility unavailable. Check the existing browser window. Do not click again while pending.");
+            }
         }
         self.dismissed = dismissed;
     }
@@ -102,11 +121,22 @@ impl ApprovalPage for Automation {
     }
 
     async fn state(&self) -> State {
-        self.evaluate(STATE)
-            .await
-            .ok()
-            .and_then(|value| serde_json::from_value(value).ok())
-            .unwrap_or_default()
+        // A navigation can briefly destroy the evaluation context.
+        for _ in 0..5 {
+            if let Some(state) = self
+                .evaluate(STATE)
+                .await
+                .ok()
+                .and_then(|value| serde_json::from_value(value).ok())
+            {
+                return state;
+            }
+            sleep(Duration::from_millis(400)).await;
+        }
+        State {
+            failure: Some(DISCONNECTED.to_owned()),
+            ..State::default()
+        }
     }
 
     async fn click(&self, selector: &str) -> Result<()> {
@@ -141,7 +171,7 @@ async fn watch_page(
         strategy.pause(paused);
         let started = Instant::now();
         let state = page.state().await;
-        if !raised && (state.key || state.challenge) {
+        if !raised && state.challenge {
             raised = true;
             page.raise_tab().await;
         }
@@ -153,6 +183,9 @@ async fn watch_page(
             continue;
         }
         if let Some(failure) = state.failure {
+            if failure.contains("expired") {
+                expired();
+            }
             return failure;
         }
         prompt
@@ -163,11 +196,8 @@ async fn watch_page(
         } else if !requested_key && state.key {
             // Navigation can interrupt the driver's acknowledgement after a click.
             requested_key = true;
-            if page.click(KEY).await.is_ok() {
-                eprintln!(
-                    "  Clicked \"Use security key\"; approve with Touch ID or your security key."
-                );
-            }
+            requested();
+            let _ = page.click(KEY).await;
         } else if !requested_key && state.cooldown.is_none() {
             page.sign_in(&mut strategy).await;
             if strategy.cancelled {
@@ -175,6 +205,7 @@ async fn watch_page(
             }
         }
         if Instant::now() >= deadline {
+            expired();
             return "the browser approval deadline elapsed".to_owned();
         }
         sleep(interval).await;
@@ -259,6 +290,20 @@ mod tests {
         prompt.observe(&mut pending, false, || ready(false)).await;
         prompt.observe(&mut pending, true, || ready(false)).await;
         assert!(pending);
+    }
+
+    #[tokio::test]
+    async fn passive_key_does_not_raise_tab() {
+        let page = Page::default();
+        watch_page(
+            &page,
+            &mut ConsoleLock::default(),
+            Duration::from_secs(2),
+            Duration::from_millis(1),
+        )
+        .await;
+        assert_eq!(page.raises.get(), 0);
+        assert_eq!(*page.probes.borrow(), [1, 2]);
     }
 
     #[tokio::test]

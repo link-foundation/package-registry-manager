@@ -664,6 +664,9 @@ export function packageStatuses(packages, release) {
     }
     return {
       ...packageInfo,
+      ...(reason && packageInfo.registry === "npm"
+        ? { trusted_publishing: null }
+        : {}),
       ...(packageInfo.registry === "nuget" && related?.jobs?.length
         ? { nuget_preflight: nugetStages(related.jobs) }
         : {}),
@@ -728,11 +731,14 @@ export function packageStatuses(packages, release) {
       },
       release_evidence: {
         workflow: related?.workflow ?? null,
+        run_id: related?.run?.id ?? null,
+        job_ids: (related?.jobs ?? []).map((j) => j.id).filter(Boolean),
         job_state: related?.state ?? "unknown",
         trusted:
           packageInfo.registry === "npm" &&
-          packageInfo.latest_version &&
-          packageInfo.latest_version !== expected
+          (reason ||
+            (packageInfo.latest_version &&
+              packageInfo.latest_version !== expected))
             ? null
             : (packageInfo.trusted_publishing ?? null),
         ...(packageInfo.registry === "npm" && packageInfo.latest_version

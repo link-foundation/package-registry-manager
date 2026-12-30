@@ -23,6 +23,19 @@ export function validatePlan(plan, execute = true) {
   if (execute && plan.skipped_reason && !proposesWorkflow(plan)) {
     throw new Error(plan.skipped_reason);
   }
+  if (
+    execute &&
+    plan.package.exists_on_registry === false &&
+    plan.package.npm_build_hooks?.length &&
+    !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(
+      process.env.PRM_REVIEWED_NPM_BUILD ?? "",
+    )
+  ) {
+    const pack = plan.steps.find((s) => s.id === "pack");
+    if (pack) {
+      throw new Error(pack.description);
+    }
+  }
   const python = plan.prerequisites?.find(
     (item) => item.id === "python" && item.ok === false,
   );
@@ -195,7 +208,18 @@ export async function executePlans(plans, options, summary = true) {
           ...session.outcome,
         });
         if (plan.trusted_publisher?.workflow) {
-          console.log(`\n${oidcReleaseNote(plan.trusted_publisher.workflow)}`);
+          if (
+            plan.registry === "npm" &&
+            !session.conditions.has("oidc-release-verified")
+          ) {
+            console.log(
+              `npm publisher settings ${plan.package.publisher_settings_verified ? "verified" : "unverified"}. A release through ${plan.trusted_publisher.workflow} remains unverified.`,
+            );
+          } else {
+            console.log(
+              `\n${oidcReleaseNote(plan.trusted_publisher.workflow)}`,
+            );
+          }
         }
       } catch (error) {
         outcomes.push({

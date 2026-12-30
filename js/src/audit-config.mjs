@@ -74,7 +74,7 @@ export function applyAuditConfig(items, config, workflows) {
         workflows: workflows
           .filter((workflow) =>
             item.registry === "conan"
-              ? /conan\s+upload/.test(workflow.contents)
+              ? false
               : item.registry === "vcpkg"
                 ? /vcpkg.*(?:x-add-version|registry|publish)/.test(
                     workflow.contents,

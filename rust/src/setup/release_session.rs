@@ -204,24 +204,47 @@ impl Session<'_> {
     }
 
     pub(super) async fn failure_log(
-        &self,
+        &mut self,
         step: &SetupStep,
     ) -> Result<crate::model::CommandOutput> {
         let mut logs = Vec::new();
         if let Some(selection) = &self.release_selection {
             let slug = repository_slug(&self.plan.repository).unwrap_or_default();
-            for id in selection
+            if let Some(job) = selection
                 .jobs
                 .iter()
-                .filter(|j| failed_publishing_job(&serde_json::json!([j])))
-                .filter_map(|j| j["databaseId"].as_u64())
-                .take(4)
+                .find(|job| crate::release_runs::npm_preflight(job))
             {
-                logs.push(
-                    GhManager
-                        .job_log(&slug, id, self.options.repository)
-                        .await?,
-                );
+                self.conditions.remove("release-dispatch");
+                let id = job["databaseId"]
+                    .as_u64()
+                    .ok_or_else(|| anyhow::anyhow!("missing preflight job ID"))?;
+                let log = GhManager
+                    .job_log(&slug, id, self.options.repository)
+                    .await?;
+                if let Err(reason) = self.correlate_preflight(&slug, &log).await {
+                    self.conditions.remove("verify-release");
+                    self.values
+                        .insert("preflight_skipped".into(), "true".into());
+                    println!("  npm preflight retry skipped because {reason}.");
+                } else {
+                    self.values.insert("preflight_id".into(), id.to_string());
+                }
+                logs.push(log);
+            } else {
+                for id in selection
+                    .jobs
+                    .iter()
+                    .filter(|j| failed_publishing_job(&serde_json::json!([j])))
+                    .filter_map(|j| j["databaseId"].as_u64())
+                    .take(4)
+                {
+                    logs.push(
+                        GhManager
+                            .job_log(&slug, id, self.options.repository)
+                            .await?,
+                    );
+                }
             }
         }
         if logs.is_empty() {
@@ -295,6 +318,9 @@ impl Session<'_> {
             "  The {label} release run {outcome}: {}",
             json_text(&run["url"])
         );
+        if !selection.publish_failure && run["conclusion"] == "failure" {
+            println!("  Retry skipped. No eligible failed publishing job remains or publication already succeeded.");
+        }
         if selection.publish_failure {
             self.values
                 .insert("failed_run_id".to_owned(), json_text(&run["databaseId"]));

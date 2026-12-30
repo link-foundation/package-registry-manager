@@ -133,6 +133,9 @@ pub(crate) fn next_approval(
         return Ok(None);
     }
     if let Some(reason) = page_failure {
+        if reason == "authentication cancelled" {
+            bail!("Authentication cancelled. Run the command again when ready.");
+        }
         if attempt >= APPROVAL_ATTEMPTS {
             bail!("npm approval failed {APPROVAL_ATTEMPTS} times ({reason})");
         }

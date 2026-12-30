@@ -159,6 +159,7 @@ pub(crate) async fn evidence_from(
                 .get("url")
                 .unwrap_or_else(|| &doc["repository"]),
         );
+        insert(&mut out, "registry_description", &doc["description"]);
         if let Some(owners) = doc["maintainers"].as_array() {
             out.insert(
                 "registry_owners".into(),

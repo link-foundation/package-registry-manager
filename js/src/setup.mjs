@@ -1,5 +1,7 @@
+import { noPublishers } from "./npm-delivery.mjs";
 import { existsSync } from "node:fs";
 import {
+  checkFetchedBuild,
   prepareBuild,
   validateExports,
   artifactDigest,
@@ -381,6 +383,8 @@ export class SetupSession extends SetupChecks {
     }
     if (step.id === "check-trust" && this.plan.package.configured_publishers) {
       const match = this.hasPublisher(this.plan.package.configured_publishers);
+      this.publisherWasMissing =
+        this.plan.package.configured_publishers.length === 0;
       toggle(this.conditions, "trust-missing", !match);
       return;
     }
@@ -413,6 +417,9 @@ export class SetupSession extends SetupChecks {
         return;
       case "check-trust":
       case "verify-trusted-publisher": {
+        if (step.id === "check-trust") {
+          this.publisherWasMissing = result.code === 0 && noPublishers(output);
+        }
         const trusted =
           result.code === 0 &&
           (this.plan.trusted_publisher
@@ -437,6 +444,18 @@ export class SetupSession extends SetupChecks {
       case "verify-2fa":
         return this.checkTwoFactor(step, result);
       case "read-release-failure":
+        if (result.skipped) {
+          return;
+        }
+        if (this.preflightId) {
+          this.conditions.add("verify-release");
+          this.bootstrapNames = [this.plan.package.name];
+          this.conditions.add("release-failed-publish");
+          console.log(
+            "  npm OIDC exchange failed during preflight. Verify the newly attached publisher before retrying the failed job.",
+          );
+          return;
+        }
         if (result.code !== 0) {
           console.error("warning: could not read the failed release log");
         } else if (bootstrapNames(output, this.plan).length) {
@@ -518,6 +537,22 @@ export class SetupSession extends SetupChecks {
       }
     }
     if (step.id === "prepare-worktree") {
+      if (
+        this.plan.package.registry === "npm" &&
+        (this.plan.package.npm_build_hooks?.length ||
+          existsSync(
+            path.join(this.plan.repository.root, ".git", "FETCH_HEAD"),
+          ))
+      ) {
+        const sha = checkFetchedBuild(this.plan);
+        step = {
+          ...step,
+          command: {
+            ...step.command,
+            args: [...step.command.args.slice(0, -1), sha],
+          },
+        };
+      }
       this.temporary = await mkdtemp(path.join(os.tmpdir(), "prm-release-"));
       this.ensureCleanupRegistered();
       this.values.worktree = path.join(this.temporary, "worktree");
@@ -670,6 +705,7 @@ export class SetupSession extends SetupChecks {
     }
     item.configured_publishers = [entry];
     item.publisher_settings_verified = true;
+    this.publisherStored = true;
     await rememberPublisher(item, this.options);
     this.recordRecoveryChange();
     console.log("  npm stored the trusted publisher.");

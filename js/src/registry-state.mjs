@@ -10,6 +10,7 @@ import { delay, getJson, mapRegistryPackages } from "./request-policy.mjs";
 import {
   applyPublisherTarget,
   compareRepositories,
+  npmMismatch,
   identityCommand,
   inspectManifestRepositories,
   provenanceRepositories,
@@ -155,6 +156,7 @@ export async function probeRegistryState(inspection, options = {}) {
       "publisher_settings_verified",
       "provenance_repositories",
       "registry_identity",
+      "registry_canonical",
       "repository_mismatches",
       "stable_tag",
     ]) {
@@ -217,6 +219,9 @@ export async function probeRegistryState(inspection, options = {}) {
       delete packageInfo.configured_publishers;
       delete packageInfo.publisher_settings_verified;
       const evidence = { ...packageInfo, ...state };
+      if (packageInfo.registry === "npm") {
+        await npmMismatch(packageInfo, probed.repository, evidence, options);
+      }
       if (state.configured_publishers !== undefined) {
         packageInfo.configured_publishers = state.configured_publishers;
       }
@@ -232,7 +237,12 @@ export async function probeRegistryState(inspection, options = {}) {
           packageInfo.identity_conflicts?.length &&
           !packageInfo.repository_mismatches?.length
         );
-      if (packageInfo.registry === "npm" && state.exists && !reviewOnly) {
+      if (
+        packageInfo.registry === "npm" &&
+        state.exists &&
+        !packageInfo.registry_identity &&
+        !reviewOnly
+      ) {
         if (state.registry_owners?.length) {
           npmAccount ??= identityCommand("npm", ["whoami", "--browser=false"], {
             ...options,

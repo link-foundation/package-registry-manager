@@ -113,6 +113,11 @@ export class SetupChecks extends SetupBrowserSession {
     console.log(
       `  The ${publishFailure ? "selected failed" : "latest"} release run ${outcome}: ${run.url}`,
     );
+    if (!publishFailure && run.conclusion === "failure") {
+      console.log(
+        "  Retry skipped. No eligible failed publishing job remains or publication already succeeded.",
+      );
+    }
     if (publishFailure) {
       this.values.failed_run_id = String(run.databaseId);
       this.conditions.add("release-failed");

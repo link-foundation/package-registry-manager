@@ -20,6 +20,11 @@ pub async fn run(mut input: Value, online: bool) -> Result<Value> {
         "provider-browser.mjs",
         "session-lock.mjs",
         "cleanup.mjs",
+        "jfrog.mjs",
+        "jfrog-runtime.mjs",
+        "conan-release.mjs",
+        "conan-coverage.mjs",
+        "conan-evidence.mjs",
         "conan-integrations.mjs",
         "conan-remote.mjs",
         "conan-runtime.mjs",
@@ -27,6 +32,17 @@ pub async fn run(mut input: Value, online: bool) -> Result<Value> {
         "nuget-proof.mjs",
         "nuget-publish.py"
     );
+    // The offline driver has no node_modules. Parse workflow files with our
+    // existing YAML reader, then use the same invocation tracing as Node.
+    if let Some(root) = input["root"].as_str() {
+        let mut docs = serde_json::Map::new();
+        for workflow in crate::workflows::read_workflows(std::path::Path::new(root))? {
+            if let Ok(doc) = serde_saphyr::from_str::<Value>(&workflow.contents) {
+                docs.insert(workflow.name, doc);
+            }
+        }
+        input["workflowDocuments"] = Value::Object(docs);
+    }
     let package = crate::github::GH_MANAGER_PACKAGE;
     input["client"] = json!(package.rsplit('@').next());
     let mut cmd = if online {
@@ -57,6 +73,55 @@ pub async fn run(mut input: Value, online: bool) -> Result<Value> {
         "Provider operation unavailable (output withheld)"
     );
     Ok(serde_json::from_slice(&output.stdout)?)
+}
+
+/// Share one operator-authorized, read-only tenant snapshot per scan.
+pub async fn tenant(offline: bool) -> Value {
+    if offline
+        || std::env::var_os("JF_URL").is_none()
+        || std::env::var_os("PRM_JFROG_READ_TOKEN").is_none()
+    {
+        return Value::Null;
+    }
+    run(json!({"operation":"describe","tenantOnly":true}), false)
+        .await
+        .unwrap_or_default()
+}
+
+/// Read static workflow evidence for CLI and organization reports.
+pub async fn discover(inspection: &mut crate::Inspection, tenant: &Value) -> Result<Value> {
+    let root = std::path::absolute(&inspection.repository.root)?;
+    if !root.join(".github/workflows").is_dir()
+        && !inspection
+            .packages
+            .iter()
+            .any(|p| p.registry == crate::Registry::Conan)
+        && !root.join("conan.lock").exists()
+    {
+        return Ok(Value::Null);
+    }
+    let mut report = Box::pin(run(
+        json!({"operation":"describe","root":root,"packages":inspection.packages,"slug":crate::repository_identity::repository_slug(&inspection.repository),"tenant":tenant}),
+        false,
+    ))
+    .await?;
+    let rows = report["integrations"].take();
+    for item in inspection
+        .packages
+        .iter_mut()
+        .filter(|p| p.registry == crate::Registry::Conan)
+    {
+        if let Some(dist) = item.audit.get_mut("distribution") {
+            dist["workflows"] = rows
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|i| i["kind"] == "conan")
+                .map_or_else(|| json!([]), |i| i["upload_jobs"].clone());
+            dist["integrations"] = rows.clone();
+        }
+    }
+    Ok(rows)
 }
 
 #[cfg(test)]

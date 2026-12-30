@@ -621,12 +621,18 @@ fn parse_npm(contents: &str, manifest: String) -> Result<Option<Package>> {
     let Some(name) = value.get("name").and_then(JsonValue::as_str) else {
         return Ok(None);
     };
-    let package = Package::new(
+    let mut package = Package::new(
         Registry::Npm,
         name.to_owned(),
         json_string(&value, "version"),
         manifest,
     );
+    let hooks = crate::npm_package::build_hooks(&value);
+    if !hooks.is_empty() {
+        package
+            .audit
+            .insert("npm_build_hooks".into(), serde_json::json!(hooks));
+    }
     let private = value
         .get("private")
         .and_then(JsonValue::as_bool)

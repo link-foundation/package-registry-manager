@@ -27,6 +27,7 @@ export async function versionEvidence(item, document, url, options, getJson) {
   switch (item.registry) {
     case "npm": {
       state.latest_version = document.version;
+      state.registry_description = document.description;
       state.registry_owners = (document.maintainers ?? []).map(
         (owner) => owner.name,
       );

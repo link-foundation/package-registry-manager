@@ -300,7 +300,7 @@ impl Options {
         let workflows: BTreeSet<_> = inspection
             .packages
             .iter()
-            .filter(|p| !excluded(p))
+            .filter(|p| !excluded(p) || (p.registry == Registry::Npm && p.publishable))
             .filter_map(|p| self.workflow.as_ref().or(p.workflow.as_ref()))
             .collect();
         if self.run.is_some() && workflows.len() > 1 {
@@ -550,11 +550,12 @@ impl Options {
         summarize(&mut report, &packages, false);
         if self.capabilities
             || self.registry.contains(&Registry::Conan)
+            || std::env::var_os("JF_URL").is_some()
             || self.ci_health
             || self.registry.is_empty()
         {
             let online = self.capabilities && !args.offline && slug.is_some();
-            let input = json!({"operation":"describe","slug":slug.as_ref().filter(|_| online),"root":std::path::absolute(&inspection.repository.root)?,"registries":self.registry,"packages":packages,"capabilities":self.capabilities});
+            let input = json!({"operation":"describe","slug":slug.as_ref().filter(|_| !args.offline),"discoverTenant":!args.offline,"root":std::path::absolute(&inspection.repository.root)?,"registries":self.registry,"packages":packages,"capabilities":self.capabilities});
             let result = package_registry_manager::provider_driver::run(input, online).await;
             if self.capabilities || self.registry.contains(&Registry::Conan) || result.is_ok() {
                 for (key, value) in result?.as_object().into_iter().flatten() {
@@ -843,6 +844,17 @@ fn package_status(
     row["workflow_intent"] = json!({"workflow":item.workflow,"policy":item.publishing_policy,"operation":row["publish_operation"].as_str().unwrap_or("direct")});
     row["registry_settings"] = json!({"verified":item.publisher_settings_verified,"source":if cached{"receipt"}else if item.configured_publishers.is_some(){"live"}else{"unknown"}});
     row["release_evidence"] = json!({"workflow":release["workflow"],"job_state": outcome.unwrap_or("unknown"),"trusted":item.trusted_publishing,"version_exists":present});
+    row["release_evidence"]["run_id"] = release["run"]["id"].clone();
+    row["release_evidence"]["job_ids"] = json!(release["jobs"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|j| j.get("id"))
+        .collect::<Vec<_>>());
+    if item.registry == Registry::Npm && excluded(item) {
+        row["trusted_publishing"] = Value::Null;
+        row["release_evidence"]["trusted"] = Value::Null;
+    }
     if item.registry == Registry::Npm && row["latest_version"].is_string() {
         row["release_evidence"]["provenance_version"] = row["latest_version"].clone();
         if row["latest_version"] != row["expected_version"] {

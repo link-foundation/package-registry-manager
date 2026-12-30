@@ -32,6 +32,16 @@ pub fn eligible_release_runs(runs: Vec<Value>, branch: &str) -> Vec<Value> {
     runs
 }
 
+pub(crate) fn npm_preflight(job: &Value) -> bool {
+    job["conclusion"] == "failure"
+        && job["name"] == "Verify npm trusted publisher"
+        && job["steps"].as_array().is_some_and(|steps| {
+            steps.iter().any(|step| {
+                step["conclusion"] == "failure" && step["name"] == "Run node scripts/setup-npm.mjs"
+            })
+        })
+}
+
 /// Only failed publish/preflight jobs or failed publishing steps qualify.
 #[must_use]
 pub fn failed_publishing_job(jobs: &Value) -> bool {
@@ -40,7 +50,8 @@ pub fn failed_publishing_job(jobs: &Value) -> bool {
     jobs.as_array().is_some_and(|jobs| {
         jobs.iter().any(|job| {
             job["conclusion"] == "failure"
-                && (name.is_match(job["name"].as_str().unwrap_or_default())
+                && (npm_preflight(job)
+                    || name.is_match(job["name"].as_str().unwrap_or_default())
                     || job["steps"].as_array().is_some_and(|steps| {
                         steps.iter().any(|step| {
                             step["conclusion"] == "failure"

@@ -241,6 +241,14 @@ test("Audit activation resumes after interruption, then delivers and reruns exac
   );
   assert.equal(auditVerdict({}, "429"), "rate-limited");
   assert.equal(auditVerdict({}, "403"), "access-denied");
+  assert.equal(
+    auditVerdict(
+      {},
+      "404 Client Error: Not Found for url: https://example.invalid/catalog/api/v0/public/graphql",
+    ),
+    "curation-unavailable",
+  );
+  assert.equal(auditVerdict({}, "404 Not Found"), "unavailable");
 });
 
 test("PR inventory cannot verify main or replay a release or a stale audit", async () => {
@@ -280,6 +288,11 @@ test("PR inventory cannot verify main or replay a release or a stale audit", asy
         }
         if (url.includes("organization-secrets")) {
           return { secrets: [{ name: integration.secret }] };
+        }
+        if (url.includes("scripts/audit.sh")) {
+          return {
+            content: await readFile(`${root}/scripts/audit.sh`, "base64"),
+          };
         }
         if (url.includes("contents")) {
           return { content };
@@ -329,7 +342,7 @@ test("PR inventory cannot verify main or replay a release or a stale audit", asy
     false,
   );
   assert.equal(posts, 1);
-  assert.ok(requests <= 10);
+  assert.ok(requests <= 12);
 });
 
 test("a prior successful audit cannot verify changed dependencies at the tip", async () => {
@@ -357,9 +370,11 @@ test("successful audit evidence belongs only to the configured provider and job 
   const github = {
     rest: {
       request: async (url) =>
-        url.includes("/contents/")
-          ? { content: Buffer.from(source).toString("base64") }
-          : { sha: "head", default_branch: "main" },
+        url.includes("scripts/audit.sh")
+          ? { content: await readFile(`${root}/scripts/audit.sh`, "base64") }
+          : url.includes("/contents/")
+            ? { content: Buffer.from(source).toString("base64") }
+            : { sha: "head", default_branch: "main" },
     },
     runs: {
       list: async () => [
@@ -382,7 +397,7 @@ test("successful audit evidence belongs only to the configured provider and job 
   };
   const read = (row) => auditRun(github, "owner/project", row, parse);
   const evidence = await read(integration);
-  assert.equal(evidence.status, "completed");
+  assert.equal(evidence.status, "incomplete-coverage");
   assert.equal(evidence.environment, "checks");
   const other = await read({
     ...integration,
@@ -457,7 +472,7 @@ test("remote selection, read-only and expired logins, binary repair and clean re
   assert.equal(uploads, 0);
   permission = "verified";
   assert.equal((await run()).previous, "missing-binary");
-  assert.equal((await run()).status, "verified");
+  assert.equal((await run()).status, "local-verified");
   assert.deepEqual([uploads, installs], [1, 2]);
   io.list = async () => ({ a: { [ref]: { revisions: { different: {} } } } });
   assert.equal((await run()).reason, "revision-conflict");

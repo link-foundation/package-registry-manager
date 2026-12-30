@@ -36,6 +36,14 @@ function repoArgs(context) {
   return context.slug ? ["--repo", context.slug] : [];
 }
 
+export function buildDescription(hooks) {
+  const pack =
+    "Run npm pack --ignore-scripts in the disposable worktree and print the file list and size for review.";
+  return hooks?.length
+    ? `Review dependencies and hooks at the exact pushed revision. Set PRM_REVIEWED_NPM_BUILD to its full commit SHA and rerun. Run npm ci --ignore-scripts, then ${hooks.map((h) => `npm run --ignore-scripts ${h}`).join(", then ")}. ${pack}`
+    : pack;
+}
+
 function worktreeSteps() {
   return [
     step(
@@ -296,7 +304,7 @@ export function npmFlow(packageInfo, context) {
       "pack",
       "Pack the package",
       "command",
-      "Pack the clean checkout without lifecycle scripts and print the file list and size for review.",
+      buildDescription(packageInfo.npm_build_hooks),
       {
         command: command("npm", [
           "pack",
