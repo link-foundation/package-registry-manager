@@ -241,6 +241,14 @@ test("Audit activation resumes after interruption, then delivers and reruns exac
   );
   assert.equal(auditVerdict({}, "429"), "rate-limited");
   assert.equal(auditVerdict({}, "403"), "access-denied");
+  assert.equal(
+    auditVerdict(
+      {},
+      "404 Client Error: Not Found for url: https://example.invalid/catalog/api/v0/public/graphql",
+    ),
+    "curation-unavailable",
+  );
+  assert.equal(auditVerdict({}, "404 Not Found"), "unavailable");
 });
 
 test("PR inventory cannot verify main or replay a release or a stale audit", async () => {

@@ -206,9 +206,12 @@ async function probe(integration, value, refs, io) {
       }
       return ["findings", "clean"].includes(status) ? "activated" : status;
     } catch (error) {
-      return ["rate-limited", "access-denied", "activation-pending"].includes(
-        error.message,
-      )
+      return [
+        "rate-limited",
+        "access-denied",
+        "activation-pending",
+        "curation-unavailable",
+      ].includes(error.message)
         ? error.message
         : "unavailable";
     }

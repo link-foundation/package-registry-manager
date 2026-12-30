@@ -20,6 +20,13 @@ export function auditVerdict(job, log = "") {
   if (/activation pending|not activated|confirm your email/i.test(log)) {
     return "activation-pending";
   }
+  if (
+    /missing-curation|does not have JFrog Curation|\b404\b.*\/catalog\/api\/v0\/public\/graphql/i.test(
+      log,
+    )
+  ) {
+    return "curation-unavailable";
+  }
   if (/\b40[13]\b|access denied|forbidden/i.test(log)) {
     return "access-denied";
   }

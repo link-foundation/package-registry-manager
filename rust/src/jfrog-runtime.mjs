@@ -1,3 +1,4 @@
+import { stripVTControlCharacters } from "node:util";
 import { traceJobs } from "./conan-evidence.mjs";
 import { artifactory, trust } from "./jfrog.mjs";
 import { branchReader } from "./branch-health.mjs";
@@ -188,6 +189,59 @@ export function successfulStep(job, step) {
   );
 }
 
+// Conan prints the full reference before sending the binary. Require the
+// matching nested completion record as well. A dry run has no transfer.
+function uploaded(log, remote) {
+  const pending = new Set(),
+    complete = new Set();
+  let tree;
+  for (const raw of stripVTControlCharacters(log).split(/\r?\n/)) {
+    const line = raw.replace(/^\d{4}-\d\d-\d\dT[\d:.]+Z /, "").trimEnd();
+    const start = /: Uploading package '([^']+)' \(/.exec(line);
+    if (start) {
+      pending.add(start[1]);
+    }
+    if (/^-+ Upload summary -+$/.test(line)) {
+      tree = [];
+      continue;
+    }
+    if (!tree || !line) {
+      continue;
+    }
+    const text = line.trimStart();
+    const depth = (line.length - text.length) / 2;
+    if (
+      !Number.isInteger(depth) ||
+      depth > tree.length ||
+      depth > 7 ||
+      (!depth && text !== remote)
+    ) {
+      tree = undefined;
+      continue;
+    }
+    tree.length = depth;
+    tree.push(text);
+    if (
+      depth !== 7 ||
+      tree[2] !== "revisions" ||
+      tree[4] !== "packages" ||
+      tree[6] !== "revisions"
+    ) {
+      continue;
+    }
+    const recipe =
+      /^([a-f0-9]+) \((?:Uploaded|Skipped, already in server)\)$/.exec(tree[3]);
+    const binary = /^([a-f0-9]+) \(Uploaded\)$/.exec(text);
+    if (recipe && binary) {
+      const ref = `${tree[1]}#${recipe[1]}:${tree[5]}#${binary[1]}`;
+      if (pending.has(ref)) {
+        complete.add(ref);
+      }
+    }
+  }
+  return complete;
+}
+
 export async function publicationProof(github, slug, row, targets) {
   const reader = branchReader(github, slug);
   const run = (await reader.history(row.branch)).find(
@@ -214,14 +268,8 @@ export async function publicationProof(github, slug, row, targets) {
     return;
   }
   const log = await reader.log(job.id);
-  // Require the exact revision strings from the successful Conan upload.
-  if (
-    !targets.every((t) =>
-      log
-        .split("\n")
-        .some((line) => line.includes("Uploaded") && line.includes(t.pattern)),
-    )
-  ) {
+  const revisions = uploaded(log, upload.remote);
+  if (!targets.length || !targets.every((t) => revisions.has(t.pattern))) {
     return;
   }
   return { run: run.id, job: job.id, sha: row.tip };

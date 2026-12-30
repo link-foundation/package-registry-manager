@@ -378,11 +378,38 @@ test("only an exact trusted job and upload proves automation", async () => {
     runs: {
       list: async () => [run],
       jobs: async () => [job],
-      jobLog: async () => `Uploaded ${target.pattern}`,
+      jobLog: async () => output,
     },
   };
+  // Conan 2.36 summary_upload_list prints one level per revision field.
+  const summary = [
+    `${ref}: Uploading package '${target.pattern}' (1KB)`,
+    "-------- Upload summary --------",
+    "packages",
+    `  ${ref}`,
+    "    revisions",
+    `      ${revision} (Skipped, already in server)`,
+    "        packages",
+    `          ${id}`,
+    "            revisions",
+    `              ${prev} (Uploaded)`,
+  ]
+    .map((line) => `2026-01-01T01:02:03.1234567Z ${line}`)
+    .join("\n");
+  let output = summary;
   const proof = () => publicationProof(github, plan.repository, row, [target]);
   assert.equal((await proof()).job, 3);
+  for (const bad of [
+    summary.replace(" (Uploaded)", " (Skipped, already in server)"),
+    summary.replace("Z packages", "Z unrelated"),
+    summary.replace(`  ${id}`, `  ${"d".repeat(40)}`),
+    summary.replace("Uploading package", "Would upload package"),
+    `echo Uploaded ${target.pattern}`,
+  ]) {
+    output = bad;
+    assert.equal(await proof(), undefined);
+  }
+  output = summary;
   job.steps[0].conclusion = "skipped";
   assert.equal(await proof(), undefined);
   job.steps[0].conclusion = "success";
