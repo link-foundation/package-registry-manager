@@ -281,6 +281,11 @@ test("PR inventory cannot verify main or replay a release or a stale audit", asy
         if (url.includes("organization-secrets")) {
           return { secrets: [{ name: integration.secret }] };
         }
+        if (url.includes("scripts/audit.sh")) {
+          return {
+            content: await readFile(`${root}/scripts/audit.sh`, "base64"),
+          };
+        }
         if (url.includes("contents")) {
           return { content };
         }
@@ -329,7 +334,7 @@ test("PR inventory cannot verify main or replay a release or a stale audit", asy
     false,
   );
   assert.equal(posts, 1);
-  assert.ok(requests <= 10);
+  assert.ok(requests <= 12);
 });
 
 test("a prior successful audit cannot verify changed dependencies at the tip", async () => {
@@ -357,9 +362,11 @@ test("successful audit evidence belongs only to the configured provider and job 
   const github = {
     rest: {
       request: async (url) =>
-        url.includes("/contents/")
-          ? { content: Buffer.from(source).toString("base64") }
-          : { sha: "head", default_branch: "main" },
+        url.includes("scripts/audit.sh")
+          ? { content: await readFile(`${root}/scripts/audit.sh`, "base64") }
+          : url.includes("/contents/")
+            ? { content: Buffer.from(source).toString("base64") }
+            : { sha: "head", default_branch: "main" },
     },
     runs: {
       list: async () => [

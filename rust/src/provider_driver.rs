@@ -20,6 +20,7 @@ pub async fn run(mut input: Value, online: bool) -> Result<Value> {
         "provider-browser.mjs",
         "session-lock.mjs",
         "cleanup.mjs",
+        "conan-evidence.mjs",
         "conan-integrations.mjs",
         "conan-remote.mjs",
         "conan-runtime.mjs",
@@ -27,6 +28,17 @@ pub async fn run(mut input: Value, online: bool) -> Result<Value> {
         "nuget-proof.mjs",
         "nuget-publish.py"
     );
+    // The offline driver has no node_modules. Parse workflow files with our
+    // existing YAML reader, then use the same invocation tracing as Node.
+    if let Some(root) = input["root"].as_str() {
+        let mut docs = serde_json::Map::new();
+        for workflow in crate::workflows::read_workflows(std::path::Path::new(root))? {
+            if let Ok(doc) = serde_saphyr::from_str::<Value>(&workflow.contents) {
+                docs.insert(workflow.name, doc);
+            }
+        }
+        input["workflowDocuments"] = Value::Object(docs);
+    }
     let package = crate::github::GH_MANAGER_PACKAGE;
     input["client"] = json!(package.rsplit('@').next());
     let mut cmd = if online {

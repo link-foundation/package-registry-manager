@@ -92,7 +92,7 @@ export async function describe(input, services, load) {
     ).map((r) => capabilities(r, packages));
   }
   if (!registries.length || registries.includes("conan")) {
-    const integrations = await inventory(root, packages);
+    const integrations = await inventory(root, packages, input);
     if (integrations.length) {
       result.integrations = integrations;
       const conan = result.provider_capabilities?.find(
@@ -149,7 +149,7 @@ export async function providerSetup(input, services, load) {
       ok: account.status !== "blocked",
     };
   }
-  const integrations = await inventory(root, packages);
+  const integrations = await inventory(root, packages, input);
   if (publish) {
     const publication = await remoteRuntime(
       input,

@@ -1,0 +1,1 @@
+Verbatim workflow and script fixtures from [Memory at d816238](https://github.com/linksplatform/Memory/tree/d816238b3c641ccad160fc9465af2da06ac66344) under the Unlicense. Tests read the files without building the external recipe, running the workflows or invoking the fake Conan client.
