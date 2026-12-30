@@ -567,3 +567,38 @@ test("a delayed native prompt reports progress without stealing tab focus or ret
   assert.deepEqual(status, ["requested", "unavailable", "visible", "pending"]);
   assert.equal(clicks, 1);
 });
+
+test("retry only before dispatch when checking a background approval target", async () => {
+  const statuses = [];
+  let checks = 0;
+  let polls = 0;
+  let clicks = 0;
+  const failure = await watchNpmApproval(
+    {
+      evaluate: async () =>
+        ++polls === 5 ? { failure: "authentication cancelled" } : { key: true },
+      click: assert.fail,
+      prepareApprovalClick: async () => {
+        if (++checks === 1) {
+          return;
+        }
+        return async () => {
+          clicks++;
+          throw new Error("lost acknowledgement");
+        };
+      },
+    },
+    {
+      timeoutMs: 1000,
+      pollIntervalMs: 1,
+      locked: async () => false,
+      log: () => {},
+      onStatus: (state) => statuses.push(state),
+      prompt: async () => "absent",
+    },
+  );
+  assert.equal(failure, "authentication cancelled");
+  assert.equal(checks, 2);
+  assert.equal(clicks, 1);
+  assert.deepEqual(statuses, ["requested", "unavailable"]);
+});

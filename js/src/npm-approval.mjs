@@ -128,21 +128,28 @@ export async function watchNpmApproval(
       break;
     }
 
-    if (!request.pending && state?.cooldown === false) {
-      await page.click(COOLDOWN, { timeout: 1_000 }).catch(() => {});
-    } else if (!request.pending && state?.key) {
+    if (!request.pending && (state?.cooldown === false || state?.key)) {
+      const selector = state.cooldown === false ? COOLDOWN : KEY;
+      // A missing or covered target can be checked again. Once dispatch
+      // starts, even a lost acknowledgement can mean a pending request.
+      const click = page.prepareApprovalClick
+        ? await page.prepareApprovalClick(selector)
+        : () => page.click(selector, { timeout: 1_000 });
       if (signal?.aborted) {
         break;
       }
-      // A click can start navigation before its driver acknowledgement arrives.
-      request.requested();
-      await page.click(KEY, { timeout: 1_000 }).catch(() => {
-        if (!signal?.aborted) {
-          log(
-            "  Click acknowledgement unavailable. Waiting for the existing request.",
-          );
+      if (click) {
+        if (selector === KEY) {
+          request.requested();
         }
-      });
+        await click().catch(() => {
+          if (selector === KEY && !signal?.aborted) {
+            log(
+              "  Click acknowledgement unavailable. Waiting for the existing request.",
+            );
+          }
+        });
+      }
     }
     if (Date.now() >= deadline) {
       await capture("deadline");

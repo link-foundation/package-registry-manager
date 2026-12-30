@@ -192,14 +192,31 @@ test(
           raises++;
           await focus();
         };
+        const approval = attached
+          .pages()
+          .find((tab) => tab.url() === attached.url());
+        // Reproduce a background tab with suspended animation frames.
+        const session = await context.newCDPSession(approval);
+        await session.send("Emulation.setVirtualTimePolicy", {
+          policy: "pause",
+        });
+
+        await attached.evaluate(
+          "document.querySelector('button').style.pointerEvents = 'none'",
+        );
+        assert.equal(await attached.prepareApprovalClick("button"), undefined);
+        await attached.evaluate(
+          "document.querySelector('button').style.pointerEvents = ''",
+        );
         const states = [];
         const failure = await watchNpmApproval(attached, {
           onStatus: (state) => states.push(state),
           timeoutMs: 5_000,
           pollIntervalMs: 10,
           locked: async () => false,
-          log: () => {},
+          log: (message) => t.diagnostic(message),
         });
+        await session.detach();
         assert.match(failure, /Something went wrong/);
         // A trusted click can fail on the web page before any native
         // prompt appears. It must leave the approval tab in the background.
@@ -210,9 +227,6 @@ test(
           true,
         );
         await capture("after");
-        const approval = attached
-          .pages()
-          .find((tab) => tab.url() === attached.url());
         assert.equal(attached.pages().length, 2);
         await attached.goto("https://www.npmjs.com/auth/cli/fresh");
         assert.equal(attached.pages().length, 2);

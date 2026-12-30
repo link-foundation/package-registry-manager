@@ -478,6 +478,17 @@ export async function connectAutomation(
       }
     },
     click: (selector, options) => page.click(selector, options),
+    async prepareApprovalClick(selector) {
+      const tab = page;
+      const position = await tab.evaluate(clickPosition(selector)).catch(() => {
+        if (verbose) {
+          console.error("Waiting for an unobscured npm approval control.");
+        }
+      });
+      if (position) {
+        return () => tab.mouse.click(position.x, position.y);
+      }
+    },
     pid: () => connection.pid?.(),
     evaluate: (script) => page.evaluate(script),
     url: () => page?.url() ?? "",
@@ -543,6 +554,21 @@ export async function connectAutomation(
       }
     },
   };
+}
+
+// Background tabs can suspend the animation frames Playwright uses to
+// check stability. Hit-test the target before sending trusted mouse input.
+function clickPosition(selector) {
+  return `(() => {
+    const element = document.querySelector(${JSON.stringify(selector)});
+    if (!element || element.matches(':disabled') || element.closest('[aria-disabled="true"]')) throw new Error('element unavailable');
+    element.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+    const rect = element.getBoundingClientRect();
+    const x = rect.x + rect.width / 2;
+    const y = rect.y + rect.height / 2;
+    if (!rect.width || !rect.height || !element.contains(document.elementFromPoint(x, y))) throw new Error('element is obscured');
+    return { x, y };
+  })()`;
 }
 
 async function connectExtension(dependencies) {
@@ -623,16 +649,7 @@ async function connectExtension(dependencies) {
     url: () => currentUrl,
     pages: () => [api],
     async click(selector) {
-      const position = await api.evaluate(`(() => {
-        const element = document.querySelector(${JSON.stringify(selector)});
-        if (!element || element.matches(':disabled')) throw new Error('element unavailable');
-        element.scrollIntoView({ block: 'center', inline: 'center' });
-        const rect = element.getBoundingClientRect();
-        const x = rect.x + rect.width / 2;
-        const y = rect.y + rect.height / 2;
-        if (!element.contains(document.elementFromPoint(x, y))) throw new Error('element is obscured');
-        return { x, y };
-      })()`);
+      const position = await api.evaluate(clickPosition(selector));
       for (const type of ["mousePressed", "mouseReleased"]) {
         await session.send("Input.dispatchMouseEvent", {
           ...position,
