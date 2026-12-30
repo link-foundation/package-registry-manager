@@ -180,6 +180,8 @@ test(
       browser: "default",
       automation: {
         goto: async (url) => urls.push(url),
+        evaluate: async (script) =>
+          script === "location.href" ? urls.at(-1) : null,
         close: async () => {},
       },
     });

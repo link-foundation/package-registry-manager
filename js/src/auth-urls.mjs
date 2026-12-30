@@ -4,7 +4,11 @@ import { mkdtemp, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
-import { EXPIRED_APPROVAL, TRUST_STORED } from "./approvals.mjs";
+import {
+  ApprovalOpenFailure,
+  EXPIRED_APPROVAL,
+  TRUST_STORED,
+} from "./approvals.mjs";
 
 /**
  * Preloaded into npm so it treats piped stdout as a terminal. npm only offers
@@ -169,7 +173,28 @@ export function runInteractive(command, options) {
             }
             const signal = link?.signal;
             openings = openings.then(async () => {
-              const failure = await options.onUrl?.(url, kind, signal);
+              let failure;
+              try {
+                failure = await options.onUrl?.(url, kind, signal);
+              } catch (error) {
+                if (!approval) {
+                  throw error;
+                }
+                if (signal.aborted) {
+                  return;
+                }
+                failure = new ApprovalOpenFailure(
+                  "browser observer unavailable",
+                );
+              }
+              if (
+                approval &&
+                !signal.aborted &&
+                failure instanceof ApprovalOpenFailure
+              ) {
+                await stopChild();
+                throw failure;
+              }
               if (approval && !signal.aborted && typeof failure === "string") {
                 approvalPageFailure = failure;
                 await stopChild();

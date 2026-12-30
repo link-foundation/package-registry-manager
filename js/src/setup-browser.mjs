@@ -1,3 +1,4 @@
+import { verifyNavigation } from "./npm-delivery.mjs";
 import { connectAutomation } from "./automation.mjs";
 import { detachedRunner, openInUserBrowser } from "./browser.mjs";
 import { detectDefaultBrowser, openWithCommand } from "./default-browser.mjs";
@@ -174,7 +175,7 @@ export class SetupBrowserSession {
     });
   }
 
-  async open(url, automate = false, { reuse = false } = {}) {
+  async open(url, automate = false, { reuse = false, approval = false } = {}) {
     if (this.options.noBrowser) {
       console.log(`Open ${url}`);
       return;
@@ -192,6 +193,9 @@ export class SetupBrowserSession {
           await openInUserBrowser(url);
         }
       } catch {
+        if (approval) {
+          throw new Error("opener failed");
+        }
         console.error(
           `warning: could not open ${app ?? "your default browser"}`,
         );
@@ -205,15 +209,18 @@ export class SetupBrowserSession {
           await page.selectOrigin?.(url);
         }
       }
-      await page.goto(url);
+      const response = await page.goto(url);
+      if (approval) {
+        await verifyNavigation(page, url, response);
+      }
     } catch (error) {
       // A browser closed during navigation must not swallow the link.
-      if (!this.automation?.closed?.()) {
+      if (approval || !this.automation?.closed?.()) {
         throw error;
       }
       await this.automation.close().catch(() => {});
       this.automation = null;
-      await (await this.visiblePage()).goto(url);
+      await (await this.visiblePage(url)).goto(url);
     }
   }
 

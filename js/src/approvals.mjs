@@ -121,3 +121,14 @@ export async function withFreshLinks(
 export function oidcReleaseNote(workflow) {
   return `Future releases publish from ${workflow} through trusted publishing; no login is needed.`;
 }
+
+// Navigation exceptions can contain the complete one-time credential.
+export class ApprovalOpenFailure extends Error {
+  constructor(reason) {
+    super(
+      `npm approval delivery failed (${reason}). Reconnect the browser and check registry and publisher state before resuming setup.`,
+    );
+    this.code = "NPM_APPROVAL_OPEN_FAILED";
+    this.reason = reason;
+  }
+}

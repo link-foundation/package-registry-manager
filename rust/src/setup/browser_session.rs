@@ -121,6 +121,9 @@ impl Session<'_> {
                 Some(app) => self.open_with(url, app).await,
                 None => open_in_user_browser(url).await,
             };
+            if self.plan.registry == crate::model::Registry::Npm {
+                return opened;
+            }
             if opened.is_err() {
                 eprintln!(
                     "warning: could not open {}",

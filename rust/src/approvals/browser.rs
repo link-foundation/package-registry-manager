@@ -8,6 +8,7 @@ use super::APPROVAL_WINDOW;
 use crate::automation::Automation;
 use crate::{session_lock::ConsoleLock, sign_in_strategy::SignIn, Registry};
 
+pub(crate) const DISCONNECTED: &str = "target disconnected";
 const COOLDOWN: &str = "#cooldownOptin_didOptForCooldown";
 const KEY: &str = "[data-prm-npm-security-key]";
 
@@ -120,11 +121,22 @@ impl ApprovalPage for Automation {
     }
 
     async fn state(&self) -> State {
-        self.evaluate(STATE)
-            .await
-            .ok()
-            .and_then(|value| serde_json::from_value(value).ok())
-            .unwrap_or_default()
+        // A navigation can briefly destroy the evaluation context.
+        for _ in 0..5 {
+            if let Some(state) = self
+                .evaluate(STATE)
+                .await
+                .ok()
+                .and_then(|value| serde_json::from_value(value).ok())
+            {
+                return state;
+            }
+            sleep(Duration::from_millis(400)).await;
+        }
+        State {
+            failure: Some(DISCONNECTED.to_owned()),
+            ..State::default()
+        }
     }
 
     async fn click(&self, selector: &str) -> Result<()> {

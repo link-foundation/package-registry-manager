@@ -1,7 +1,7 @@
 import { KeyRequest } from "./npm-prompt.mjs";
 import { setTimeout as delay } from "node:timers/promises";
 
-import { APPROVAL_WINDOW_MS } from "./approvals.mjs";
+import { ApprovalOpenFailure, APPROVAL_WINDOW_MS } from "./approvals.mjs";
 import {
   CHALLENGE_PASSED,
   CHALLENGE_SHOWING,
@@ -69,6 +69,7 @@ export async function watchNpmApproval(
   const request = new KeyRequest(log, onStatus);
   let sawChallenge = false;
   let raised = false;
+  let lost = 0;
 
   const captured = new Set();
   // One text snapshot per reason per attempt; it is the readable record of a
@@ -80,7 +81,7 @@ export async function watchNpmApproval(
     captured.add(reason);
     await Promise.resolve()
       .then(() => snapshot(reason))
-      .catch((error) => log(`  Could not snapshot the page: ${error.message}`));
+      .catch(() => log("  Could not snapshot the approval page."));
   };
   while (!signal?.aborted) {
     const started = Date.now();
@@ -93,6 +94,10 @@ export async function watchNpmApproval(
     });
     deadline += lockedFor;
     const state = await page.evaluate(npmApprovalState).catch(() => null);
+    lost = state === null ? lost + 1 : 0;
+    if (!signal?.aborted && (page.closed?.() || lost >= 5)) {
+      return new ApprovalOpenFailure("target closed or disconnected");
+    }
     if (signal?.aborted) {
       break;
     }
