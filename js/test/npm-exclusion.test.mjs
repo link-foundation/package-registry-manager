@@ -31,6 +31,7 @@ test("unrelated anygram keeps its release and nested exchange failure, without a
   assert.match(item.registry_identity, /collision/);
   assert.match(item.warnings.join(" "), /@link-foundation\/anygram/);
   assert.equal(report.packages[0].state, "excluded");
+  assert.equal(report.packages[0].trusted_publishing, null);
   assert.equal(report.packages[0].release_evidence.trusted, null);
   assert.equal(buildPlans(inspection)[0].steps.length, 0);
   const run = {

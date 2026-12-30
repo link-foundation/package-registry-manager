@@ -529,3 +529,50 @@ test("read-only plans, excessive grants and unreviewed actions cannot become dep
   assert.equal(steps[2].if, "always()");
   assert.equal(steps[2].env.CONAN_HOME, steps[1].env.CONAN_HOME);
 });
+
+test("an authenticated consumer installs with public remotes disabled and no deploy grant", async () => {
+  const consumer = { ...plan, role: "read", group: "team-read" };
+  const source = workflow.replace(
+    "bash release.sh",
+    "conan install . -r packages --build=never",
+  );
+  const next = await workflowPlan(consumer, source, yaml, read);
+  const run = yaml.parse(next.source).jobs.release.steps[1].run;
+  assert.match(
+    run,
+    /remote disable.*\nconan remote add packages.*\nconan remote auth packages --force --strict\nconan install/,
+  );
+  assert.doesNotMatch(run, /upload/);
+  assert.equal(
+    (await workflowPlan(consumer, next.source, yaml, read)).changed,
+    false,
+  );
+});
+
+test("only a real private invocation can be wired to the runtime token", async () => {
+  const audit = {
+    ...plan,
+    role: "audit",
+    group: "team-audit",
+    auditProvider: "corp",
+  };
+  const source = workflow
+    .split("        env:")[0]
+    .replace("bash release.sh", "conan audit list --sbom all.json -p corp");
+  const next = await workflowPlan(audit, source, yaml, read);
+  const step = yaml.parse(next.source).jobs.release.steps[1];
+  assert.match(step.env.CONAN_AUDIT_PROVIDER_TOKEN_CORP, /oidc-token/);
+  assert.match(step.run, /provider add corp --type=private/);
+  assert.equal(
+    (await workflowPlan(audit, next.source, yaml, read)).changed,
+    false,
+  );
+  await assert.rejects(
+    workflowPlan(
+      { ...audit, auditProvider: "conancenter" },
+      source,
+      yaml,
+      read,
+    ),
+  );
+});

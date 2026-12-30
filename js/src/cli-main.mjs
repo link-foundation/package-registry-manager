@@ -944,7 +944,7 @@ function outputPlans(plans, format) {
     plan.steps.forEach((step, index) => {
       const when = step.when ? ` [when ${step.when}]` : "";
       process.stdout.write(`  ${index + 1}. ${step.title}${when}\n`);
-      if (["publish-container", "recover-release"].includes(step.id)) {
+      if (["publish-container", "recover-release", "pack"].includes(step.id)) {
         process.stdout.write(`     ${step.description}\n`);
       }
       if (step.command) {

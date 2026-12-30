@@ -508,3 +508,30 @@ fn conan_external_recipe_and_audit_are_visible_offline() {
         );
     }
 }
+
+#[test]
+fn npm_review_is_visible_in_text_and_json_before_execution() {
+    let root = tempfile::tempdir().unwrap();
+    let workflows = root.path().join(".github/workflows");
+    std::fs::create_dir_all(&workflows).unwrap();
+    std::fs::write(workflows.join("release.yml"), "on: push\njobs:\n  release:\n    runs-on: ubuntu-latest\n    steps:\n      - run: npm publish\n").unwrap();
+    std::fs::write(root.path().join("package.json"), r#"{"name":"@org/demo","version":"1.0.0","scripts":{"prepare":"exit 1","prepack":"exit 1"}}"#).unwrap();
+    for format in ["text", "json"] {
+        let output = run(
+            &[
+                "--repository",
+                root.path().to_str().unwrap(),
+                "--offline",
+                "--format",
+                format,
+                "plan",
+                "--registry",
+                "npm",
+            ],
+            None,
+        );
+        let report = String::from_utf8(output.stdout).unwrap();
+        assert!(report.contains("PRM_REVIEWED_NPM_BUILD"), "{report}");
+        assert!(report.contains("npm ci --ignore-scripts, then npm run --ignore-scripts prepack, then npm run --ignore-scripts prepare"));
+    }
+}

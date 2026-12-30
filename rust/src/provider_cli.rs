@@ -19,7 +19,7 @@ pub struct Options {
     /// Resume a masked GitHub account choice.
     #[arg(long)]
     github_account: Option<String>,
-    /// Compare or apply an external PRM_JFROG_PLAN on both services.
+    /// Compare or apply an external `PRM_JFROG_PLAN` on both services.
     #[arg(long, conflicts_with_all=["onboard","audit_provider","publish_conan","all"])]
     jfrog: bool,
     /// Verify or provision a named Conan Audit provider.

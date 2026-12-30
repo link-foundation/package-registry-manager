@@ -220,7 +220,7 @@ export async function executeAudit(input, integration, github, load) {
   if (!slug) {
     return { ...integration, status: "repository-required" };
   }
-  if (integration.mode !== "token") {
+  if (integration.mode !== "token" || process.env.PRM_JFROG_PLAN) {
     return verifyRuntime(input, integration, github, load);
   }
   const { secret, provider } = integration;
@@ -315,6 +315,9 @@ export async function executeAudit(input, integration, github, load) {
     },
     verify: async (value) => {
       const refs = await lockedReferences(input.root, integration.locks);
+      if (integration.coverage?.expected) {
+        io.coverage = coverage(integration.coverage.expected, refs);
+      }
       let result = await probe(integration, value, refs, io);
       if (value !== replacement && (await state.pending())) {
         for (const wait of [2000, 5000, 10000]) {
@@ -432,7 +435,9 @@ async function verifyRuntime(input, integration, github, load) {
   ) {
     return { ...result("trusted-exchange-required"), evidence };
   }
-  if (!["exchange-observed", "unavailable"].includes(evidence.status)) {
+  if (
+    !["exchange-observed", "exchange-in-progress"].includes(evidence.status)
+  ) {
     return { ...result(evidence.status), evidence };
   }
   const expected = await references(input.root, integration.locks);

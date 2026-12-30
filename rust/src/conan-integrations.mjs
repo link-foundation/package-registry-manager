@@ -105,6 +105,7 @@ export async function inventory(root, items = [], input = {}) {
       cache_restore: cache.includes("restore"),
       cache_integrity: cache.includes("check-integrity"),
       publication: "unknown",
+      automation: "unverified",
       ci: { status: "unknown" },
     });
   }
@@ -321,6 +322,19 @@ export async function auditRun(github, slug, integration, parse) {
   }
   const invocation = matches[0][2];
   let status = auditVerdict(job, log);
+  if (
+    job.status === "in_progress" &&
+    invocation.mode === "oidc" &&
+    invocation.exchange?.permission &&
+    successfulStep(job, target.steps[invocation.exchange.step]) &&
+    !job.steps?.some(
+      (step) =>
+        step.name === target.steps[invocation.step]?.name &&
+        ["skipped", "failure", "cancelled"].includes(step.conclusion),
+    )
+  ) {
+    status = "exchange-in-progress";
+  }
   if (job.conclusion === "success") {
     const scan = target.steps[invocation.step];
     if (!successfulStep(job, scan)) {
@@ -516,7 +530,12 @@ export async function setupAudit(integration, io, options = {}) {
     return response("verification-pending", { job: current.job, scan, scope });
   }
   if (scan) {
-    return response(scan.status, { scope, scan, evidence: current });
+    return response(scan.status, {
+      scope,
+      scan,
+      evidence: current,
+      ...(io.coverage ? { coverage: io.coverage } : {}),
+    });
   }
   return response(
     delivered

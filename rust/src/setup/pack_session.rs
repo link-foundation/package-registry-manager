@@ -169,6 +169,11 @@ pub(super) fn check_fetched_build(plan: &crate::SetupPlan) -> Result<String> {
         Ok(String::from_utf8(output.stdout)?.trim().to_owned())
     };
     let sha = git(&["rev-parse", "--verify", "FETCH_HEAD^{commit}"])?;
+    if plan.package.audit.contains_key("generated_alias")
+        || plan.package.audit.contains_key("generated_artifact")
+    {
+        return Ok(sha);
+    }
     let manifest = serde_json::from_str(&git(&[
         "show",
         &format!("{sha}:{}", plan.package.manifest),

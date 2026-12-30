@@ -664,6 +664,9 @@ export function packageStatuses(packages, release) {
     }
     return {
       ...packageInfo,
+      ...(reason && packageInfo.registry === "npm"
+        ? { trusted_publishing: null }
+        : {}),
       ...(packageInfo.registry === "nuget" && related?.jobs?.length
         ? { nuget_preflight: nugetStages(related.jobs) }
         : {}),

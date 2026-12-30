@@ -95,6 +95,9 @@ export function checkFetchedBuild(
       stdio: ["ignore", "pipe", "pipe"],
     }).trim();
   const sha = git(["rev-parse", "--verify", "FETCH_HEAD^{commit}"]);
+  if (plan.package.generated_alias || plan.package.generated_artifact) {
+    return sha;
+  }
   const manifest = JSON.parse(git(["show", `${sha}:${plan.package.manifest}`]));
   const hooks = ["prepack", "prepare"].filter((key) => manifest.scripts?.[key]);
   if (hooks.length && sha !== pin) {

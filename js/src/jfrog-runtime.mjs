@@ -192,6 +192,9 @@ export async function publicationProof(github, slug, row, targets) {
   const reader = branchReader(github, slug);
   const run = (await reader.history(row.branch)).find(
     (r) =>
+      !(
+        String(r.id) === process.env.GITHUB_RUN_ID && r.status === "in_progress"
+      ) &&
       r.head_branch === row.branch &&
       r.path === `.github/workflows/${row.workflow}` &&
       ["push", "workflow_dispatch", "schedule"].includes(r.event),

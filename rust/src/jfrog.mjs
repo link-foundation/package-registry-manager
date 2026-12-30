@@ -270,6 +270,7 @@ export function trust(plan) {
     !key(group) ||
     /^(?:admins?|readers|users|everyone|anonymous)$/i.test(group) ||
     !key(job) ||
+    !/^[a-z_][a-z0-9_-]*$/i.test(job) ||
     !key(audience) ||
     !/^[\w.-]+\/[\w.-]+$/.test(repository) ||
     !/^refs\/heads\/[\w./-]+$/.test(ref) ||
@@ -525,6 +526,9 @@ export async function workflowPlan(plan, source, yaml, read) {
   const legacy = rows
     .map((r) => ({ job: r.job, names: [...new Set(r.legacy)] }))
     .filter((r) => r.names.length);
+  if (!current && plan.registry === "conan") {
+    throw new Error("select-runtime-step");
+  }
   const exchange = current?.exchanges[0];
   if (
     exchange &&
@@ -563,6 +567,7 @@ export async function workflowPlan(plan, source, yaml, read) {
   if (plan.role === "audit") {
     if (
       !key(plan.auditProvider) ||
+      !/^[a-z0-9_-]+$/i.test(plan.auditProvider) ||
       plan.auditProvider.toLowerCase() === "conancenter" ||
       !current?.audits.some(
         (a) => a.step === at && a.selected === plan.auditProvider,
@@ -574,7 +579,11 @@ export async function workflowPlan(plan, source, yaml, read) {
       `CONAN_AUDIT_PROVIDER_TOKEN_${plan.auditProvider.toUpperCase().replaceAll("-", "_")}`
     ] = output("oidc-token");
   } else if (plan.registry === "conan") {
-    if (!key(plan.remote)) {
+    if (
+      !key(plan.remote) ||
+      (plan.role === "read" &&
+        !current?.builds.some((b) => b.command === "install"))
+    ) {
       throw new Error("missing-remote");
     }
     env.CONAN_LOGIN_USERNAME = output("oidc-user");
@@ -599,7 +608,13 @@ export async function workflowPlan(plan, source, yaml, read) {
     const init =
       plan.role === "audit"
         ? `printf '\\n' | conan audit provider add ${plan.auditProvider} --type=private --url=${plan.url}`
-        : 'conan remote disable "*"';
+        : plan.role === "read"
+          ? [
+              'conan remote disable "*"',
+              `conan remote add ${plan.remote} "$CONAN_REMOTE_URL" --index 0`,
+              `conan remote auth ${plan.remote} --force --strict`,
+            ].join("\n")
+          : 'conan remote disable "*"';
     if (!job.steps[at].run.startsWith(`${init}\n`)) {
       doc.setIn(
         [...prefix, "steps", at, "run"],

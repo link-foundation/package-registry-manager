@@ -17,6 +17,8 @@ test("Memory's pinned external recipe produces a checked release cache and only 
     "linksplatform/conan-center-index",
   );
   const create = release.builds.find((b) => b.command === "create");
+  assert.equal(release.external_recipes[0].recipe, "recipes/platform.memory");
+  assert.equal(create.version_source, "steps.metadata.outputs.version");
   assert.equal(create.lockfile, "cpp/conan.lock");
   assert.equal(create.settings.host[0], "compiler.cppstd=23");
   assert.ok(release.builds.some((b) => b.command === "install"));
@@ -77,4 +79,48 @@ test("inspect, plan, setup and status agree offline for a repository without loc
     assert.equal(release.remote_upload, false);
     assert.deepEqual(audit.workflows, ["quality.yml"]);
   }
+});
+
+test("an independent report stays unverified and exposes gaps in build coverage", async (t) => {
+  const { mkdtemp, writeFile, rm } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const dir = await mkdtemp(join(tmpdir(), "prm-coverage-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await writeFile(
+    join(dir, "conan.lock"),
+    JSON.stringify({ requires: ["lib/1#abc"], build_requires: ["tool/2#abc"] }),
+  );
+  await writeFile(
+    join(dir, ".package-registry-manager-scans.json"),
+    JSON.stringify({
+      "security.yml": {
+        scan: {
+          trivy: {
+            status: "completed",
+            results: [
+              { purl: "pkg:conan/lib@1", findings: 0 },
+              { purl: "unknown", findings: 2 },
+            ],
+          },
+        },
+      },
+    }),
+  );
+  const rows = await inventory(dir, [], {
+    workflowDocuments: {
+      "security.yml": { jobs: { scan: { steps: [{ run: "trivy fs ." }] } } },
+    },
+  });
+  const scanner = rows.find((i) => i.kind === "independent-scanner");
+  assert.equal(scanner.status, "unverified");
+  assert.deepEqual(scanner.coverage.missing, {
+    build: ["tool/2"],
+    runtime: [],
+  });
+  assert.equal(scanner.coverage.unmapped.length, 1);
+  assert.equal(
+    rows.some((i) => i.kind === "conan-audit"),
+    false,
+  );
 });

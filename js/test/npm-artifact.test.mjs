@@ -118,6 +118,11 @@ test("bootstrap review is visible in plans and pins the fetched commit before ch
       scripts: { prepare: "exit 1", prepack: "exit 1" },
     }),
   );
+  await mkdir(path.join(root, ".github/workflows"), { recursive: true });
+  await writeFile(
+    path.join(root, ".github/workflows/release.yml"),
+    "on: push\njobs:\n  release:\n    runs-on: ubuntu-latest\n    steps:\n      - run: npm publish\n",
+  );
   git("add", ".");
   git(
     "-c",
@@ -128,6 +133,32 @@ test("bootstrap review is visible in plans and pins the fetched commit before ch
     "-qm",
     "one",
   );
+  const { fileURLToPath } = await import("node:url");
+  const cli = fileURLToPath(new URL("../src/cli.mjs", import.meta.url));
+  const render = (format) =>
+    execFileSync(
+      process.execPath,
+      [
+        cli,
+        "--repository",
+        root,
+        "--offline",
+        "--format",
+        format,
+        "plan",
+        "--registry",
+        "npm",
+      ],
+      { encoding: "utf8" },
+    );
+  assert.match(
+    render("text"),
+    /PRM_REVIEWED_NPM_BUILD.*npm ci --ignore-scripts.*prepack.*prepare/,
+  );
+  assert.deepEqual(JSON.parse(render("json"))[0].package.npm_build_hooks, [
+    "prepack",
+    "prepare",
+  ]);
   const inspection = await inspectRepository(root);
   Object.assign(inspection.packages[0], {
     exists_on_registry: false,

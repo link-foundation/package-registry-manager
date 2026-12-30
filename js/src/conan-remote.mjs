@@ -468,6 +468,22 @@ async function runRemote(input, github, load, runtime) {
             configured ?? (input.configure ? remote.url : undefined),
         }),
       );
+      if (
+        runtime &&
+        rows.some((row) => {
+          const exchange = row.uploads[0]?.auth?.exchange;
+          return (
+            row.workflow !== runtime.plan.workflow ||
+            row.job !== runtime.plan.job ||
+            row.tip !== process.env.GITHUB_SHA ||
+            `refs/heads/${row.branch}` !== runtime.plan.ref ||
+            exchange?.provider !== runtime.plan.provider ||
+            exchange.audience !== runtime.plan.audience
+          );
+        })
+      ) {
+        return uncertain;
+      }
       if (modes.every((m) => m === "oidc")) {
         const proofs = [];
         for (const row of rows) {
