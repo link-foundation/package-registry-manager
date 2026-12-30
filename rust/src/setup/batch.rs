@@ -424,6 +424,15 @@ pub async fn execute_plans_with_output(
                         "unverified"
                     };
                     println!("npm publisher settings {settings}. A release through {} remains unverified.",prefill.workflow);
+                } else if plan.package.authentication_gate.is_some() {
+                    println!(
+                        "{}",
+                        crate::activation::guidance(
+                            &plan.package,
+                            Some(&prefill.workflow),
+                            prefill.environment.as_deref()
+                        )
+                    );
                 } else {
                     println!("\n{}", oidc_release_note(&prefill.workflow));
                 }

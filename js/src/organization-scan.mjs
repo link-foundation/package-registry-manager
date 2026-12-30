@@ -334,7 +334,11 @@ export async function withAccountScan(options, callback) {
           includeSkipped: options.verbose,
           onError,
         });
-        if (options.statusOnly) {
+        if (
+          options.statusOnly ||
+          options.package ||
+          options.registries?.length
+        ) {
           discovered.packages = selectedInspection(
             discovered,
             options,
@@ -347,12 +351,14 @@ export async function withAccountScan(options, callback) {
         if (!options.offline) {
           // Probe packages independently so an unexpected failure retains peers.
           const packages = [];
+          const gateReads = new Map();
           for (const pkg of discovered.packages) {
             try {
               const inspection = await (options.probe ?? probeRegistryState)(
                 { ...discovered, packages: [pkg] },
                 {
                   ...options,
+                  gateReads,
                   onError,
                   runIdentity: async (program, args, context) =>
                     program === "gh" &&

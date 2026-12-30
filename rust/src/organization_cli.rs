@@ -5,7 +5,7 @@ use super::{
 use anyhow::{bail, Context, Result};
 use package_registry_manager::github::GhManager;
 use package_registry_manager::organization_scan::{
-    scan_repositories_with_checkpoints, ScanReport, ScanStatus, ScannedRepository,
+    scan_scoped, ScanReport, ScanStatus, ScannedRepository,
 };
 use package_registry_manager::{
     plan::{build_plans_with, PlanOptions},
@@ -113,7 +113,7 @@ pub async fn run(args: &Args) -> Result<()> {
     }
     let endpoints = Endpoints::from_env();
     let client = RegistryClient::new(endpoints.clone(), args.verbose);
-    let mut scan = scan_repositories_with_checkpoints(
+    let mut scan = scan_scoped(
         &GhManager,
         args.org.as_deref(),
         args.user.as_deref(),
@@ -123,6 +123,7 @@ pub async fn run(args: &Args) -> Result<()> {
         args.rotate_token.is_some() || args.migrate,
         args.scan_checkpoint.as_deref(),
         true,
+        args.command.verification_scope(),
         |item, findings, _, _| {
             if !args.verify_publishers
                 && matches!(args.command, Commands::Inspect)

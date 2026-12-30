@@ -1,5 +1,9 @@
 import { firstFailure, npmPreflight } from "./npm-preflight.mjs";
-import { guardRetry, releaseHistory } from "./release-runs.mjs";
+import {
+  failedPublishingJob,
+  guardRetry,
+  releaseHistory,
+} from "./release-runs.mjs";
 import { trustNpmSpec } from "./prerequisites.mjs";
 import { probePackage } from "./registry-state.mjs";
 import {
@@ -8,9 +12,27 @@ import {
   repositorySlug,
 } from "./repository-identity.mjs";
 
+const FIRST_PUBLICATION =
+  /npm trusted publisher verification failed for ((?:@[a-z0-9._-]+\/)?[a-z0-9][a-z0-9._-]*) \(HTTP 404\)\. The package is unavailable publicly\. A maintainer must publish the first\b/g;
+export function firstPublicationFailure(log, name) {
+  return Array.from(log.matchAll(FIRST_PUBLICATION)).some(
+    ([, pkg]) => pkg === name,
+  );
+}
+
 /** Bootstrap is a repaired prerequisite, separate from OIDC rejection. */
 export function bootstrapNames(log, plan) {
   const names = [];
+  for (const [, name] of log.matchAll(FIRST_PUBLICATION)) {
+    if (
+      !plan ||
+      (plan.registry === "npm" &&
+        plan.package.name === name &&
+        plan.trusted_publisher?.workflow)
+    ) {
+      names.push(name);
+    }
+  }
   for (const [, name, workflow] of log.matchAll(
     /Publish ((?:@[a-z0-9._-]+\/)?[a-z0-9][a-z0-9._-]*) manually once, then configure npm trusted publishing for ([\w.-]+\.ya?ml)\b/g,
   )) {
@@ -44,12 +66,30 @@ export async function verifyBootstrapRecovery(session) {
   for (const name of session.bootstrapNames) {
     const state = await (session.options.probePackage ?? probePackage)(
       { ...session.plan.package, name },
-      { ...session.options, probeReads: undefined },
+      {
+        ...session.options,
+        probeReads: undefined,
+        requireIntegrity: session.firstPublication,
+      },
     );
     if (state.exists !== true) {
       throw new Error(`bootstrap preflight still unresolved for ${name}`);
     }
-    if (session.preflightId) {
+    if (
+      session.firstPublication &&
+      (!session.plan.package.version ||
+        state.version !== session.plan.package.version ||
+        !state.integrity_valid ||
+        state.trusted !== false)
+    ) {
+      throw new Error(
+        "Retry requires the exact bootstrap version and public integrity metadata.",
+      );
+    }
+    if (
+      session.preflightId ||
+      (session.firstPublication && name === session.plan.package.name)
+    ) {
       if (
         !session.publisherStored ||
         !session.plan.package.configured_publishers?.some((entry) =>
@@ -119,6 +159,13 @@ export async function verifyBootstrapRecovery(session) {
     }
     return;
   }
+  if (session.firstPublication) {
+    await guardRetry(session);
+    if (!firstFailure(session.releaseSelection.run)) {
+      throw new Error("Bootstrap run changed or was retried");
+    }
+    return;
+  }
   const slug = repositorySlug(session.plan.repository);
   const result = await session.capture({
     command: {
@@ -149,7 +196,11 @@ export async function recoverBootstrap(session) {
   const slug = repositorySlug(session.plan.repository);
   const jobIds = session.preflightId ? [session.preflightId] : [];
   for (const job of session.preflightId ? [] : (selection.jobs ?? [])) {
-    if (job.conclusion !== "failure") {
+    if (
+      job.conclusion !== "failure" ||
+      (session.firstPublication &&
+        (!Number.isSafeInteger(job.databaseId) || !failedPublishingJob([job])))
+    ) {
       continue;
     }
     const log = await session.capture({
@@ -174,9 +225,11 @@ export async function recoverBootstrap(session) {
       );
     }
     if (
-      bootstrapNames(String(log.stdout), session.plan).some((name) =>
-        session.bootstrapNames.includes(name),
-      )
+      session.firstPublication
+        ? firstPublicationFailure(String(log.stdout), session.plan.package.name)
+        : bootstrapNames(String(log.stdout), session.plan).some((name) =>
+            session.bootstrapNames.includes(name),
+          )
     ) {
       jobIds.push(job.databaseId);
     }
@@ -192,7 +245,8 @@ export async function recoverBootstrap(session) {
     ) ?? [];
   if (
     !changes.length ||
-    (session.preflightId && !changes.includes(session.plan.package.name))
+    ((session.preflightId || session.firstPublication) &&
+      !changes.includes(session.plan.package.name))
   ) {
     throw new Error(
       "no verified configuration change in this setup; CI was not restarted",
@@ -205,7 +259,7 @@ export async function recoverBootstrap(session) {
     !latest ||
     latest.databaseId !== selection.run.databaseId ||
     latest.conclusion !== "failure" ||
-    (session.preflightId &&
+    ((session.preflightId || session.firstPublication) &&
       (!firstFailure(latest) || latest.headSha !== selection.run.headSha))
   ) {
     throw new Error(

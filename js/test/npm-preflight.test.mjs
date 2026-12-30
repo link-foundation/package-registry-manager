@@ -70,7 +70,7 @@ function setup(overrides = {}) {
   const session = new SetupSession(plan, options);
   session.releaseSelection = {
     run,
-    jobs,
+    jobs: overrides.initialJobs ?? jobs,
     branch: "main",
     publishFailure: true,
   };
@@ -125,7 +125,7 @@ function setup(overrides = {}) {
     if (calls.length) {
       return ok(`+ ${manifest.name}@0.5.1`);
     }
-    assert.equal(args.at(-1), String(jobs[0].databaseId));
+    assert.equal(args[args.indexOf("--job") + 1], String(jobs[0].databaseId));
     return ok(overrides.log ?? log);
   };
   return { session, calls };
@@ -198,5 +198,45 @@ test("superseded, retried and already published releases never restart", async (
     const { session, calls } = await attach(overrides);
     await assert.rejects(recoverBootstrap(session), /skipped|superseded/i);
     assert.equal(calls.length, 0);
+  }
+});
+
+test("first publication rechecks integrity and retries only the matching failed job", async () => {
+  const initialJobs = [
+    {
+      ...jobs[0],
+      name: "Release authentication preflight",
+      steps: [
+        {
+          name: "Prove authentication before version writes or publishing",
+          conclusion: "failure",
+        },
+      ],
+    },
+    ...jobs.slice(1),
+    { name: "Tests", databaseId: 42, conclusion: "failure" },
+  ];
+  const options = {
+    initialJobs,
+    jobs: initialJobs,
+    log: `npm trusted publisher verification failed for ${manifest.name} (HTTP 404). The package is unavailable publicly. A maintainer must publish the first public version`,
+    registry: { integrity_valid: true },
+  };
+  const { session, calls } = await attach(options);
+  await recoverBootstrap(session);
+  assert.deepEqual(
+    calls.map((r) => r.jobIds),
+    [[jobs[0].databaseId]],
+  );
+  for (const variant of [
+    { registry: {} },
+    { registry: { integrity_valid: true, version: "0.5.1" } },
+    { sha: "a".repeat(40) },
+    { jobs: fixture.retryJobs },
+    { latest: { attempt: 2 } },
+  ]) {
+    const blocked = await attach({ ...options, ...variant });
+    await assert.rejects(recoverBootstrap(blocked.session));
+    assert.equal(blocked.calls.length, 0);
   }
 });

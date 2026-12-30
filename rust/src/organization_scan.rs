@@ -299,8 +299,53 @@ pub async fn scan_repositories_with_checkpoints(
     include_inactive: bool,
     checkpoint: Option<&Path>,
     announce: bool,
+    progress: impl FnMut(&ScannedRepository, &[Value], usize, usize) -> Result<()>,
+) -> Result<RepositoryScan> {
+    scan_scoped(
+        github,
+        org,
+        user,
+        offline,
+        client,
+        verbose,
+        include_inactive,
+        checkpoint,
+        announce,
+        (&[], None),
+        progress,
+    )
+    .await
+}
+
+/// Restrict account discovery before issuing registry requests.
+#[allow(
+    clippy::future_not_send,
+    clippy::too_many_arguments,
+    clippy::fn_params_excessive_bools
+)]
+pub async fn scan_scoped(
+    github: &impl GithubGateway,
+    org: Option<&str>,
+    user: Option<&str>,
+    offline: bool,
+    client: &RegistryClient,
+    verbose: bool,
+    include_inactive: bool,
+    checkpoint: Option<&Path>,
+    announce: bool,
+    selection: (&[Registry], Option<&str>),
     mut progress: impl FnMut(&ScannedRepository, &[Value], usize, usize) -> Result<()>,
 ) -> Result<RepositoryScan> {
+    let scoped = checkpoint.map(|path| {
+        if selection.0.is_empty() && selection.1.is_none() {
+            path.to_owned()
+        } else {
+            path.join(crate::registry_state::encode_uri_component(
+                &json!(selection).to_string(),
+            ))
+        }
+    });
+    let checkpoint = scoped.as_deref();
     if org.is_some() == user.is_some() {
         bail!("choose exactly one --org or --user");
     }
@@ -435,7 +480,7 @@ pub async fn scan_repositories_with_checkpoints(
                 errors.push(json!({"stage":"discovery","message":error.to_string()}));
             }
             snapshot(&root, slug, &Value::Array(files))?;
-            let discovered = crate::discovery::inspect_repository_recovering(
+            let mut discovered = crate::discovery::inspect_repository_recovering(
                 &root,
                 InspectOptions {
                     include_skipped: verbose,
@@ -444,7 +489,11 @@ pub async fn scan_repositories_with_checkpoints(
                     errors.push(json!({"stage":"manifest","manifest":manifest,"message":message}));
                 }),
             )?;
-            Ok(if offline {
+            discovered.packages.retain(|p| {
+                (selection.0.is_empty() || selection.0.contains(&p.registry))
+                    && selection.1.is_none_or(|n| p.name == n)
+            });
+            Ok(if offline || discovered.packages.is_empty() {
                 discovered
             } else {
                 client.probe_known_repository(&discovered).await

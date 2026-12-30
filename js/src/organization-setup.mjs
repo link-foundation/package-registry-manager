@@ -267,6 +267,7 @@ export async function accountCommand(command, options, outputPlans) {
         };
         return buildPlans(inspection, options.registries ?? [], {
           ...options.planOptions,
+          scoped: Boolean(options.package),
           rotateToken: options.rotateToken,
           environment,
         }).filter((plan) => plan.package.publishable);

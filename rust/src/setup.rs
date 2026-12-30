@@ -522,6 +522,13 @@ impl<'a> Session<'a> {
                                 .map_or("", |p| p.workflow.as_str()),
                         )),
                     );
+                    if crate::bootstrap_recovery::first_publication_failure(
+                        output,
+                        &self.plan.package.name,
+                    ) {
+                        self.values
+                            .insert("first_publication".into(), "true".into());
+                    }
                     println!("  Bootstrap preflight requires {}; fresh existence and publisher checks are required before retry.", names.join(", "));
                     self.values
                         .insert("bootstrap_names".into(), serde_json::to_string(&names)?);

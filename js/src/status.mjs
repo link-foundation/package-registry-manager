@@ -1,3 +1,4 @@
+import { observations } from "./activation.mjs";
 import { nugetStages, remediation } from "./nuget-evidence.mjs";
 import { githubPages } from "./github-pages.mjs";
 import {
@@ -117,6 +118,7 @@ function summarizedSteps(steps) {
     status: step.status,
     conclusion: step.conclusion,
     number: step.number,
+    completed_at: step.completedAt ?? step.completed_at ?? null,
   }));
 }
 function summarizedJobs(jobs) {
@@ -628,6 +630,12 @@ const ACTIONS = {
 export function packageStatuses(packages, release) {
   return packages.map((packageInfo) => {
     const related = matchingRelease(packageInfo, release);
+    if (packageInfo.authentication_consumers) {
+      packageInfo = {
+        ...packageInfo,
+        authentication_evidence: observations(packageInfo, related),
+      };
+    }
     const reason = exclusion(packageInfo);
     const expected =
       packageInfo.expected_version ?? packageInfo.version ?? null;

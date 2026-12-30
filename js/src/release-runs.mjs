@@ -313,6 +313,14 @@ export function nugetAuthenticationBlocked(item, jobs) {
 }
 
 export async function nugetUserState(item, repo, options) {
+  const gate = item.authentication_gate;
+  if (gate?.variable === "NUGET_USER" && gate.state) {
+    return gate.state === "enabled"
+      ? "configured"
+      : ["absent", "disabled"].includes(gate.state)
+        ? "missing"
+        : "unknown";
+  }
   if (!repo) {
     return "unknown";
   }

@@ -305,7 +305,7 @@ pub fn npm_flow(package: &Package, context: &FlowContext<'_>) -> Vec<SetupStep> 
             "verify-bins",
             "Verify the packed bin entries",
             StepKind::Check,
-            "Compare the bin entries of the packed package.json with package.json and check that each installed bin prints its version for --version.",
+            "Compare packed and installed bin entries. Static checks do not run unreviewed code. After reviewing the executable, opt into a CLI check with PRM_REVIEWED_BIN_SMOKE=<package>:<bin>:--version.",
         )
         .when("package-missing"),
         step("publish-dry-run", "Validate first publication without upload", StepKind::Check, "Validate the reviewed tarball before asking for publication approval.").command("npm", &["publish", "{tarball}", "--dry-run", "--ignore-scripts", "--access", "public", "--provenance=false"]).when("package-missing").cwd(&package_cwd),

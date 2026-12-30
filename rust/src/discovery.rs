@@ -272,6 +272,7 @@ pub fn inspect_repository_recovering(
             item.warnings.push(warning.into());
         }
     }
+    crate::activation::audit(&mut packages, &workflows);
     crate::nuget_preflight::audit(&root, &workflows, &mut packages);
     crate::package_coverage::audit_wrappers(&root, &mut packages)?;
     if options.include_skipped {

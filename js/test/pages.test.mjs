@@ -103,6 +103,21 @@ test("records the Pages workflow in the inspection (#16)", async () => {
   assert.equal("pages_workflow" in without.repository, false);
 });
 
+test("scoped setup checks Pages only for the selected publishing workflow", () => {
+  for (const pages_workflow of ["docs.yml", "release.yml"]) {
+    const [plan] = buildPlans(
+      { repository: { ...repository, pages_workflow }, packages: [published] },
+      ["npm"],
+    );
+    assert.deepEqual(
+      ids(plan),
+      pages_workflow === published.workflow
+        ? ["check-pages", "enable-pages", "use-pages-workflow"]
+        : [],
+    );
+  }
+});
+
 test("checks Pages in every plan mode once a workflow deploys there (#16)", () => {
   const [complete] = buildPlans({ repository, packages: [published] });
   assert.equal(complete.mode, "complete");

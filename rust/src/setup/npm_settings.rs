@@ -121,6 +121,10 @@ pub fn recent(
     {
         return None;
     }
+    if !(0..7_200_000).contains(&age) && entry.workflow == package.workflow {
+        package.publisher_settings_reason =
+            Some("stale npm receipt. Refresh publisher settings with --verify-publishers".into());
+    }
     let matches = (0..7_200_000).contains(&age)
         && entry.repository.eq_ignore_ascii_case(&format!(
             "{}/{}",
@@ -130,7 +134,7 @@ pub fn recent(
         && entry.workflow == package.workflow
         && entry.environment == package.environment;
     if matches {
-        package.audit.insert("publisher_receipt".into(),serde_json::json!({"age_ms":age,"registry":value["registry"],"account":value["account"]}));
+        package.audit.insert("publisher_receipt".into(),serde_json::json!({"created":value["created"],"age_ms":age,"registry":value["registry"],"account":value["account"]}));
     }
     matches.then_some(entry)
 }

@@ -1,3 +1,5 @@
+const nugetGate =
+  /vars\.NUGET_USER\s*==\s*['"]{2}\s*&&\s*secrets\.NUGET_API_KEY\s*\|\|\s*steps\.[\w-]+\.outputs\.NUGET_API_KEY\b/i;
 const npmPublish =
   /\b(?:(?:npm|pnpm|bun|yarn)\s+(?:publish\b|run\s+\S+)|(?:node|bun|yarn|pnpm)\s+[^\n]*(?:publish|release))/;
 const gatedCargoFallback =
@@ -11,6 +13,9 @@ export function publishingPolicy(contents, registry, grantOverride, native) {
       (grantOverride ??
         /id-token:\s*write|permissions:\s*write-all/.test(text)) &&
       /NuGet\/login@/.test(text);
+    if (oidc && nugetGate.test(text)) {
+      return "variable-gated-oidc-with-token-fallback";
+    }
     if (
       oidc &&
       /(?:inputs\.nuget-user|vars\.NUGET_USER)\s*!=\s*['"]{2}/i.test(text) &&
@@ -109,7 +114,9 @@ export function authenticationFacts(contents, registry) {
   const gate = auth
     ? /\bif:[\s\S]*\bvars\.(\w+)\s*==\s*['"]true['"]/.exec(auth)?.[1]
     : null;
-  if (gate) {
+  if (registry === "nuget" && auth && nugetGate.test(text)) {
+    facts.gate = { variable: "NUGET_USER", value: "nonempty" };
+  } else if (gate) {
     facts.gate = { variable: gate, value: "true" };
     if (/\|\|\s*(?:env|inputs)\.\w+\s*==\s*['"]{2}/.test(auth)) {
       facts.gate.alternative = "empty legacy credential";

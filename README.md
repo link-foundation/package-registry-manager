@@ -259,6 +259,20 @@ provenance or a recent receipt alone cannot establish readiness. Use
 `--verify-publishers` to read signed-in PyPI and NuGet settings as well.
 For containers, `--container-tag TAG` selects the tag to check.
 
+For gated workflows, inspect `authentication_gate` for the selected method and
+`authentication_consumers` for each job's environment and role. A release-only
+variable can leave unscoped checks on token fallback. Match the publisher's
+workflow and environment before enabling a gate. Run an authentication-only
+check on a permitted branch and retain the fallback until a real release
+confirms OIDC publication. `authentication_evidence` keeps successful exchanges
+separate from uploads.
+
+A matching npm receipt less than two hours old gives `recently-confirmed`
+readiness. A later failing identity check can contradict the receipt. Neither
+changes the provenance of a version published during bootstrap. To smoke-test
+an installed binary after reviewing it, set
+`PRM_REVIEWED_BIN_SMOKE=@org/package:bin:--version` for setup.
+
 Use `status --wait` on a checkout to follow the selected workflow, or
 `--run ID` to inspect a specific run. A failed wait returns a nonzero status.
 For an account scan use `--org` or `--user` without run selection or waiting.
@@ -961,8 +975,9 @@ under `skipped`.
 ### GitHub Pages
 
 When a workflow deploys with `actions/configure-pages`,
-`actions/upload-pages-artifact`, or `actions/deploy-pages`, every plan ends
-with repository checks, even when the package is already complete:
+`actions/upload-pages-artifact`, or `actions/deploy-pages`, repository-wide
+plans include the following checks even for complete packages. Plans scoped
+by registry or package include them only for the deployment workflow.
 
 1. `check-pages` reads the site with `gh api repos/{owner}/{repo}/pages`.
 2. `enable-pages` runs only when Pages is not enabled (the API answers 404,

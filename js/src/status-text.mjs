@@ -49,6 +49,16 @@ function packageLine(packageInfo, verbose) {
   if (packageInfo.configured_publishers?.length === 0) {
     lines.push("  requested publisher not configured");
   }
+  if (packageInfo.authentication_gate) {
+    lines.push(
+      `  authentication: ${
+        packageInfo.authentication_gate.selected_method ?? "unknown"
+      }`,
+    );
+  }
+  for (const e of packageInfo.authentication_evidence ?? []) {
+    lines.push(`  ${e.job} exchange ${e.exchange}, upload ${e.upload}`);
+  }
   if (packageInfo.readiness) {
     const { state, workflow, action } = packageInfo.readiness;
     lines.push(

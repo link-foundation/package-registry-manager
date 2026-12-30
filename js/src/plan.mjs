@@ -1,3 +1,4 @@
+import { guidance } from "./activation.mjs";
 import { containerStep } from "./container-publish.mjs";
 import { cppPlan } from "./cpp-distribution.mjs";
 import { swiftPlan } from "./swift-distribution.mjs";
@@ -46,7 +47,12 @@ export function buildPlans(inspection, selected = [], options = {}) {
   const registries = new Set(selected);
   return inspection.packages
     .filter((item) => registries.size === 0 || registries.has(item.registry))
-    .map((item) => buildPlan(inspection, item, options));
+    .map((item) =>
+      buildPlan(inspection, item, {
+        ...options,
+        scoped: options.scoped || registries.size > 0,
+      }),
+    );
 }
 
 function buildPlan(inspection, packageInfo, options) {
@@ -237,15 +243,20 @@ function buildSetupPlan(inspection, packageInfo, options) {
     (options.migrate || options.addPublishJob) &&
     packageInfo.publishing_policy === "variable-gated-oidc-with-token-fallback"
   ) {
-    // The workflow already tries OIDC first and keeps the token fallback; only
-    // the opt-in repository variable is off. Never rewrite the workflow.
+    // Inspect existing opt-in consumers without rewriting the workflow.
     return basePlan(inspection, packageInfo, [
       {
         id: "enable-oidc-variable",
-        title: `Register trust, then set ${packageInfo.authentication_gate?.variable ?? "the OIDC opt-in variable"} to true`,
+        title: `Check authentication claims before enabling ${
+          packageInfo.authentication_gate?.variable
+        }`,
         kind: "manual",
         confirm: true,
-        description: `The workflow exchanges OIDC only when ${packageInfo.authentication_gate?.variable ?? "its repository variable"} is 'true' and otherwise keeps the existing token. Register the trusted publisher for ${packageInfo.workflow ?? "the caller workflow"}, set the variable, and verify the next release selected OIDC; the token fallback is retained.`,
+        description: guidance(
+          packageInfo,
+          options.publisherEnvironment,
+          options.workflow,
+        ),
       },
     ]);
   }
@@ -483,12 +494,22 @@ function flowPlan(inspection, packageInfo, options) {
       );
     }
   }
-  // Pages readiness belongs to the repository, so it is checked in every mode.
+  // A scoped package plan may only configure its own deployment.
   const pages = inspection.repository.pages_workflow;
-  if (slug && pages) {
+  if (
+    slug &&
+    pages &&
+    (!options.scoped || pages === (options.workflow ?? packageInfo.workflow))
+  ) {
     steps = steps.concat(pagesSteps(slug, pages));
   }
   const plan = basePlan(inspection, packageInfo, steps);
+  if (
+    packageInfo.authentication_gate &&
+    !packageInfo.authentication_gate.ineffective
+  ) {
+    plan.credential_policy.description += ` ${guidance(packageInfo, environment, workflow)}`;
+  }
   if (mode) {
     plan.mode = mode;
   }

@@ -1,3 +1,4 @@
+import { guidance } from "./activation.mjs";
 import { repositorySlug, identityCommand } from "./repository-identity.mjs";
 
 export const reviewPath =
@@ -45,53 +46,81 @@ export async function checkGate(item, repository, options) {
   if (!gate || gate.ineffective || !slug) {
     return;
   }
-  const scopes = [
-    ...(item.environment
-      ? [`repos/${slug}/environments/${encodeURIComponent(item.environment)}`]
-      : []),
-    `repos/${slug}/actions`,
-    // GitHub filters this list by the repository's access, including selected repositories.
+  const environmentScope = (env) =>
+    env
+      ? `repos/${slug}/environments/${encodeURIComponent(env)}/variables`
+      : null;
+  const consumers = item.authentication_consumers ?? [];
+  const environments = new Set(
+    [
+      item.environment,
+      ...consumers.filter((c) => c.step_gate).map((c) => c.environment),
+    ].filter((env) => env && !env.includes("$" + "{{")),
+  );
+  const inherited = [
+    `repos/${slug}/actions/variables`,
     `repos/${slug}/actions/organization-variables`,
   ];
-  gate.state = "unknown";
-  for (const scope of scopes) {
-    if (!/^\w+$/.test(gate.variable)) {
-      break;
+  const scopes = [...Array.from(environments, environmentScope), ...inherited];
+  delete gate.scope;
+  const cache = (options.gateReads ??= new Map());
+  gate.scopes = {};
+  for (const path of scopes) {
+    if (!cache.has(path)) {
+      cache.set(
+        path,
+        identityCommand("gh", ["api", path, "--paginate", "--slurp"], options),
+      );
     }
-    const output = await identityCommand(
-      "gh",
-      [
-        "api",
-        scope.endsWith("organization-variables") ? scope : `${scope}/variables`,
-        "--paginate",
-        "--jq",
-        `.variables[] | select(.name == "${gate.variable}") | [.value,.visibility] | @json`,
-      ],
-      options,
-    );
-    if (typeof output !== "string") {
-      break;
-    }
-    if (!output.trim()) {
-      continue;
-    }
+    const output = await cache.get(path);
+    let state = "inaccessible";
     try {
-      const [value] = JSON.parse(output);
-      if (typeof value !== "string") {
-        break;
+      const pages = JSON.parse(output);
+      if (
+        !Array.isArray(pages) ||
+        !pages.length ||
+        pages.some((p) => !Array.isArray(p.variables))
+      ) {
+        throw new Error();
       }
-      gate.state =
-        value.toLowerCase() === gate.value.toLowerCase()
-          ? "enabled"
-          : gate.alternative
-            ? "unknown"
-            : "disabled";
-      gate.scope = scope;
+      const entry = pages
+        .flatMap((p) => p.variables)
+        .find((v) => v.name.toUpperCase() === gate.variable.toUpperCase());
+      if (!entry) {
+        state = "absent";
+      } else if (typeof entry.value === "string") {
+        const active =
+          gate.value === "nonempty"
+            ? entry.value !== ""
+            : entry.value.toLowerCase() === gate.value.toLowerCase();
+        state = active ? "enabled" : gate.alternative ? "unknown" : "disabled";
+      }
     } catch {
-      /* Unknown response shape. */
+      /* A denied listing cannot prove absence. */
     }
-    break;
+    gate.scopes[path] = state;
   }
+  const effective = (env) => {
+    if (env && !environments.has(env)) {
+      return { state: "unknown" };
+    }
+    const scope = [environmentScope(env), ...inherited].find(
+      (key) => key && gate.scopes[key] !== "absent",
+    );
+    return scope ? { scope, state: gate.scopes[scope] } : { state: "absent" };
+  };
+  Object.assign(gate, effective(item.environment));
+  for (const consumer of consumers) {
+    if (consumer.step_gate) {
+      consumer.gate_state = effective(consumer.environment).state;
+    }
+  }
+  gate.selected_method =
+    gate.state === "enabled"
+      ? "oidc"
+      : ["disabled", "absent"].includes(gate.state)
+        ? "token-fallback"
+        : "unknown";
   item.warnings = item.warnings?.filter(
     (w) => !w.startsWith("publishing selects OIDC only"),
   );
@@ -117,7 +146,34 @@ const checks = {
 };
 export function readiness(item) {
   const workflow = item.workflow ?? null;
-  const result = (state, action) => ({ workflow, state, action });
+  const result = (state, action) => {
+    if (
+      item.authentication_gate &&
+      !item.authentication_gate.ineffective &&
+      state !== "excluded"
+    ) {
+      if (state === "verified") {
+        state = item.authentication_consumers?.some(
+          (c) => c.environment !== (item.environment ?? null),
+        )
+          ? "partial"
+          : item.trusted_publishing === true &&
+              item.expected_version_exists === true &&
+              item.authentication_evidence?.some(
+                (e) =>
+                  e.upload === "after-exchange" &&
+                  e.version === item.expected_version &&
+                  e.version,
+              )
+            ? "verified"
+            : "enabled";
+      }
+      if (state !== "mismatch") {
+        action = guidance(item);
+      }
+    }
+    return { workflow, state, action };
+  };
   const reason = exclusion(item);
   if (
     reason &&
@@ -181,14 +237,40 @@ export function readiness(item) {
     );
   }
   if (
-    !item.publisher_settings_verified ||
+    item.publisher_settings_verified &&
     item.publisher_settings_reason === "recently confirmed npm publisher"
   ) {
+    const exchange = item.authentication_evidence?.find(
+      (e) => e.exchange !== "skipped",
+    );
+    if (exchange && Date.parse(exchange.at) < item.publisher_receipt?.created) {
+      return result(
+        "recently-confirmed",
+        "The identity check predates the receipt. Verify on the next release.",
+      );
+    }
+    if (exchange?.exchange === "failure") {
+      return result(
+        "conflict",
+        "The npm identity check failed. Compare its workflow and environment with the receipt.",
+      );
+    }
     return result(
-      "inaccessible",
-      item.publisher_settings_reason === "recently confirmed npm publisher"
-        ? check
-        : (item.publisher_settings_reason ?? check),
+      "recently-confirmed",
+      exchange?.exchange === "success"
+        ? "Matching npm identity check succeeded. Verify provenance on the next release."
+        : "Local receipt only. Live publisher settings have not been confirmed.",
+    );
+  }
+  if (!item.publisher_settings_verified) {
+    const why = item.publisher_settings_reason;
+    return result(
+      why?.startsWith("stale")
+        ? "stale"
+        : why === "live npm settings unavailable"
+          ? "unavailable"
+          : "inaccessible",
+      why ?? check,
     );
   }
   if (!item.publishing_policy?.includes("oidc")) {
@@ -203,7 +285,7 @@ export function readiness(item) {
   const gate = item.authentication_gate;
   if (gate && gate.state !== "enabled") {
     return result(
-      gate.state === "disabled" ? "missing" : "unknown",
+      ["absent", "disabled"].includes(gate.state) ? "missing" : "unknown",
       `check ${gate.variable} in GitHub Actions variables`,
     );
   }

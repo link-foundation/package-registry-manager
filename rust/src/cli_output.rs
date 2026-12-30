@@ -206,7 +206,11 @@ pub fn output_plans(plans: &[SetupPlan], format: OutputFormat) -> Result<()> {
                     writeln!(output, "  {}. {}{when}", index + 1, step.title)?;
                     if matches!(
                         step.id.as_str(),
-                        "publish-container" | "recover-release" | "pack"
+                        "publish-container"
+                            | "recover-release"
+                            | "pack"
+                            | "verify-bins"
+                            | "enable-oidc-variable"
                     ) {
                         writeln!(output, "     {}", step.description)?;
                     }

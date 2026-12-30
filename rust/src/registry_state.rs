@@ -525,6 +525,12 @@ impl RegistryClient {
         state.audit =
             crate::publication_state::evidence_from(self, package, &document, &url, exact_url)
                 .await;
+        if package.registry == Registry::Npm
+            && document["name"] == package.name
+            && valid_integrity(&document)
+        {
+            state.audit.insert("integrity_valid".into(), json!(true));
+        }
         state
     }
 

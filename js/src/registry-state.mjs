@@ -163,7 +163,9 @@ export async function probeRegistryState(inspection, options = {}) {
       delete pkg[key];
     }
   }
-  await resolveRepository(probed, options);
+  if (!options.noRelease) {
+    await resolveRepository(probed, options);
+  }
   options.slug = repositorySlug(probed.repository);
   await inspectManifestRepositories(probed);
   await mapRegistryPackages(probed.packages, probe);
@@ -273,6 +275,9 @@ export async function probeRegistryState(inspection, options = {}) {
         if (parsed) {
           evidence.configured_publishers = parsed;
           packageInfo.configured_publishers = parsed;
+        } else if (!options.readNpmPublishers) {
+          packageInfo.publisher_settings_reason ??=
+            "live npm settings unavailable";
         } else if (options.readNpmPublishers) {
           packageInfo.publisher_settings_reason =
             "npm settings unavailable; check npm login and approve the browser request";
@@ -328,7 +333,7 @@ export async function probeRegistryState(inspection, options = {}) {
         evidence.configured_publishers = packageInfo.configured_publishers;
       }
       compareRepositories(packageInfo, probed.repository, evidence);
-      if (options.statusOnly && !reviewOnly) {
+      if (options.statusOnly && !options.noRelease && !reviewOnly) {
         await checkGate(packageInfo, probed.repository, options);
       }
       if (
@@ -608,6 +613,15 @@ export async function probePackage(packageInfo, options = {}) {
         ...audit,
         exists: true,
         trusted: Boolean(document._npmUser?.trustedPublisher),
+        ...(options.requireIntegrity
+          ? {
+              integrity_valid:
+                document.name === packageInfo.name &&
+                /^sha512-[A-Za-z0-9+/]{86}==$/.test(
+                  document.dist?.integrity ?? "",
+                ),
+            }
+          : {}),
         version: document.version,
         ...(sources.length ? { provenance_repositories: sources } : {}),
       };

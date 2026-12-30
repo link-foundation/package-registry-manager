@@ -224,6 +224,7 @@ async function runCommand(values, command, browserOptions, probeOptions) {
   }
   if (command === "status") {
     probeOptions.statusOnly = true;
+    probeOptions.noRelease = values["no-release"];
     probeOptions.containerTag = nonEmpty(
       values["container-tag"],
       "--container-tag",
@@ -496,10 +497,9 @@ async function runCommand(values, command, browserOptions, probeOptions) {
     }
     return;
   }
-  const probeSelection =
-    command === "status"
-      ? selectedInspection(discovered, { registries, package: values.package })
-      : discovered;
+  const scope = (inspection) =>
+    selectedInspection(inspection, { registries, package: values.package });
+  const probeSelection = scope(discovered);
   if (
     command === "status" &&
     values.package &&
@@ -580,6 +580,7 @@ async function runCommand(values, command, browserOptions, probeOptions) {
     npm: needsTool("npm"),
   });
   const planOptions = {
+    scoped: Boolean(values.package),
     container: await containerOptions(values, needsTool("docker-hub")),
     rotateToken,
     migrate: values.migrate,
@@ -635,7 +636,7 @@ async function runCommand(values, command, browserOptions, probeOptions) {
     });
     const checked = values.offline
       ? local
-      : await probeRegistryState(local, probeOptions);
+      : await probeRegistryState(scope(local), probeOptions);
     plans.push(
       ...buildPlans(checked, registries, {
         ...planOptions,
@@ -780,7 +781,7 @@ function browserSummary(command, values, browserOptions) {
 
 /** Keeps the plans of `packageName`, or every plan without one. */
 function filterPlans(plans, packageName) {
-  if (plans.length === 0) {
+  if (plans.length === 0 && !packageName) {
     throw new Error("no matching package manifests were found");
   }
   if (!packageName) {
@@ -944,7 +945,15 @@ function outputPlans(plans, format) {
     plan.steps.forEach((step, index) => {
       const when = step.when ? ` [when ${step.when}]` : "";
       process.stdout.write(`  ${index + 1}. ${step.title}${when}\n`);
-      if (["publish-container", "recover-release", "pack"].includes(step.id)) {
+      if (
+        [
+          "publish-container",
+          "recover-release",
+          "pack",
+          "verify-bins",
+          "enable-oidc-variable",
+        ].includes(step.id)
+      ) {
         process.stdout.write(`     ${step.description}\n`);
       }
       if (step.command) {

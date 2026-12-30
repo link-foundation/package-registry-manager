@@ -3,7 +3,7 @@ use package_registry_manager::registry_state::encode_uri_component as encode;
 pub(super) use package_registry_manager::version_probe::{probe, supplemental};
 /// Cache paginated reads within one repository. Keep variable values out of the report.
 pub(super) async fn gate_state(
-    item: &Package,
+    item: &mut Package,
     slug: &str,
     cache: &mut std::collections::BTreeMap<String, Value>,
 ) -> Option<&'static str> {
@@ -12,14 +12,25 @@ pub(super) async fn gate_state(
         return None;
     }
     let root = format!("repos/{slug}");
-    let mut scopes = Vec::new();
-    if let Some(env) = &item.environment {
-        scopes.push(format!("{root}/environments/{}/variables", encode(env)));
-    }
-    scopes.push(format!("{root}/actions/variables"));
-    scopes.push(format!("{root}/actions/organization-variables"));
-    for scope in scopes {
-        let pages = match cache.entry(scope) {
+    let env_path = |env: &str| format!("{root}/environments/{}/variables", encode(env));
+    let repo = format!("{root}/actions/variables");
+    let org = format!("{root}/actions/organization-variables");
+    let environments = item.environment.iter().map(String::as_str).chain(
+        item.audit
+            .get("authentication_consumers")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter(|c| c["step_gate"] == true)
+            .filter_map(|c| c["environment"].as_str()),
+    );
+    let mut scopes = std::collections::BTreeMap::new();
+    for scope in environments
+        .filter(|e| !e.contains("${{"))
+        .map(env_path)
+        .chain([repo.clone(), org.clone()])
+    {
+        let pages = match cache.entry(scope.clone()) {
             std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
             std::collections::btree_map::Entry::Vacant(entry) => {
                 let pages = gh(&["api", entry.key(), "--paginate", "--slurp"])
@@ -28,31 +39,52 @@ pub(super) async fn gate_state(
                 entry.insert(pages)
             }
         };
-        let pages = pages.as_array()?;
-        if pages.is_empty() {
-            return None;
+        scopes.insert(
+            scope,
+            scope_state(pages, &gate.variable, &gate.value).unwrap_or("inaccessible"),
+        );
+    }
+    let inherited = if scopes[&repo] == "absent" {
+        scopes[&org]
+    } else {
+        scopes[&repo]
+    };
+    let resolve = |env: Option<&str>| {
+        env.map_or(inherited, |e| match scopes.get(&env_path(e)).copied() {
+            Some("absent") => inherited,
+            Some(state) => state,
+            None => "unknown",
+        })
+    };
+    let effective = resolve(item.environment.as_deref());
+    if let Some(consumers) = item
+        .audit
+        .get_mut("authentication_consumers")
+        .and_then(Value::as_array_mut)
+    {
+        for consumer in consumers.iter_mut().filter(|c| c["step_gate"] == true) {
+            consumer["gate_state"] = json!(resolve(consumer["environment"].as_str()));
         }
-        for page in pages {
-            for variable in page["variables"].as_array()? {
-                if variable["name"]
-                    .as_str()?
-                    .eq_ignore_ascii_case(&gate.variable)
-                {
-                    return Some(
-                        if variable["value"]
-                            .as_str()?
-                            .eq_ignore_ascii_case(&gate.value)
-                        {
-                            "enabled"
-                        } else {
-                            "disabled"
-                        },
-                    );
-                }
+    }
+    item.audit.insert("gate_scopes".into(), json!(scopes));
+    Some(effective)
+}
+
+fn scope_state(pages: &Value, name: &str, expected: &str) -> Option<&'static str> {
+    for page in pages.as_array().filter(|p| !p.is_empty())? {
+        for variable in page["variables"].as_array()? {
+            if variable["name"].as_str()?.eq_ignore_ascii_case(name) {
+                let value = variable["value"].as_str()?;
+                let enabled = if expected == "nonempty" {
+                    !value.is_empty()
+                } else {
+                    value.eq_ignore_ascii_case(expected)
+                };
+                return Some(if enabled { "enabled" } else { "disabled" });
             }
         }
     }
-    None
+    Some("absent")
 }
 
 fn merge_publications(versions: &mut serde_json::Map<String, Value>, log: &str, names: &[String]) {
@@ -106,6 +138,17 @@ pub(super) async fn resolve_versions(record: &mut Value, items: &[Package], slug
 
 pub(super) async fn nuget_user(item: &Package, slug: &str, root: &std::path::Path) -> &'static str {
     use package_registry_manager::github::{GhManager, GithubGateway};
+    if item
+        .authentication_gate
+        .as_ref()
+        .is_some_and(|g| g.variable == "NUGET_USER")
+    {
+        return match item.audit.get("gate_state").and_then(Value::as_str) {
+            Some("enabled") => "configured",
+            Some("absent" | "disabled") => "missing",
+            _ => "unknown",
+        };
+    }
     let mut args = vec![
         "variable".into(),
         "get".into(),
@@ -207,6 +250,10 @@ mod tests {
             ineffective: false,
         });
         item.environment = Some("prod".into());
+        item.audit.insert(
+            "authentication_consumers".into(),
+            json!([{"step_gate":true},{"step_gate":true,"environment":"prod"}]),
+        );
         let mut cache = std::collections::BTreeMap::from([
             (
                 "repos/org/repo/environments/prod/variables".into(),
@@ -217,18 +264,28 @@ mod tests {
                 json!([{"variables":[{"name":"MODE","value":"OIDC"}]}]),
             ),
         ]);
+        cache.insert(
+            "repos/org/repo/actions/organization-variables".into(),
+            json!([{"variables":[]}]),
+        );
         assert_eq!(
-            gate_state(&item, "org/repo", &mut cache).await,
+            gate_state(&mut item, "org/repo", &mut cache).await,
             Some("disabled")
         );
+        let consumers = &item.audit["authentication_consumers"];
+        assert_eq!(consumers[0]["gate_state"], "enabled");
+        assert_eq!(consumers[1]["gate_state"], "disabled");
         cache.insert(
             "repos/org/repo/environments/prod/variables".into(),
             Value::Null,
         );
-        assert_eq!(gate_state(&item, "org/repo", &mut cache).await, None);
+        assert_eq!(
+            gate_state(&mut item, "org/repo", &mut cache).await,
+            Some("inaccessible")
+        );
         item.environment = None;
         assert_eq!(
-            gate_state(&item, "org/repo", &mut cache).await,
+            gate_state(&mut item, "org/repo", &mut cache).await,
             Some("enabled")
         );
     }
