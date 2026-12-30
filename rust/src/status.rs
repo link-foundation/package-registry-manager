@@ -477,6 +477,17 @@ impl Options {
                 }
                 updated.audit.insert("registry_state_reason".into(),json!("No exact npm publication in this run. Check the successful publishing job log."));
             }
+            if !skipped && item.authentication_gate.is_some() && !excluded(item) {
+                if let Some(name) = &slug {
+                    let state = providers::gate_state(&mut updated, name, &mut variables)
+                        .await
+                        .unwrap_or("unknown");
+                    updated
+                        .warnings
+                        .retain(|s| !s.starts_with("publishing selects OIDC only"));
+                    updated.audit.insert("gate_state".into(), json!(state));
+                }
+            }
             if !args.offline
                 && item.registry == Registry::NuGet
                 && !excluded(item)
@@ -487,7 +498,7 @@ impl Options {
             {
                 if let Some(name) = &slug {
                     let state = providers::nuget_user(
-                        item,
+                        &updated,
                         name,
                         std::path::Path::new(&inspection.repository.root),
                     )
@@ -495,17 +506,6 @@ impl Options {
                     updated
                         .audit
                         .insert("nuget_user_state".into(), json!(state));
-                }
-            }
-            if !skipped && item.authentication_gate.is_some() && !excluded(item) {
-                if let Some(name) = &slug {
-                    let state = providers::gate_state(item, name, &mut variables)
-                        .await
-                        .unwrap_or("unknown");
-                    updated
-                        .warnings
-                        .retain(|s| !s.starts_with("publishing selects OIDC only"));
-                    updated.audit.insert("gate_state".into(), json!(state));
                 }
             }
             packages.push(package_status(
@@ -781,6 +781,10 @@ fn package_status(
     };
     if let Some(state) = gate {
         row["authentication_gate"]["state"] = json!(state);
+        row["authentication_gate"]["scopes"] = json!(item.audit.get("gate_scopes"));
+        if let Some(obj) = row.as_object_mut() {
+            obj.remove("gate_scopes");
+        }
     }
     row["expected_version"] = json!(expected);
     if let Some(value) = present {

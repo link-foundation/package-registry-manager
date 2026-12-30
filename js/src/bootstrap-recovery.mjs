@@ -1,5 +1,9 @@
 import { firstFailure, npmPreflight } from "./npm-preflight.mjs";
-import { guardRetry, releaseHistory } from "./release-runs.mjs";
+import {
+  failedPublishingJob,
+  guardRetry,
+  releaseHistory,
+} from "./release-runs.mjs";
 import { trustNpmSpec } from "./prerequisites.mjs";
 import { probePackage } from "./registry-state.mjs";
 import {
@@ -8,12 +12,18 @@ import {
   repositorySlug,
 } from "./repository-identity.mjs";
 
+const FIRST_PUBLICATION =
+  /npm trusted publisher verification failed for ((?:@[a-z0-9._-]+\/)?[a-z0-9][a-z0-9._-]*) \(HTTP 404\)\. The package is unavailable publicly\. A maintainer must publish the first\b/g;
+export function firstPublicationFailure(log, name) {
+  return Array.from(log.matchAll(FIRST_PUBLICATION)).some(
+    ([, pkg]) => pkg === name,
+  );
+}
+
 /** Bootstrap is a repaired prerequisite, separate from OIDC rejection. */
 export function bootstrapNames(log, plan) {
   const names = [];
-  for (const [, name] of log.matchAll(
-    /npm trusted publisher verification failed for ((?:@[a-z0-9._-]+\/)?[a-z0-9][a-z0-9._-]*) \(HTTP 404\)\. The package is unavailable publicly\. A maintainer must publish the first\b/g,
-  )) {
+  for (const [, name] of log.matchAll(FIRST_PUBLICATION)) {
     if (
       !plan ||
       (plan.registry === "npm" &&
@@ -76,7 +86,10 @@ export async function verifyBootstrapRecovery(session) {
         "Retry requires the exact bootstrap version and public integrity metadata.",
       );
     }
-    if (session.preflightId) {
+    if (
+      session.preflightId ||
+      (session.firstPublication && name === session.plan.package.name)
+    ) {
       if (
         !session.publisherStored ||
         !session.plan.package.configured_publishers?.some((entry) =>
@@ -183,7 +196,11 @@ export async function recoverBootstrap(session) {
   const slug = repositorySlug(session.plan.repository);
   const jobIds = session.preflightId ? [session.preflightId] : [];
   for (const job of session.preflightId ? [] : (selection.jobs ?? [])) {
-    if (job.conclusion !== "failure") {
+    if (
+      job.conclusion !== "failure" ||
+      (session.firstPublication &&
+        (!Number.isSafeInteger(job.databaseId) || !failedPublishingJob([job])))
+    ) {
       continue;
     }
     const log = await session.capture({
@@ -208,9 +225,11 @@ export async function recoverBootstrap(session) {
       );
     }
     if (
-      bootstrapNames(String(log.stdout), session.plan).some((name) =>
-        session.bootstrapNames.includes(name),
-      )
+      session.firstPublication
+        ? firstPublicationFailure(String(log.stdout), session.plan.package.name)
+        : bootstrapNames(String(log.stdout), session.plan).some((name) =>
+            session.bootstrapNames.includes(name),
+          )
     ) {
       jobIds.push(job.databaseId);
     }

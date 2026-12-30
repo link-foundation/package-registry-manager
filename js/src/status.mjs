@@ -118,6 +118,7 @@ function summarizedSteps(steps) {
     status: step.status,
     conclusion: step.conclusion,
     number: step.number,
+    completed_at: step.completedAt ?? step.completed_at ?? null,
   }));
 }
 function summarizedJobs(jobs) {

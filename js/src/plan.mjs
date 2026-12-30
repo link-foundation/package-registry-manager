@@ -243,8 +243,7 @@ function buildSetupPlan(inspection, packageInfo, options) {
     (options.migrate || options.addPublishJob) &&
     packageInfo.publishing_policy === "variable-gated-oidc-with-token-fallback"
   ) {
-    // The workflow already tries OIDC first and keeps the token fallback; only
-    // the opt-in repository variable is off. Never rewrite the workflow.
+    // Inspect existing opt-in consumers without rewriting the workflow.
     return basePlan(inspection, packageInfo, [
       {
         id: "enable-oidc-variable",
@@ -505,6 +504,13 @@ function flowPlan(inspection, packageInfo, options) {
     steps = steps.concat(pagesSteps(slug, pages));
   }
   const plan = basePlan(inspection, packageInfo, steps);
+  if (
+    packageInfo.authentication_gate &&
+    !packageInfo.authentication_gate.ineffective &&
+    steps.length
+  ) {
+    steps[0].description += ` ${guidance(packageInfo, environment, workflow)}`;
+  }
   if (mode) {
     plan.mode = mode;
   }

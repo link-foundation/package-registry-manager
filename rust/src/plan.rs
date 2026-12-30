@@ -319,8 +319,7 @@ fn build_setup_plan(
     if (options.migrate || options.add_publish_job)
         && package.publishing_policy.as_deref() == Some("variable-gated-oidc-with-token-fallback")
     {
-        // The workflow already tries OIDC first and keeps the token fallback; only
-        // the opt-in repository variable is off. Never rewrite the workflow.
+        // Inspect existing opt-in consumers without rewriting the workflow.
         let gate = package
             .authentication_gate
             .as_ref()
@@ -570,6 +569,20 @@ fn flow_plan(inspection: &Inspection, package: &Package, options: &PlanOptions) 
         steps.extend(pages_steps(slug, pages));
     }
     let mut plan = base_plan(inspection, package, steps);
+    if package
+        .authentication_gate
+        .as_ref()
+        .is_some_and(|gate| !gate.ineffective)
+    {
+        if let Some(step) = plan.steps.first_mut() {
+            step.description.push(' ');
+            step.description.push_str(&crate::activation::guidance(
+                package,
+                workflow.as_deref(),
+                environment.as_deref(),
+            ));
+        }
+    }
     plan.mode = mode;
     plan.prerequisites = plan_prerequisites(&plan, options.environment.as_ref(), &options.browser);
     if let (Some((owner, name)), Some(workflow), true) = (owner_repo, workflow, trusted) {

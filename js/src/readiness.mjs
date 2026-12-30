@@ -46,21 +46,26 @@ export async function checkGate(item, repository, options) {
   if (!gate || gate.ineffective || !slug) {
     return;
   }
-  const scopes = [
-    ...(item.environment
-      ? [`repos/${slug}/environments/${encodeURIComponent(item.environment)}`]
-      : []),
-    `repos/${slug}/actions`,
-    // GitHub filters this list by the repository's access, including selected repositories.
+  const environmentScope = (env) =>
+    env
+      ? `repos/${slug}/environments/${encodeURIComponent(env)}/variables`
+      : null;
+  const consumers = item.authentication_consumers ?? [];
+  const environments = new Set(
+    [
+      item.environment,
+      ...consumers.filter((c) => c.step_gate).map((c) => c.environment),
+    ].filter((env) => env && !env.includes("$" + "{{")),
+  );
+  const inherited = [
+    `repos/${slug}/actions/variables`,
     `repos/${slug}/actions/organization-variables`,
   ];
-  gate.state = "absent";
+  const scopes = [...Array.from(environments, environmentScope), ...inherited];
+  delete gate.scope;
   const cache = (options.gateReads ??= new Map());
   gate.scopes = {};
-  for (const scope of scopes) {
-    const path = scope.endsWith("organization-variables")
-      ? scope
-      : `${scope}/variables`;
+  for (const path of scopes) {
     if (!cache.has(path)) {
       cache.set(
         path,
@@ -93,10 +98,21 @@ export async function checkGate(item, repository, options) {
     } catch {
       /* A denied listing cannot prove absence. */
     }
-    gate.scopes[scope] = state;
-    if (gate.state === "absent" && state !== "absent") {
-      gate.state = state;
-      gate.scope = scope;
+    gate.scopes[path] = state;
+  }
+  const effective = (env) => {
+    if (env && !environments.has(env)) {
+      return { state: "unknown" };
+    }
+    const scope = [environmentScope(env), ...inherited].find(
+      (key) => key && gate.scopes[key] !== "absent",
+    );
+    return scope ? { scope, state: gate.scopes[scope] } : { state: "absent" };
+  };
+  Object.assign(gate, effective(item.environment));
+  for (const consumer of consumers) {
+    if (consumer.step_gate) {
+      consumer.gate_state = effective(consumer.environment).state;
     }
   }
   gate.selected_method =
@@ -141,9 +157,20 @@ export function readiness(item) {
           (c) => c.environment !== (item.environment ?? null),
         )
           ? "partial"
-          : "enabled";
+          : item.trusted_publishing === true &&
+              item.expected_version_exists === true &&
+              item.authentication_evidence?.some(
+                (e) =>
+                  e.upload === "after-exchange" &&
+                  e.version === item.expected_version &&
+                  e.version,
+              )
+            ? "verified"
+            : "enabled";
       }
-      action = guidance(item);
+      if (state !== "mismatch") {
+        action = guidance(item);
+      }
     }
     return { workflow, state, action };
   };

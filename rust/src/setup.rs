@@ -522,7 +522,10 @@ impl<'a> Session<'a> {
                                 .map_or("", |p| p.workflow.as_str()),
                         )),
                     );
-                    if output.contains("npm trusted publisher verification failed for ") {
+                    if crate::bootstrap_recovery::first_publication_failure(
+                        output,
+                        &self.plan.package.name,
+                    ) {
                         self.values
                             .insert("first_publication".into(), "true".into());
                     }

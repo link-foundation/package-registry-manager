@@ -781,7 +781,7 @@ function browserSummary(command, values, browserOptions) {
 
 /** Keeps the plans of `packageName`, or every plan without one. */
 function filterPlans(plans, packageName) {
-  if (plans.length === 0) {
+  if (plans.length === 0 && !packageName) {
     throw new Error("no matching package manifests were found");
   }
   if (!packageName) {

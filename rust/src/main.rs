@@ -897,7 +897,7 @@ fn parse_registry(value: &str) -> Result<Registry, String> {
 
 /// Keep the plans of `package`, or every plan without one.
 fn filter_plans(plans: Vec<SetupPlan>, package: Option<&str>) -> Result<Vec<SetupPlan>> {
-    if plans.is_empty() {
+    if plans.is_empty() && package.is_none() {
         bail!("no matching package manifests were found");
     }
     let Some(package) = package else {

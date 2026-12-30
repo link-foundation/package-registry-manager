@@ -40,7 +40,7 @@ impl Session<'_> {
             {
                 bail!("Retry requires the exact bootstrap version and public integrity metadata.");
             }
-            if preflight.is_some() {
+            if preflight.is_some() || (first && name == &self.plan.package.name) {
                 if !self.values.contains_key("publisher_stored") {
                     bail!("Retry skipped because the new npm publisher was not verified.");
                 }
@@ -114,6 +114,12 @@ impl Session<'_> {
                 .iter()
                 .filter(|j| j["conclusion"] == "failure")
             {
+                if first
+                    && (!job["databaseId"].is_u64()
+                        || !crate::release_runs::failed_publishing_job(&serde_json::json!([job])))
+                {
+                    continue;
+                }
                 let output = self
                     .release_query(&[
                         "run",
@@ -126,7 +132,14 @@ impl Session<'_> {
                         "--log",
                     ])
                     .await?;
-                if crate::bootstrap_recovery::bootstrap_for(
+                if first {
+                    if crate::bootstrap_recovery::first_publication_failure(
+                        &output,
+                        &self.plan.package.name,
+                    ) {
+                        ids.push(job["databaseId"].clone());
+                    }
+                } else if crate::bootstrap_recovery::bootstrap_for(
                     &output,
                     Some((&self.plan.package.name, &publisher.workflow)),
                 )

@@ -24,7 +24,11 @@ export {
   developmentDirectories,
 } from "./pack-review.mjs";
 import { prepareGeneratedArtifact } from "./generated-artifact.mjs";
-import { bootstrapNames, recoverBootstrap } from "./bootstrap-recovery.mjs";
+import {
+  bootstrapNames,
+  firstPublicationFailure,
+  recoverBootstrap,
+} from "./bootstrap-recovery.mjs";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -460,8 +464,9 @@ export class SetupSession extends SetupChecks {
           console.error("warning: could not read the failed release log");
         } else if (bootstrapNames(output, this.plan).length) {
           this.bootstrapNames = bootstrapNames(output, this.plan);
-          this.firstPublication = output.includes(
-            "npm trusted publisher verification failed for ",
+          this.firstPublication = firstPublicationFailure(
+            output,
+            this.plan.package.name,
           );
           this.conditions.add("release-failed-publish");
           console.log(

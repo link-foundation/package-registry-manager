@@ -20,7 +20,8 @@ fn consumer(item: &Package, id: &str, job: &Value) -> Option<Value> {
                     s["env"]
                         .get("NPM_PACKAGE")
                         .unwrap_or(&job["env"]["NPM_PACKAGE"])
-                        == &item.name
+                        .as_str()
+                        == Some(item.name.as_str())
                         && (run.contains("verify-npm-trust.mjs")
                             || run.contains("release-preflight.mjs npm"))
                 }
@@ -112,7 +113,7 @@ pub(crate) fn guidance(
     } else {
         format!("Incompatible claims in {}. Do not enable a repository-wide gate or broaden trust. Align these jobs with the publisher on a permitted protected branch, keeping pull requests outside the protected environment. An environment-only step gate is a partial migration. ",jobs.join(", "))
     };
-    format!("{align}Verify registration of {} for {}. Run authentication-only verification without uploading. After claims match, verify {} is {} in the upload scope. Keep fallback credentials until a real OIDC release succeeds and all legacy references are removed.",file.unwrap_or("the caller workflow"),env.unwrap_or("no environment"),gate.variable,gate.value)
+    format!("{align}Register or confirm {} for {}. Run authentication-only verification without uploading. After claims match, set or verify {} is {} in the upload scope. Keep fallback credentials until a real OIDC release succeeds and all legacy references are removed.",file.unwrap_or("the caller workflow"),env.unwrap_or("no environment"),gate.variable,gate.value)
 }
 
 fn observation(item: &Package, c: &Value, release: &Value) -> Option<Value> {
@@ -153,7 +154,7 @@ fn observation(item: &Package, c: &Value, release: &Value) -> Option<Value> {
         "unconfirmed"
     };
     Some(
-        json!({"job":c["job"],"job_id":job["id"],"head_sha":release["run"]["head_sha"],"at":job["completedAt"].as_str().or(release["run"]["updated_at"].as_str()),"exchange":exchange,"upload":upload}),
+        json!({"job":c["job"],"job_id":job["id"],"version":release["version"],"head_sha":release["run"]["head_sha"],"at":login["completedAt"].as_str().or(job["completedAt"].as_str()).or(release["run"]["updated_at"].as_str()),"exchange":exchange,"upload":upload}),
     )
 }
 
@@ -187,13 +188,24 @@ pub fn annotate(item: &Package, row: &mut Value, release: &Value) {
                     if incompatible(item, item.workflow.as_deref(), item.environment.as_deref())
                         .is_empty()
                     {
-                        "enabled"
+                        if item.trusted_publishing == Some(true)
+                            && row["expected_version_exists"] == true
+                            && release["version"].is_string()
+                            && release["version"] == row["expected_version"]
+                            && evidence.iter().any(|e| e["upload"] == "after-exchange")
+                        {
+                            "verified"
+                        } else {
+                            "enabled"
+                        }
                     } else {
                         "partial"
                     }
                 );
         }
-        row["readiness"]["action"] = json!(guidance(item, None, None));
+        if row["readiness"]["state"] != "mismatch" {
+            row["readiness"]["action"] = json!(guidance(item, None, None));
+        }
     }
     if item.registry != Registry::Npm || row["readiness"]["state"] != "inaccessible" {
         return;

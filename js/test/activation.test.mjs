@@ -134,3 +134,84 @@ test("protected release uploads and unscoped authentication have different claim
   });
   assert.equal(e.upload, "token-fallback");
 });
+
+test("environment opt-in leaves unscoped checks on fallback and reads each scope once", async () => {
+  const calls = [];
+  const options = {
+    runIdentity: async (_, args) => {
+      calls.push(args[1]);
+      return JSON.stringify([
+        {
+          variables: args[1].includes("/environments/release/")
+            ? [{ name: "TRUST", value: "true" }]
+            : [],
+        },
+      ]);
+    },
+  };
+  for (const name of ["a", "b"]) {
+    const item = {
+      name,
+      environment: "release",
+      authentication_gate: { variable: "TRUST", value: "true" },
+      authentication_consumers: [
+        { step_gate: true, environment: null },
+        { step_gate: true, environment: "release" },
+      ],
+    };
+    await checkGate(
+      item,
+      { github_owner: "org", github_repository: "repo" },
+      options,
+    );
+    assert.deepEqual(
+      item.authentication_consumers.map((c) => c.gate_state),
+      ["absent", "enabled"],
+    );
+    assert.equal(item.authentication_gate.selected_method, "oidc");
+  }
+  assert.equal(calls.length, 3);
+});
+
+test("only a matching npm identity check after registration can contradict a fresh receipt", () => {
+  const item = {
+    ...pkg,
+    publisher_settings_verified: true,
+    publisher_settings_reason: "recently confirmed npm publisher",
+    publisher_receipt: { created: Date.parse("2026-01-01T00:00:00Z") },
+  };
+  consumers(item, [
+    {
+      name: item.workflow,
+      contents: `jobs:
+  check:
+    steps:
+      - name: Verify
+        env:
+          NPM_PACKAGE: '@org/server'
+        run: node .github/scripts/verify-npm-trust.mjs
+`,
+    },
+  ]);
+  for (const [conclusion, at, state] of [
+    ["success", "2026-01-02", "recently-confirmed"],
+    ["failure", "2026-01-02", "conflict"],
+    ["failure", "2025-12-31", "recently-confirmed"],
+  ]) {
+    item.authentication_evidence = observations(item, {
+      workflow: item.workflow,
+      jobs: [
+        {
+          name: "check",
+          completed_at: at,
+          steps: [{ name: "Verify", conclusion }],
+        },
+      ],
+    });
+    const result = readiness(item);
+    assert.equal(result.state, state);
+    if (conclusion === "success") {
+      assert.match(result.action, /succeeded/);
+    }
+  }
+});

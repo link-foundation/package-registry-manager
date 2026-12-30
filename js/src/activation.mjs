@@ -63,7 +63,10 @@ export function guidance(
   environment = item.environment,
   workflow = item.workflow,
 ) {
-  const gate = item.authentication_gate;
+  const gate = item.authentication_gate ?? {
+    variable: "the upload variable",
+    value: "enabled",
+  };
   const mismatch = (item.authentication_consumers ?? [])
     .filter(
       (c) =>
@@ -75,7 +78,7 @@ export function guidance(
   const align = mismatch.length
     ? `Incompatible claims in ${mismatch.join(", ")}. Do not enable a repository-wide gate or broaden trust. Align these jobs with the publisher on a permitted protected branch, keeping pull requests outside the protected environment. An environment-only step gate is a partial migration. `
     : "";
-  return `${align}Verify registration of ${workflow} for ${environment ?? "no environment"}. Run authentication-only verification without uploading. After claims match, verify ${gate.variable} is ${gate.value} in the upload scope. Keep fallback credentials until a real OIDC release succeeds and all legacy references are removed.`;
+  return `${align}Register or confirm ${workflow} for ${environment ?? "no environment"}. Run authentication-only verification without uploading. After claims match, set or verify ${gate.variable} is ${gate.value} in the upload scope. Keep fallback credentials until a real OIDC release succeeds and all legacy references are removed.`;
 }
 
 export function observations(item, release) {
@@ -106,8 +109,9 @@ export function observations(item, release) {
     evidence.push({
       job: c.job,
       job_id: job.id,
+      version: release.version ?? null,
       head_sha: release.run?.head_sha,
-      at: job.completed_at ?? release.run?.updated_at,
+      at: login.completed_at ?? job.completed_at ?? release.run?.updated_at,
       exchange: login.conclusion,
       upload: published
         ? login.conclusion === "success"
