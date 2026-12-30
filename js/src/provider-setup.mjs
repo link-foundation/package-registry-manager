@@ -1,4 +1,10 @@
-import { api, readPlan, reconcileTrust, trust } from "./jfrog.mjs";
+import {
+  discoverTenant,
+  api,
+  readPlan,
+  reconcileTrust,
+  trust,
+} from "./jfrog.mjs";
 import { inventory } from "./conan-integrations.mjs";
 import { capabilities, providers } from "./provider-accounts.mjs";
 import { onboard } from "./provider-browser.mjs";
@@ -79,6 +85,12 @@ async function compareCI(input, services, load) {
 
 export async function describe(input, services, load) {
   const { registries = [], packages, root } = input;
+  if (input.tenantOnly) {
+    return discoverTenant();
+  }
+  if (input.discoverTenant) {
+    input.tenant = await discoverTenant();
+  }
   const result = {};
   if (input.capabilities) {
     if (input.slug && packages.length) {
@@ -214,7 +226,8 @@ export async function providerSetup(input, services, load) {
   const audits = integrations.filter(
     (i) =>
       i.kind === "conan-audit" &&
-      (!auditProvider || i.provider === auditProvider.toUpperCase()),
+      (!auditProvider ||
+        i.provider === auditProvider.toUpperCase().replaceAll("-", "_")),
   );
   if (!execute) {
     return {

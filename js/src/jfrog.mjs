@@ -106,13 +106,20 @@ export function api(url, { token, actor, password, server } = {}) {
     const authorization = token
       ? `Bearer ${token}`
       : `Basic ${Buffer.from(`${actor}:${password}`).toString("base64")}`;
-    const response = await fetch(url + route, {
-      method,
-      redirect: "error",
-      signal: AbortSignal.timeout(15000),
-      headers: { authorization, "content-type": "application/json" },
-      body: body && JSON.stringify(body),
-    });
+    const send = () =>
+      fetch(url + route, {
+        method,
+        redirect: "error",
+        signal: AbortSignal.timeout(15000),
+        headers: { authorization, "content-type": "application/json" },
+        body: body && JSON.stringify(body),
+      });
+    let response = await send();
+    if (method === "GET" && [429, 502, 503, 504].includes(response.status)) {
+      await response.body?.cancel();
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      response = await send();
+    }
     if (response.status === 404 && method === "GET") {
       return null;
     }
@@ -124,7 +131,7 @@ export function api(url, { token, actor, password, server } = {}) {
 }
 
 const unknown = "write-permission-unknown";
-export async function permission(read, repository, actor, target) {
+export async function permission(read, repository, actor, target, binding) {
   if (!actor || !key(repository)) {
     return unknown;
   }
@@ -155,6 +162,26 @@ export async function permission(read, repository, actor, target) {
       user?.name === actor && Array.isArray(user.groups) ? user.groups : null;
     const { ref, revision, id: packageId, prev } = target;
     const base = `_/${ref}/_/${revision}`;
+    // A new revision has no storage metadata yet. Only accept the exact
+    // path-limited ACL for a group confirmed by the exchanged token.
+    if (
+      binding?.group &&
+      binding.plan.role === "deploy" &&
+      binding.plan.group === binding.group &&
+      binding.plan.remote === repository &&
+      binding.plan.package === ref.split("/")[0] &&
+      repo.projectKey === binding.plan.project
+    ) {
+      const acl = permissionTargets(binding.plan).find((r) =>
+        r.desired.repo.actions.groups[binding.group].includes("write"),
+      );
+      if (
+        acl?.desired.repo.repositories[0] === id &&
+        matches(await read(acl.route), acl.desired)
+      ) {
+        return "verified";
+      }
+    }
     const files = [
       "export/conanfile.py",
       "export/conanmanifest.txt",
@@ -251,6 +278,7 @@ export function trust(plan) {
     !/^[\w.-]+\.ya?ml$/.test(workflow) ||
     !["read", "deploy", "audit"].includes(role) ||
     (environment && !key(environment)) ||
+    !group.startsWith(`${project}-`) ||
     !group.endsWith(`-${role}`)
   ) {
     throw new Error("unsafe-binding");
@@ -279,11 +307,68 @@ export function trust(plan) {
       claims,
       token_spec: {
         scope: `applied-permissions/groups:"${group}"`,
-        audience: "jfrt@*",
+        audience: role === "audit" ? "jfxr@*" : "jfrt@*",
         expires_in: 900,
       },
     },
   };
+}
+
+function permissionTargets(plan) {
+  const {
+    remote,
+    repositories = [],
+    role,
+    group,
+    package: name,
+    project,
+    mapping,
+  } = plan;
+  if (!repositories.length) {
+    return [];
+  }
+  if (plan.registry !== "conan" || role === "audit") {
+    throw new Error("invalid-repository-role");
+  }
+  const endpoint = repositories.find((r) => r.key === remote);
+  if (!endpoint) {
+    throw new Error("unknown-endpoint");
+  }
+  const virtual = endpoint.rclass === "virtual";
+  const grants = [];
+  const add = (suffix, ids, pattern, rights) => {
+    const target = `prm-${project}-${mapping}-${suffix}`;
+    if (!key(target)) {
+      throw new Error("invalid-permission");
+    }
+    const route = `/artifactory/api/v2/security/permissions/${target}`;
+    grants.push({
+      route,
+      post: route,
+      desired: {
+        name: target,
+        repo: {
+          repositories: ids,
+          "include-patterns": [pattern],
+          "exclude-patterns": [],
+          actions: { groups: { [group]: rights } },
+        },
+      },
+    });
+  };
+  add("read", virtual ? endpoint.repositories : [remote], "**", ["read"]);
+  if (role === "deploy") {
+    if (!key(name) || (!virtual && endpoint.rclass !== "local")) {
+      throw new Error("invalid-deployment-scope");
+    }
+    add(
+      "deploy",
+      [virtual ? endpoint.defaultDeploymentRepo : remote],
+      `_/${name}/*/_/**`,
+      ["read", "write"],
+    );
+  }
+  return grants;
 }
 
 function resources(plan) {
@@ -334,6 +419,7 @@ function resources(plan) {
     ids.add(id);
     result.push({ route: `/artifactory/api/repositories/${id}`, desired });
   }
+  result.push(...permissionTargets(plan));
   result.push({
     route: `${base}/${provider.name}`,
     post: base,
@@ -349,6 +435,9 @@ function resources(plan) {
 }
 
 function matches(actual, desired) {
+  if (desired.repo && (actual?.build || actual?.releaseBundle)) {
+    return false;
+  }
   return Object.entries(desired).every(([k, v]) =>
     isDeepStrictEqual(actual?.[k], v),
   );
@@ -443,6 +532,8 @@ export async function workflowPlan(plan, source, yaml, read) {
       exchange.provider !== plan.provider ||
       exchange.audience !== plan.audience ||
       exchange.tenant !== plan.url ||
+      job.steps[exchange.step]?.uses !==
+        "jfrog/setup-jfrog-cli@5a4fbe1e30dbb570cc62d2513421c4b9bc3c9959" ||
       !exchange.id)
   ) {
     throw new Error("exchange-drift");
@@ -493,10 +584,51 @@ export async function workflowPlan(plan, source, yaml, read) {
     env.JF_ACCESS_TOKEN = output("oidc-token");
     env.JF_URL = plan.url;
   }
+  if (plan.registry === "conan") {
+    const cleanup = "prm_conan_cleanup";
+    const home = `\${{ runner.temp }}/prm-conan-\${{ github.run_id }}-\${{ github.run_attempt }}-${plan.job}`;
+    if (env.CONAN_HOME && env.CONAN_HOME !== home) {
+      throw new Error("review-conan-home");
+    }
+    if (
+      !job.steps[at].run ||
+      ![undefined, "bash", "sh"].includes(job.steps[at].shell)
+    ) {
+      throw new Error("review-runtime-shell");
+    }
+    const init =
+      plan.role === "audit"
+        ? `printf '\\n' | conan audit provider add ${plan.auditProvider} --type=private --url=${plan.url}`
+        : 'conan remote disable "*"';
+    if (!job.steps[at].run.startsWith(`${init}\n`)) {
+      doc.setIn(
+        [...prefix, "steps", at, "run"],
+        `${init}\n${job.steps[at].run}`,
+      );
+      doc.setIn([...prefix, "steps", at, "shell"], "bash");
+    }
+    env.CONAN_HOME = home;
+    const batch = doc.getIn([...prefix, "steps"]).items;
+    const remove = {
+      id: cleanup,
+      name: "Remove temporary Conan state",
+      if: "always()",
+      shell: "bash",
+      env: { CONAN_HOME: home },
+      run: 'rm -rf -- "$CONAN_HOME"',
+    };
+    if (job.steps.some((s) => s.id === cleanup)) {
+      if (!isDeepStrictEqual(job.steps[at + 1], remove)) {
+        throw new Error("review-cleanup");
+      }
+    } else {
+      batch.splice(at + 1, 0, doc.createNode(remove));
+    }
+  }
   doc.setIn([...prefix, "permissions"], { ...access, "id-token": "write" });
   doc.setIn([...prefix, "steps", at, "env"], env);
   if (!exchange) {
-    if (!/^[a-f0-9]{40}$/.test(plan.action)) {
+    if (plan.action !== "5a4fbe1e30dbb570cc62d2513421c4b9bc3c9959") {
       throw new Error("pin-action");
     }
     doc.getIn([...prefix, "steps"]).items.splice(
@@ -620,5 +752,112 @@ export async function reconcileTrust(input, github, yaml, plan, request) {
     ok: true,
     status: "configured",
     trusted_run: "unverified",
+  };
+}
+
+// An account scan shares this redacted snapshot. Workflow URLs are never
+// used to select an API host or to authorize a discovery request.
+export async function discoverTenant(
+  url = tenant(process.env.JF_URL),
+  token = process.env.PRM_JFROG_READ_TOKEN,
+  request,
+) {
+  if (!url || !token) {
+    return null;
+  }
+  const read = request ?? api(url, { token });
+  const list = async (route) => {
+    const rows = await read(route).catch(() => null);
+    return Array.isArray(rows) ? rows : null;
+  };
+  const base = "/access/api/v1/oidc";
+  const repos = await list("/artifactory/api/repositories");
+  const providers = await list(base);
+  const snapshot = {
+    url,
+    repositories:
+      repos
+        ?.filter((r) => key(r.key))
+        .map((r) => ({
+          key: r.key,
+          project: key(r.projectKey) ? r.projectKey : undefined,
+          type: key(r.type) ? r.type : undefined,
+        })) ?? null,
+    providers: providers ? [] : null,
+  };
+  for (const p of providers?.slice(0, 64) ?? []) {
+    if (!key(p.name) || p.provider_type !== "GitHub") {
+      continue;
+    }
+    const mappings = await list(`${base}/${p.name}/identity_mappings`);
+    snapshot.providers.push({
+      provider: p.name,
+      audience: key(p.audience) ? p.audience : undefined,
+      project: key(p.project_key) ? p.project_key : undefined,
+      mappings:
+        mappings
+          ?.filter((m) => key(m.name))
+          .map((m) => ({
+            name: m.name,
+            repository: /^[\w.-]+\/[\w.-]+$/.test(m.claims?.repository)
+              ? m.claims.repository
+              : undefined,
+            workflow:
+              /^[\w.-]+\/[\w.-]+\/\.github\/workflows\/[\w.-]+@refs\/heads\/[\w./-]+$/.test(
+                m.claims?.workflow_ref,
+              )
+                ? m.claims.workflow_ref
+                : undefined,
+          })) ?? null,
+    });
+  }
+  return snapshot;
+}
+
+export function relatedSettings(snapshot, jobs, slug) {
+  if (!snapshot || !slug) {
+    return;
+  }
+  const providers = [],
+    repos = new Set();
+  for (const job of jobs) {
+    for (const upload of job.uploads) {
+      const endpoint = artifactory(upload.url);
+      if (endpoint?.url === snapshot.url) {
+        repos.add(endpoint.repository);
+      }
+    }
+    for (const ex of job.exchanges) {
+      if (ex.tenant !== snapshot.url) {
+        continue;
+      }
+      const setting = snapshot.providers?.find(
+        (p) => p.provider === ex.provider,
+      );
+      providers.push({
+        job: job.job,
+        workflow: job.workflow,
+        provider: ex.provider,
+        audience: setting?.audience,
+        project: setting?.project,
+        mappings:
+          setting?.mappings?.filter(
+            (m) =>
+              m.repository === slug &&
+              m.workflow?.startsWith(
+                `${slug}/.github/workflows/${job.workflow}@`,
+              ),
+          ) ?? null,
+      });
+    }
+  }
+  if (!providers.length && !repos.size) {
+    return;
+  }
+  return {
+    url: snapshot.url,
+    providers,
+    repositories:
+      snapshot.repositories?.filter((r) => repos.has(r.key)) ?? null,
   };
 }

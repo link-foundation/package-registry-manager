@@ -53,3 +53,50 @@ test(
     }
   },
 );
+
+test(
+  "Conan 2 registers only the private URL and removes the isolated home even on failure",
+  {
+    skip: process.env.PRM_CONAN_LOCAL !== "1",
+  },
+  async () => {
+    const { isolated, privateProvider, invoke } =
+      await import("../src/conan-runtime.mjs");
+    const { access, readFile } = await import("node:fs/promises");
+    let home;
+    await assert.rejects(
+      isolated(async (cwd) => {
+        home = cwd;
+        const options = { cwd, env: { CONAN_HOME: cwd } };
+        await privateProvider(cwd, "corp", "https://example.invalid");
+        const data = JSON.parse(
+          await readFile(`${cwd}/audit_providers.json`, "utf8"),
+        );
+        assert.equal(data.corp.token, undefined);
+        await invoke("conan", ["remote", "disable", "*"], options);
+        await invoke(
+          "conan",
+          [
+            "remote",
+            "add",
+            "packages",
+            "https://example.invalid/artifactory/api/conan/packages",
+            "--index",
+            "0",
+          ],
+          options,
+        );
+        const rows = JSON.parse(
+          await invoke("conan", ["remote", "list", "-f", "json"], options),
+        );
+        assert.deepEqual(
+          rows.filter((r) => r.enabled).map((r) => r.name),
+          ["packages"],
+        );
+        throw new Error("deliberately interrupted");
+      }),
+      /deliberately interrupted/,
+    );
+    await assert.rejects(access(home), { code: "ENOENT" });
+  },
+);

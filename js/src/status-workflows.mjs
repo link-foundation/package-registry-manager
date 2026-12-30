@@ -111,6 +111,7 @@ export async function workflowReport(inspection, options) {
   }
   if (
     options.capabilities ||
+    inspection.integrations?.some((i) => i.kind === "jfrog") ||
     options.registries?.includes("conan") ||
     options.ciHealth ||
     options.registries?.length === 0
@@ -120,7 +121,8 @@ export async function workflowReport(inspection, options) {
       await providerOperation(
         {
           operation: "describe",
-          slug: !options.offline && options.capabilities ? slug : null,
+          slug: !options.offline ? slug : null,
+          discoverTenant: !options.offline,
           root: inspection.repository.root,
           registries: options.registries,
           capabilities: options.capabilities,

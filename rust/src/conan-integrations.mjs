@@ -1,4 +1,5 @@
 import { references, coverage, scannerCoverage } from "./conan-coverage.mjs";
+import { relatedSettings } from "./jfrog.mjs";
 import { successfulStep } from "./jfrog-runtime.mjs";
 import path from "node:path";
 import { readdir } from "node:fs/promises";
@@ -167,13 +168,23 @@ export async function inventory(root, items = [], input = {}) {
             ],
     });
   }
+  let scans = input.scans;
+  if (!scans && rows.some((r) => r.scanners.length)) {
+    try {
+      scans = JSON.parse(
+        (await read(".package-registry-manager-scans.json")) ?? "null",
+      );
+    } catch {
+      /* An invalid report supplies no evidence. */
+    }
+  }
   for (const row of rows) {
     for (const scanner of row.scanners) {
       result.push({
         kind: "independent-scanner",
         coverage: scannerCoverage(
           expected,
-          input.scans?.[row.workflow]?.[row.job]?.[scanner],
+          scans?.[row.workflow]?.[row.job]?.[scanner],
         ),
         scanner,
         workflow: row.workflow,
@@ -184,7 +195,12 @@ export async function inventory(root, items = [], input = {}) {
   }
   const exchanges = rows.filter((r) => r.exchanges.length);
   if (exchanges.length) {
-    result.push({ kind: "jfrog", jobs: exchanges, status: "unverified" });
+    result.push({
+      kind: "jfrog",
+      jobs: exchanges,
+      actual: relatedSettings(input.tenant, exchanges, input.slug),
+      status: "unverified",
+    });
   }
   return result;
 }

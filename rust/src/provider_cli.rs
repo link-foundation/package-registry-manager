@@ -64,7 +64,10 @@ pub fn validate(args: &Args) -> Result<()> {
     {
         if !p.selected() && (p.register || p.account.is_some() || p.github_account.is_some())
             || p.audit_provider.as_ref().is_some_and(|name| {
-                name.is_empty() || !name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+                name.is_empty()
+                    || !name
+                        .bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
             })
         {
             bail!("Missing or invalid provider operation");

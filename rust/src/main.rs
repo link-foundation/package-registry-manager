@@ -516,7 +516,11 @@ async fn run_cli() -> Result<()> {
             .iter()
             .any(|p| p.registry == Registry::Conan)
     {
-        package_registry_manager::provider_driver::discover(&mut inspection)
+        let tenant = package_registry_manager::provider_driver::tenant(
+            args.offline || !matches!(args.command, Commands::Inspect),
+        )
+        .await;
+        package_registry_manager::provider_driver::discover(&mut inspection, &tenant)
             .await
             .unwrap_or_default()
     } else {
@@ -606,10 +610,11 @@ async fn run_cli() -> Result<()> {
                     .any(|p| p.registry == Registry::Conan && p.publishable)
                 && integrations.is_array()
             {
-                return write_stdout(&format!(
+                write_stdout(&format!(
                     "{}\n",
                     serde_json::json!({"registry":"conan","packages":inspection.packages.iter().filter(|p|p.registry==Registry::Conan).count(),"integrations":integrations,"ok":true})
-                ));
+                ))?;
+                return Ok(());
             }
             let options = PlanOptions {
                 container: {

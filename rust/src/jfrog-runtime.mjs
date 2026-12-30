@@ -83,7 +83,15 @@ export async function exchange(plan, env = process.env, send = fetch) {
   ) {
     throw new Error("invalid-exchange");
   }
-  return { actor: access.sub.split("/").at(-1), token: result.access_token };
+  const scope = trust(plan).mapping.token_spec.scope;
+  if (access.scp && access.scp !== scope) {
+    throw new Error("scope-mismatch");
+  }
+  return {
+    actor: access.sub.split("/").at(-1),
+    token: result.access_token,
+    group: access.scp === scope ? plan.group : undefined,
+  };
 }
 
 export function uploadIdentity(row, remote, variables = {}) {

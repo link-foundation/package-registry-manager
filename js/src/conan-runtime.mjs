@@ -132,23 +132,33 @@ export async function lockedReferences(root, locks = []) {
   return [...new Set([...runtime, ...build])].sort();
 }
 
+// Conan prompts even with an environment override. A blank response
+// registers only the endpoint and never writes the exchanged token.
+export async function privateProvider(cwd, name, url) {
+  const options = { cwd, env: { CONAN_HOME: cwd } };
+  await invoke(
+    "conan",
+    ["audit", "provider", "add", name, "--type=private", `--url=${url}`],
+    { ...options, input: "\n" },
+  );
+  const rows = JSON.parse(
+    await invoke("conan", ["audit", "provider", "list", "-f", "json"], options),
+  );
+  if (
+    !rows.some(
+      (row) => row.name === name && row.type === "private" && row.url === url,
+    )
+  ) {
+    throw new Error("private-provider-unavailable");
+  }
+}
+
 async function probe(integration, value, refs, io) {
   return isolated(async (cwd) => {
     const env = { [integration.secret]: value };
     if (integration.privateURL) {
       env.CONAN_HOME = cwd;
-      await invoke(
-        "conan",
-        [
-          "audit",
-          "provider",
-          "add",
-          integration.selected,
-          "--type=private",
-          `--url=${integration.privateURL}`,
-        ],
-        { cwd, env: { CONAN_HOME: cwd } },
-      );
+      await privateProvider(cwd, integration.selected, integration.privateURL);
     }
     if (integration.provider === "CONANCENTER") {
       env.CONAN_HOME = cwd;
@@ -179,7 +189,14 @@ async function probe(integration, value, refs, io) {
         ],
         { cwd, env },
       );
-      const status = auditResult(JSON.parse(result), refs);
+      const doc = JSON.parse(result);
+      if (
+        integration.privateURL &&
+        doc.provider_url !== integration.privateURL
+      ) {
+        return "provider-mismatch";
+      }
+      const status = auditResult(doc, refs);
       if (refs.length && ["findings", "clean"].includes(status)) {
         io.scan = {
           status,
@@ -410,6 +427,7 @@ async function verifyRuntime(input, integration, github, load) {
     !ex.permission ||
     evidence.sha !== evidence.tip ||
     process.env.GITHUB_SHA !== evidence.tip ||
+    String(evidence.run) !== process.env.GITHUB_RUN_ID ||
     evidence.key !== plan.job
   ) {
     return { ...result("trusted-exchange-required"), evidence };

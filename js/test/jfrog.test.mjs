@@ -34,7 +34,7 @@ const plan = {
   provider: "team-gh",
   audience: "example",
   mapping: "release",
-  action: "b".repeat(40),
+  action: "5a4fbe1e30dbb570cc62d2513421c4b9bc3c9959",
   registry: "conan",
   remote: "packages",
   reviewedSha: "d".repeat(40),
@@ -131,7 +131,7 @@ test("read-only preview, explicit local/remote/virtual provisioning, repeat, dri
       defaultDeploymentRepo: "local",
     },
   ];
-  const desired = { ...plan, repositories };
+  const desired = { ...plan, package: "lib", repositories };
   const state = new Map();
   let writes = 0;
   const request = async (route, method = "GET", value) => {
@@ -139,7 +139,10 @@ test("read-only preview, explicit local/remote/virtual provisioning, repeat, dri
       return state.get(route) ?? null;
     }
     writes++;
-    state.set(method === "POST" ? `${route}/${value.name}` : route, value);
+    state.set(
+      method === "POST" && !value.repo ? `${route}/${value.name}` : route,
+      value,
+    );
   };
   assert.ok(
     (await syncResources(desired, request)).every((r) => r.state === "missing"),
@@ -155,14 +158,28 @@ test("read-only preview, explicit local/remote/virtual provisioning, repeat, dri
       (r) => r.state === "aligned",
     ),
   );
-  assert.equal(writes, 5);
+  assert.equal(writes, 7);
+  const deploy = state.get(
+    "/artifactory/api/v2/security/permissions/prm-team-release-deploy",
+  );
+  assert.deepEqual(deploy.repo.repositories, ["local"]);
+  assert.deepEqual(deploy.repo["include-patterns"], ["_/lib/*/_/**"]);
+  const verify = () =>
+    permission(request, "packages", "runner", target, {
+      plan: desired,
+      group: desired.group,
+    });
+  assert.equal(await verify(), "verified");
+  deploy.repo["exclude-patterns"].push("**");
+  assert.equal(await verify(), "write-permission-unknown");
+  deploy.repo["exclude-patterns"] = [];
   const mapping = [...state.values()].at(-1);
   mapping.claims.ref = "*";
   assert.equal(
     (await syncResources(desired, request, true)).at(-1).state,
     "drift",
   );
-  assert.equal(writes, 5);
+  assert.equal(writes, 7);
   assert.equal(
     (await syncResources(plan, async () => null, true))[0].state,
     "unverified",
@@ -457,4 +474,58 @@ test("interrupted multi-profile upload resumes missing binaries and refuses a co
   assert.equal(count, 3);
   uploaded[id].revisions = { other: {} };
   assert.equal((await run()).reason, "binary-conflict");
+});
+
+test("one tenant snapshot serves different repositories without cross-repository disclosure", async () => {
+  const { discoverTenant, relatedSettings } = await import("../src/jfrog.mjs");
+  let reads = 0;
+  const snapshot = await discoverTenant(url, "fixture", async (route) => {
+    reads++;
+    if (route.endsWith("/repositories")) {
+      return [{ key: "packages", type: "VIRTUAL", projectKey: "team" }];
+    }
+    if (route.endsWith("/oidc")) {
+      return [{ ...trust(plan).provider, project_key: "team" }];
+    }
+    return [trust(plan).mapping];
+  });
+  const doc = yaml.parse(
+    (await workflowPlan(plan, workflow, yaml, read)).source,
+  );
+  const jobs = await traceJobs(doc, plan.workflow, read);
+  const report = relatedSettings(snapshot, jobs, plan.repository);
+  assert.equal(report.providers[0].mappings[0].name, plan.mapping);
+  assert.equal(report.repositories[0].project, plan.project);
+  assert.deepEqual(
+    relatedSettings(snapshot, jobs, "another/repo").providers[0].mappings,
+    [],
+  );
+  assert.equal(reads, 3);
+});
+
+test("read-only plans, excessive grants and unreviewed actions cannot become deploy trust", async () => {
+  await assert.rejects(
+    workflowPlan({ ...plan, action: "a".repeat(40) }, workflow, yaml, read),
+    /pin-action/,
+  );
+  const readPlan = {
+    ...plan,
+    role: "read",
+    group: "team-read",
+    repositories: [{ key: "packages", rclass: "local" }],
+  };
+  const rows = await syncResources(readPlan, async () => null);
+  assert.deepEqual(
+    rows.find((r) => r.desired.repo).desired.repo.actions.groups["team-read"],
+    ["read"],
+  );
+  assert.throws(
+    () => trust({ ...plan, group: "other-deploy" }),
+    /unsafe-binding/,
+  );
+  const edit = await workflowPlan(plan, workflow, yaml, read);
+  const steps = yaml.parse(edit.source).jobs.release.steps;
+  assert.match(steps[1].env.CONAN_HOME, /runner.temp/);
+  assert.equal(steps[2].if, "always()");
+  assert.equal(steps[2].env.CONAN_HOME, steps[1].env.CONAN_HOME);
 });

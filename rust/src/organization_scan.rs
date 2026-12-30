@@ -54,6 +54,7 @@ pub fn scan_matches() -> Vec<String> {
             ".github/actions/**/action.yml",
             ".github/actions/**/action.yaml",
             ".package-registry-manager.json",
+            ".package-registry-manager-scans.json",
         ]
         .map(str::to_owned),
     );
@@ -311,6 +312,7 @@ pub async fn scan_repositories_with_checkpoints(
         bail!("invalid account name");
     }
     let workspace = tempfile::tempdir()?;
+    let tenant = crate::provider_driver::tenant(offline).await;
     let scope = if org.is_some() { "--org" } else { "--user" };
     let args = [
         "repo",
@@ -497,7 +499,7 @@ pub async fn scan_repositories_with_checkpoints(
                 .join("; ")
         });
         let integrations = if let Some(row) = &mut inspection {
-            crate::provider_driver::discover(row)
+            crate::provider_driver::discover(row, &tenant)
                 .await
                 .unwrap_or(Value::Null)
         } else {

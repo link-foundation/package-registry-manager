@@ -411,6 +411,7 @@ async function runRemote(input, github, load, runtime) {
         endpoint.repository,
         actor,
         target,
+        runtime,
       );
     },
     async buildInfo(remote, info, results) {

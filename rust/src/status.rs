@@ -550,11 +550,12 @@ impl Options {
         summarize(&mut report, &packages, false);
         if self.capabilities
             || self.registry.contains(&Registry::Conan)
+            || std::env::var_os("JF_URL").is_some()
             || self.ci_health
             || self.registry.is_empty()
         {
             let online = self.capabilities && !args.offline && slug.is_some();
-            let input = json!({"operation":"describe","slug":slug.as_ref().filter(|_| online),"root":std::path::absolute(&inspection.repository.root)?,"registries":self.registry,"packages":packages,"capabilities":self.capabilities});
+            let input = json!({"operation":"describe","slug":slug.as_ref().filter(|_| !args.offline),"discoverTenant":!args.offline,"root":std::path::absolute(&inspection.repository.root)?,"registries":self.registry,"packages":packages,"capabilities":self.capabilities});
             let result = package_registry_manager::provider_driver::run(input, online).await;
             if self.capabilities || self.registry.contains(&Registry::Conan) || result.is_ok() {
                 for (key, value) in result?.as_object().into_iter().flatten() {

@@ -75,8 +75,21 @@ pub async fn run(mut input: Value, online: bool) -> Result<Value> {
     Ok(serde_json::from_slice(&output.stdout)?)
 }
 
+/// Share one operator-authorized, read-only tenant snapshot per scan.
+pub async fn tenant(offline: bool) -> Value {
+    if offline
+        || std::env::var_os("JF_URL").is_none()
+        || std::env::var_os("PRM_JFROG_READ_TOKEN").is_none()
+    {
+        return Value::Null;
+    }
+    run(json!({"operation":"describe","tenantOnly":true}), false)
+        .await
+        .unwrap_or_default()
+}
+
 /// Read static workflow evidence for CLI and organization reports.
-pub async fn discover(inspection: &mut crate::Inspection) -> Result<Value> {
+pub async fn discover(inspection: &mut crate::Inspection, tenant: &Value) -> Result<Value> {
     let root = std::path::absolute(&inspection.repository.root)?;
     if !root.join(".github/workflows").is_dir()
         && !inspection
@@ -88,7 +101,7 @@ pub async fn discover(inspection: &mut crate::Inspection) -> Result<Value> {
         return Ok(Value::Null);
     }
     let mut report = Box::pin(run(
-        json!({"operation":"describe","root":root,"packages":inspection.packages}),
+        json!({"operation":"describe","root":root,"packages":inspection.packages,"slug":crate::repository_identity::repository_slug(&inspection.repository),"tenant":tenant}),
         false,
     ))
     .await?;

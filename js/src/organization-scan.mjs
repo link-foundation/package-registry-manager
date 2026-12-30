@@ -4,6 +4,7 @@ import { markIdentityConflicts } from "./identity-conflicts.mjs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { discoverTenant } from "./jfrog.mjs";
 import { inspectRepository } from "./discovery.mjs";
 import { githubServices } from "./github.mjs";
 import { probeRegistryState } from "./registry-state.mjs";
@@ -56,6 +57,7 @@ export const SCAN_MATCHES = [
   ".github/actions/**/action.yml",
   ".github/actions/**/action.yaml",
   ".package-registry-manager.json",
+  ".package-registry-manager-scans.json",
 ];
 
 export function packageFindings(inspection) {
@@ -162,6 +164,7 @@ export async function withAccountScan(options, callback) {
   const github = options.github ?? githubServices(options);
   const directory = await mkdtemp(path.join(os.tmpdir(), "prm-account-"));
   try {
+    const tenant = options.offline ? null : await discoverTenant();
     const listed = await github.repos.list({
       org: options.org,
       user: options.user,
@@ -327,6 +330,7 @@ export async function withAccountScan(options, callback) {
         }
         await writeSnapshot(root, slug, files);
         const discovered = await inspectRepository(root, {
+          tenant,
           includeSkipped: options.verbose,
           onError,
         });

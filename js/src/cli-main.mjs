@@ -277,7 +277,7 @@ async function runCommand(values, command, browserOptions, probeOptions) {
     ((values["replace-audit"] || values["recover-audit"]) &&
       !values["audit-provider"]) ||
     (values["audit-provider"] !== undefined &&
-      !/^[a-z0-9_]+$/i.test(values["audit-provider"])) ||
+      !/^[a-z0-9_-]+$/i.test(values["audit-provider"])) ||
     (!values["publish-conan"] &&
       (values["configure-conan"] ||
         values["conan-remote"] ||
@@ -450,7 +450,10 @@ async function runCommand(values, command, browserOptions, probeOptions) {
     ? await inspectReference(repository, values.ref, {
         includeSkipped: values.verbose,
       })
-    : await inspectRepository(repository, { includeSkipped: values.verbose });
+    : await inspectRepository(repository, {
+        includeSkipped: values.verbose,
+        discoverTenant: !values.offline && command === "inspect",
+      });
   if (
     special ||
     (["setup", "plan"].includes(command) &&
