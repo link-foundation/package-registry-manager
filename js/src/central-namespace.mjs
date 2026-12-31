@@ -1,3 +1,4 @@
+import { readCentralPage } from "./central-read.mjs";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { activateSignInStrategy } from "./sign-in-strategy.mjs";
@@ -7,7 +8,7 @@ import { repositorySlug } from "./repository-identity.mjs";
 
 /** Namespace ownership comes from the authenticated Portal, never public search. */
 export async function verifyNamespace(session, step) {
-  const namespace = step.namespace;
+  const namespace = step.group_id ?? step.namespace;
   if (!namespace) {
     return {
       status: "manual-prerequisite",
@@ -42,9 +43,29 @@ export async function verifyNamespace(session, step) {
   );
   const expected = {
     namespace,
+    groups: session.options.centralPlans
+      ?.filter(
+        (p) =>
+          repositorySlug(p.repository) ===
+          repositorySlug(session.plan.repository),
+      )
+      .map((p) => p.package.name.split(":")[0]),
     account: config.central?.account,
     organization: config.central?.organization,
   };
+  const cache = session.options.centralNamespaces;
+  const cacheKey = (group) =>
+    JSON.stringify([
+      session.options.repository,
+      repositorySlug(session.plan.repository),
+      expected.account,
+      expected.organization,
+      group,
+    ]);
+  const cached = cache?.get(cacheKey(namespace));
+  if (cached) {
+    return { ...cached };
+  }
   const page = await session.automatedPage(
     { ...session.options.browserOptions, importScope: "domains" },
     true,
@@ -53,11 +74,13 @@ export async function verifyNamespace(session, step) {
   );
   await page.goto("https://central.sonatype.com/publishing/namespaces");
   const inspect = async (action = "read") =>
-    page.evaluate(
-      `(${centralPage})(${JSON.stringify(expected)},${JSON.stringify(action)})`,
-    );
+    action === "read"
+      ? readCentralPage(page, expected)
+      : page.evaluate(
+          `(${centralPage})(${JSON.stringify(expected)},${JSON.stringify(action)})`,
+        );
   let state = await inspect().catch(() => ({ status: "transport-unknown" }));
-  if (["auth-required", "transport-unknown"].includes(state.status)) {
+  if (state.status === "auth-required") {
     const strategy = {};
     const deadline = Date.now() + (session.options.waitTimeoutMs ?? 600000);
     let checked = false;
@@ -120,7 +143,7 @@ export async function verifyNamespace(session, step) {
   const cleanup = async (proof) => {
     if (
       !proof ||
-      proof.namespace !== namespace ||
+      proof.namespace !== state.namespace ||
       proof.account !== state.account
     ) {
       return;
@@ -167,10 +190,21 @@ export async function verifyNamespace(session, step) {
     }
   };
   if (state.status === "verified") {
+    for (const access of state.verified_access ?? []) {
+      cache?.set(cacheKey(access.group_id), {
+        ...access,
+        account: state.account,
+        status: "verified",
+        state: "VERIFIED",
+        verified_groups: state.verified_groups,
+        source: state.source,
+      });
+    }
+    delete state.verified_access;
     await cleanup(pending);
     return state;
   }
-  if (!["missing", "unverified"].includes(state.status)) {
+  if (state.suspended || !["missing", "unverified"].includes(state.status)) {
     return state;
   }
   expected.account = state.account;
@@ -289,7 +323,6 @@ export async function verifyNamespace(session, step) {
     await new Promise((resolve) =>
       setTimeout(resolve, session.options.pollIntervalMs ?? 1000),
     );
-    await page.goto("https://central.sonatype.com/publishing/namespaces");
     state = await inspect();
   }
   if (state.status === "verified") {

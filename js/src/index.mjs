@@ -6,3 +6,4 @@ export { scanRepositories } from "./organization-scan.mjs";
 export { cycleCredential, secretName } from "./ci-credential-cycle.mjs";
 export { ensureProfileIgnored } from "./profile.mjs";
 export { defaultBrowserProfile, executePlan, executePlans } from "./setup.mjs";
+export { readCentralPage } from "./central-read.mjs";

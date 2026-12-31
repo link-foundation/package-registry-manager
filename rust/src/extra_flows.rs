@@ -30,9 +30,7 @@ fn describe(entries: &[Value]) -> String {
         .join(" + ")
 }
 
-/// Central publishing needs a provider-specific pair plus signing material; no
-/// OIDC is claimed. Missing secrets are requested, present ones are kept, and
-/// nothing is rotated or revoked.
+/// Central uses a matched token pair and separate signing material.
 #[must_use]
 pub fn maven_credential_steps(package: &Package) -> Vec<SetupStep> {
     let requirements = requirements(package, Registry::MavenCentral);
@@ -44,7 +42,7 @@ pub fn maven_credential_steps(package: &Package) -> Vec<SetupStep> {
             &format!("Ensure the Central user-token pair {}", describe(&pair)),
             StepKind::Api,
             format!(
-                "{} Generate a Central Portal user token (username + password pair) only when {} is missing, hold the values in memory, and store them as encrypted GitHub secrets through gh-manager. Existing secrets are kept; nothing is rotated or revoked.",
+                "{} Keep the Central Portal username + password pair {} unless incomplete or explicitly authorized for replacement after a verified upload failure. Store both fields as encrypted GitHub secrets through gh-manager. Pair recovery preserves the signing key.",
                 requirements["oidc_note"].as_str().unwrap_or_default(),
                 describe(&pair)
             ),
@@ -142,15 +140,17 @@ pub fn token_flow(package: &Package) -> Vec<SetupStep> {
         let mut step = SetupStep::new(
             "verify-namespace",
             &format!(
-                "Verify the Central namespace{}",
+                "Verify Central access for group ID{}",
                 group.map_or(String::new(), |group| format!(" {group}"))
             ),
             StepKind::Browser,
-            "Sign in to the Central Portal and verify the namespace used by the package coordinates. Publishing stays blocked until the namespace reads back as verified.",
+            "Sign in to the Central Portal and check the exact namespace or an authorized parent for this group ID. Publishing stays blocked until the namespace reads back as verified.",
         )
         .url("https://central.sonatype.com/publishing/namespaces");
         if let Some(group) = group {
-            step = step.detail("namespace", json!(group));
+            step = step
+                .detail("namespace", json!(group))
+                .detail("group_id", json!(group));
         }
         steps.push(step.detail("state", json!("manual-prerequisite")));
         steps.extend(maven_credential_steps(package));

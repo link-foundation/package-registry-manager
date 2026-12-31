@@ -134,6 +134,8 @@ struct Session<'a> {
     browser_detected: bool,
     /// Structured results of the generated Central/Packagist/SwiftPM steps.
     step_results: Vec<Value>,
+    central_packages: Value,
+    central_namespaces: BTreeMap<String, Value>,
     central_pairs: std::collections::BTreeMap<(String, Vec<String>), Value>,
     packagist_results: Vec<Value>,
     /// Generated-step results without evidence; setup stays incomplete.
@@ -173,6 +175,8 @@ impl<'a> Session<'a> {
             browser_name: None,
             browser_detected: false,
             step_results: Vec::new(),
+            central_namespaces: BTreeMap::new(),
+            central_packages: serde_json::json!([plan.package]),
             central_pairs: std::collections::BTreeMap::new(),
             packagist_results: Vec::new(),
             incomplete: Vec::new(),
@@ -294,6 +298,18 @@ impl<'a> Session<'a> {
 
     async fn run_step(&mut self, step: &SetupStep) -> Result<()> {
         if matches!(step.id.as_str(), "trigger-release" | "recover-release") {
+            if self.plan.registry == Registry::MavenCentral
+                && self.step_results.iter().any(|s| {
+                    s["step"] == "ensure-central-credential-pair"
+                        && (s["replacement"] == true
+                            || s["retry"]["jobs"]
+                                .as_array()
+                                .is_some_and(|jobs| !jobs.is_empty()))
+                })
+            {
+                // Pair recovery owns the retry decision, including when evidence changed.
+                return Ok(());
+            }
             let id = Box::pin(crate::release_recovery::trigger(
                 self.plan,
                 step,

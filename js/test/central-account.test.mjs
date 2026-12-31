@@ -282,3 +282,154 @@ test("cleanup preserves a proof repository that has changed identity or gained c
     }
   }
 });
+
+test("read-only Portal recovery stays on one target across navigation", async () => {
+  const source = portal({
+    entries: [
+      {
+        name: namespace,
+        state: "VERIFIED",
+        owningOrgName: "Acme",
+        userSuspended: false,
+      },
+    ],
+  });
+  let attempts = 0;
+  const page = {
+    evaluate: async (script) => {
+      if (++attempts === 1) {
+        throw new Error(
+          "Execution context was destroyed, most likely because of a navigation",
+        );
+      }
+      return vm.runInNewContext(script, source.context);
+    },
+  };
+  const { readCentralPage } = await import("../src/central-read.mjs");
+  const state = await readCentralPage(page, {
+    namespace: `${namespace}.kotlin.jvm`,
+    organization: "Acme",
+  });
+  assert.equal(attempts, 2);
+  assert.equal(state.status, "verified");
+  assert.equal(state.namespace, namespace);
+  assert.equal(state.group_id, `${namespace}.kotlin.jvm`);
+  assert.deepEqual(
+    source.calls.map((c) => c[1]),
+    ["GET", "GET"],
+  );
+});
+
+test("group ownership requires authenticated, active, component-aligned evidence", async () => {
+  const parent = {
+    name: namespace,
+    state: "VERIFIED",
+    owningOrgName: "Acme",
+    userSuspended: false,
+  };
+  for (const [entries, expected, status] of [
+    [[parent], { account: "other" }, "wrong-account"],
+    [[parent], { organization: "other" }, "wrong-organization"],
+    [[{ ...parent, userSuspended: true }], {}, "unverified"],
+    [[{ ...parent, state: "UNVERIFIED" }], {}, "unknown"],
+    [[{ ...parent, name: "io.github.ac" }], {}, "unknown"],
+    [[parent, parent], {}, "ambiguous"],
+    [
+      [parent, { ...parent, name: `${namespace}.kotlin`, userSuspended: true }],
+      {},
+      "unverified",
+    ],
+  ]) {
+    const source = portal({ entries });
+    const result = await vm.runInNewContext(
+      `(${centralPage})(${JSON.stringify({ namespace: `${namespace}.kotlin`, ...expected })})`,
+      source.context,
+    );
+    assert.equal(result.status, status);
+    assert.ok(source.calls.every((c) => c[1] === "GET"));
+  }
+});
+
+test("a passive reader never requests credentials on an untrusted origin or replays a mutation", async () => {
+  const { readCentralPage } = await import("../src/central-read.mjs");
+  const source = portal();
+  source.context.location = {
+    origin: "https://central.sonatype.com.example.org",
+  };
+  let count = 0;
+  const page = {
+    evaluate: async (script) => {
+      count++;
+      return vm.runInNewContext(script, source.context);
+    },
+  };
+  assert.equal(
+    (await readCentralPage(page, { namespace })).status,
+    "transport-unknown",
+  );
+  assert.equal(count, 4);
+  await assert.rejects(readCentralPage(page, { namespace }, "register"));
+  assert.equal(source.calls.length, 0);
+});
+
+test("a verified batch parent cannot authorize a suspended child", async () => {
+  const source = portal({
+    entries: [
+      { name: namespace, state: "VERIFIED" },
+      { name: `${namespace}.kotlin`, state: "VERIFIED", userSuspended: true },
+    ],
+  });
+  const expected = {
+    namespace,
+    groups: [namespace, `${namespace}.java`, `${namespace}.kotlin`],
+  };
+  const result = await vm.runInNewContext(
+    `(${centralPage})(${JSON.stringify(expected)})`,
+    source.context,
+  );
+  assert.deepEqual(
+    [...result.verified_groups],
+    [namespace, `${namespace}.java`],
+  );
+  assert.equal(source.calls.length, 2);
+});
+
+test("a transient account timeout retries once and the batch reuses verified ownership", async () => {
+  const source = portal({ entries: [{ name: namespace, state: "VERIFIED" }] });
+  const fetch = source.context.fetch;
+  let count = 0;
+  source.context.fetch = (...args) => {
+    if (++count === 1) {
+      throw new globalThis.DOMException("timed out", "TimeoutError");
+    }
+    return fetch(...args);
+  };
+  const repository = { github_owner: "acme", github_repository: "library" };
+  const groups = [namespace, `${namespace}.kotlin`];
+  let pages = 0;
+  const session = {
+    plan: { repository },
+    options: {
+      github: {},
+      centralNamespaces: new Map(),
+      centralPlans: groups.map((group) => ({
+        repository,
+        package: { name: `${group}:lib` },
+      })),
+    },
+    automatedPage: async () => {
+      pages++;
+      return {
+        goto: async () => {},
+        evaluate: (script) => vm.runInNewContext(script, source.context),
+      };
+    },
+  };
+  for (const group of groups) {
+    const result = await verifyNamespace(session, { group_id: group });
+    assert.equal(result.status, "verified");
+    assert.equal(result.group_id, group);
+  }
+  assert.equal(pages, 1);
+  assert.equal(count, 3);
+});

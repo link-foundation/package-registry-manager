@@ -10,6 +10,11 @@ pub const GH_MANAGER_PACKAGE: &str = "@link-foundation/gh-manager@3.1.0";
 /// GitHub command transport, injectable for deterministic discovery tests.
 #[allow(async_fn_in_trait)]
 pub trait GithubGateway {
+    /// Collect redacted Central recovery evidence without writing any settings.
+    async fn central_selection(&self, _input: Value) -> Result<Value> {
+        Ok(serde_json::json!({"status":"unknown"}))
+    }
+
     /// Execute exact arguments and return structured, nonsensitive output.
     async fn call(&self, args: &[String], input: Option<&str>, cwd: &Path) -> Result<Value>;
 
@@ -75,6 +80,10 @@ pub trait GithubGateway {
 /// Resolves the pinned package through npm; no ambient gh-manager is required.
 pub struct GhManager;
 impl GithubGateway for GhManager {
+    async fn central_selection(&self, input: Value) -> Result<Value> {
+        crate::provider_driver::run(input, true).await
+    }
+
     fn scan_file_command(&self, slug: &str, reference: Option<&str>) -> Option<Command> {
         Some(crate::account_scan_files::scan_file_command(
             slug, reference,

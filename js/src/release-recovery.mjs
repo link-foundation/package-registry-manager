@@ -121,7 +121,7 @@ export function planRecovery(plan, version, authorize) {
       check.coordinates.version = version;
     }
   }
-  if (["packagist", "nuget"].includes(plan.registry)) {
+  if (["packagist", "nuget", "maven-central"].includes(plan.registry)) {
     plan.package = { ...plan.package, version, expected_version: version };
   }
   plan.steps.splice(index < 0 ? plan.steps.length : index, 0, step);

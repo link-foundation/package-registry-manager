@@ -4,9 +4,8 @@
 use super::{is_yes, prompt, Result, Session, SetupStep, Value};
 use crate::browser_options::ImportScope;
 use crate::central_packagist::{
-    central_pair_preflight, read_central_pair_script, run_generated_step,
-    store_central_pair_with_expiry, CentralPairStart, StepContext, CENTRAL_PACKAGIST_STEPS,
-    COMPLETE_STATUSES,
+    central_pair_preflight, read_central_pair_script, run_generated_step, store_selected_pair,
+    CentralPairStart, StepContext, CENTRAL_PACKAGIST_STEPS, COMPLETE_STATUSES,
 };
 use crate::github::{GhManager, GithubGateway};
 use serde_json::json;
@@ -38,6 +37,14 @@ impl Session<'_> {
         } else if step.id == "verify-namespace" {
             self.ensure_central_namespace(step).await?
         } else if step.id == "ensure-signing-key" {
+            if self
+                .step_results
+                .iter()
+                .any(|s| s["step"] == "ensure-central-credential-pair" && s["replacement"] == true)
+            {
+                self.record_generated(step,json!({"status":"not-used","reason":"Central pair recovery preserves signing material"}));
+                return Ok(());
+            }
             let authorized = self.options.yes || is_yes(&prompt("Verify signing material, publish its public key and store the encrypted signing pair? [y/N] ")?);
             crate::central_signing::ensure(&self.step_context(), step, authorized).await?
         } else {
@@ -111,7 +118,7 @@ impl Session<'_> {
             .filter(|_| missing.is_empty())
         {
             return Ok(
-                json!({"status":"present","secrets":names,"retry":retry,"reason":"Central pair already stored in this batch"}),
+                json!({"status":"present","secrets":names,"retry":retry,"replacement":true,"reason":"Central pair already stored in this batch"}),
             );
         }
         if !present.is_empty()
@@ -124,6 +131,24 @@ impl Session<'_> {
         {
             return Ok(
                 json!({"status":"unverified","reason":"Verify the signed-in Central account and namespace before replacing the pair","stop":true}),
+            );
+        }
+        let ownership = self
+            .step_results
+            .iter()
+            .find(|s| s["step"] == "verify-namespace" && s["status"] == "verified")
+            .unwrap_or(&Value::Null);
+        let input = crate::central_packagist::recovery_input(
+            &self.step_context(),
+            &slug,
+            &names,
+            &self.central_packages,
+            ownership,
+        )
+        .await;
+        if missing.is_empty() && input["previous"]["status"] != "eligible" {
+            return Ok(
+                json!({"status":"unverified","stop":true,"reason":"No current failed publication proves this pair needs replacement. Check status --ci-health.","retry":input["previous"]}),
             );
         }
         let replaces = if present.is_empty() {
@@ -182,20 +207,23 @@ impl Session<'_> {
                 json!({"status":"unverified","reason":"Central returned a revoked or expired token; nothing was stored","stop":true}),
             );
         }
-        if !pair["token_id"].is_null() {
-            GhManager.call(&["variable".into(), "ensure".into(), "CENTRAL_TOKEN_IDENTITY".into(), "--repo".into(), slug.clone(), "--value".into(), json!({"id":pair["token_id"],"name":pair["token_name"],"expires_at":pair["expires_at"]}).to_string()], None, self.options.repository).await?;
-        }
         // The pair is matched: both values are written together after the
         // explicit confirmation above, never one silently.
-        let result = store_central_pair_with_expiry(
+        let result = store_selected_pair(
             &self.step_context(),
             &slug,
             &names,
             [username, password],
             pair["expires_at"].as_str(),
+            input,
+            missing.is_empty(),
         )
         .await?;
         if result["status"] == "configured" {
+            if !pair["token_id"].is_null() {
+                GhManager.call(&["variable".into(), "ensure".into(), "CENTRAL_TOKEN_IDENTITY".into(), "--repo".into(), slug.clone(), "--value".into(), json!({"id":pair["token_id"],"name":pair["token_name"],"expires_at":pair["expires_at"]}).to_string()], None, self.options.repository).await?;
+            }
+
             self.central_pairs
                 .insert((slug, names), result["retry"].clone());
             self.conditions.insert("central-pair-stored");

@@ -16,6 +16,20 @@ fn script(expected: &Value, action: &str) -> String {
     format!("({source})({expected},{})", json!(action))
 }
 
+#[allow(clippy::future_not_send)]
+async fn read_portal(page: &crate::automation::Automation, expected: &Value) -> Value {
+    let expression = script(expected, "read");
+    for _ in 0..4 {
+        if let Ok(state) = page.evaluate(&expression).await {
+            if state["status"] != "transition" {
+                return state;
+            }
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+    }
+    json!({"status":"transport-unknown","reason":"Central page did not settle"})
+}
+
 fn save(path: &Path, value: &Value) -> Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
@@ -86,7 +100,12 @@ async fn cleanup(proof: &Value, state: &mut Value, file: &Path, cwd: &Path) {
 #[allow(clippy::future_not_send)]
 impl Session<'_> {
     pub(super) async fn ensure_central_namespace(&mut self, step: &SetupStep) -> Result<Value> {
-        let Some(namespace) = step.details.get("namespace").and_then(Value::as_str) else {
+        let Some(namespace) = step
+            .details
+            .get("group_id")
+            .or_else(|| step.details.get("namespace"))
+            .and_then(Value::as_str)
+        else {
             return Ok(
                 json!({"status":"manual-prerequisite","reason":"the package coordinates name no namespace"}),
             );
@@ -107,21 +126,31 @@ impl Session<'_> {
             Err(e) => return Err(e.into()),
         };
         let mut expected = json!({"namespace":namespace,"account":config["central"]["account"],"organization":config["central"]["organization"]});
+        expected["groups"] = json!(self
+            .central_packages
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|p| p["name"].as_str()?.split_once(':').map(|(group, _)| group))
+            .collect::<Vec<_>>());
+        let scope = json!([
+            cwd,
+            plan_slug(self.plan),
+            expected["account"],
+            expected["organization"]
+        ]);
+        let cache_key = |group: &str| json!([scope, group]).to_string();
+        if let Some(cached) = self.central_namespaces.get(&cache_key(namespace)) {
+            return Ok(cached.clone());
+        }
         let url = "https://central.sonatype.com/publishing/namespaces";
         let deadline = std::time::Instant::now() + self.options.wait_timeout;
         let page = self.visible_automated().await?;
         page.goto(url).await?;
-        let mut state = page
-            .evaluate(&script(&expected, "read"))
-            .await
-            .unwrap_or_else(|_| json!({"status":"transport-unknown"}));
+        let mut state = read_portal(page, &expected).await;
         let mut strategy = crate::sign_in_strategy::SignIn::default();
         let mut checked = false;
-        while matches!(
-            state["status"].as_str(),
-            Some("auth-required" | "transport-unknown")
-        ) && std::time::Instant::now() < deadline
-        {
+        while state["status"] == "auth-required" && std::time::Instant::now() < deadline {
             let origin = page.evaluate("location.origin").await.unwrap_or_default();
             match origin.as_str() {
                 Some("https://identity.sonatype.com") => {
@@ -135,11 +164,9 @@ impl Session<'_> {
                         page.navigate("https://central.sonatype.com/usertoken", true)
                             .await?;
                     }
-                    if let Ok(value) = page.evaluate(&script(&expected, "read")).await {
-                        state = value;
-                        if state["reason"].is_string() {
-                            break;
-                        }
+                    state = read_portal(page, &expected).await;
+                    if state["reason"].is_string() {
+                        break;
                     }
                 }
                 _ => {}
@@ -153,10 +180,30 @@ impl Session<'_> {
             Err(e) => return Err(e.into()),
         };
         if state["status"] == "verified" {
+            for access in state["verified_access"]
+                .take()
+                .as_array()
+                .into_iter()
+                .flatten()
+            {
+                if let Some(group) = access["group_id"].as_str() {
+                    self.central_namespaces.insert(
+                        cache_key(group),
+                        json!({
+                            "status":"verified","state":"VERIFIED","group_id":group,
+                            "namespace":access["namespace"],"organization":access["organization"],
+                            "namespace_id":access["namespace_id"],"account":state["account"],
+                            "verified_groups":state["verified_groups"],"source":state["source"]
+                        }),
+                    );
+                }
+            }
             cleanup(&pending, &mut state, &file, cwd).await;
             return Ok(state);
         }
-        if state["status"] != "missing" && state["status"] != "unverified" {
+        if state["suspended"] == true
+            || (state["status"] != "missing" && state["status"] != "unverified")
+        {
             return Ok(state);
         }
         expected["account"] = state["account"].clone();
@@ -263,8 +310,7 @@ impl Session<'_> {
         {
             tokio::time::sleep(self.options.poll_interval).await;
             let page = self.visible_automated().await?;
-            page.goto(url).await?;
-            state = page.evaluate(&script(&expected, "read")).await?;
+            state = read_portal(page, &expected).await;
         }
         if state["status"] == "verified" {
             cleanup(&proof, &mut state, &file, cwd).await;
