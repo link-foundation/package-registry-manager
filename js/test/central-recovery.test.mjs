@@ -97,3 +97,19 @@ test("recovery requires Portal confirmation for every selected group", async () 
     "unknown",
   );
 });
+
+test("POM comments cannot join fragments into a matching artifact ID", async () => {
+  const input = fixture();
+  const request = input.github.rest.request;
+  input.github.rest.request = async (path) => {
+    const result = await request(path);
+    if (path.includes("/contents/java/pom.xml")) {
+      const xml = Buffer.from(result.content, "base64").toString();
+      result.content = Buffer.from(
+        xml.replace("lib", "l<!-- ignored -->ib"),
+      ).toString("base64");
+    }
+    return result;
+  };
+  assert.equal((await centralRecovery(input))[0].status, "unknown");
+});

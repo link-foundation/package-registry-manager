@@ -39,13 +39,13 @@ function matchesManifest(pkg, version, source) {
   const [group, id] = pkg.name.split(":");
   if (pkg.manifest.endsWith("pom.xml")) {
     const project = source
-      .replace(/<!--[\s\S]*?-->/g, "")
-      .replace(/<parent>[\s\S]*?<\/parent>/g, "")
+      .replace(/<!--[\s\S]*?-->/g, " ")
+      .replace(/<parent>[\s\S]*?<\/parent>/g, " ")
       .split(/<(?:dependencies|build|profiles)>/)[0];
     return (
-      /<groupId>\s*([^<\s]+)/.exec(project)?.[1] === group &&
-      /<artifactId>\s*([^<\s]+)/.exec(project)?.[1] === id &&
-      /<version>\s*([^<\s]+)/.exec(project)?.[1] === version
+      /<groupId>\s*([^<\s]+)\s*<\/groupId>/.exec(project)?.[1] === group &&
+      /<artifactId>\s*([^<\s]+)\s*<\/artifactId>/.exec(project)?.[1] === id &&
+      /<version>\s*([^<\s]+)\s*<\/version>/.exec(project)?.[1] === version
     );
   }
   const coordinates =
