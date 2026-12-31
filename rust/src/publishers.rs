@@ -173,7 +173,7 @@ pub struct Publisher {
     pub warnings: Vec<String>,
     /// Reusable-workflow chains ending in each callee job that publishes.
     pub callees: Vec<String>,
-    /// Job-specific optional PyPI passwords, without secret values.
+    /// Job-specific optional `PyPI` passwords, without secret values.
     pub fallbacks: Vec<serde_json::Value>,
     /// Authentication policy of the publishing jobs, for OIDC registries.
     pub policy: Option<String>,

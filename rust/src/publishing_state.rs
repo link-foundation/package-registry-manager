@@ -271,7 +271,7 @@ pub use crate::model::AuthenticationGate;
 pub struct AuthenticationFacts {
     /// Job-scoped credential selection.
     pub path: Option<String>,
-    /// Optional PyPI passwords scoped to the job.
+    /// Optional `PyPI` passwords scoped to the job.
     pub fallbacks: Vec<serde_json::Value>,
     pub gate: Option<AuthenticationGate>,
     pub shell_fallback: bool,
