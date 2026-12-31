@@ -851,3 +851,15 @@ test("command-stream groups Cargo secrets behind the false switch", async () => 
     );
   }
 });
+
+test("scopes spawned npm scripts to each publishing step's package", async () => {
+  const { default: files } = await import(
+    "../../tests/fixtures/npm-wrapper.json",
+    { with: { type: "json" } }
+  );
+  const { packages } = await inspectRepository(await repository(files));
+  const codec = packages.find((p) => p.name === "codec");
+  assert.equal(codec.workflow, "js.yml");
+  assert.deepEqual(codec.workflow_jobs, ["release", "instant-release"]);
+  assert.equal(packages.find((p) => p.name === "other").workflow, undefined);
+});

@@ -756,3 +756,23 @@ fn binds_display_paths_to_the_reusable_publishing_job() {
     let publisher = detect_publisher(root.path(), &workflows, Registry::Npm);
     assert_eq!(publisher.labels, ["Deploy / Publish"]);
 }
+
+#[test]
+fn scopes_spawned_npm_scripts_to_step_package() {
+    let files: std::collections::BTreeMap<String, String> =
+        serde_json::from_str(include_str!("../../../tests/fixtures/npm-wrapper.json")).unwrap();
+    let root = repository(
+        &files
+            .iter()
+            .map(|(name, source)| (name.as_str(), source.as_str()))
+            .collect::<Vec<_>>(),
+    );
+    let inspection = inspect_repository(root.path()).unwrap();
+    let package = |name: &str| inspection.packages.iter().find(|p| p.name == name).unwrap();
+    assert_eq!(package("codec").workflow.as_deref(), Some("js.yml"));
+    assert_eq!(
+        package("codec").workflow_jobs,
+        ["release", "instant-release"]
+    );
+    assert!(package("other").workflow.is_none());
+}

@@ -731,10 +731,7 @@ fn working_directories<'a>(lines: impl Iterator<Item = &'a String>) -> Vec<Strin
             continue;
         };
         let directory = unquote(&captures[1]);
-        if !directory.is_empty()
-            && !directory.contains("${{")
-            && !directories.iter().any(|item| item == directory)
-        {
+        if !directory.is_empty() && !directory.contains("${{") {
             directories.push(directory.to_owned());
         }
     }
