@@ -100,6 +100,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 
 
+
+## [0.33.8] - 2026-12-31
+
+### Fixed
+
+- Follow npm scripts spawned by Node release wrappers in the publishing step's working directory.
+- Report PyPI token fallback availability per job from GitHub secret metadata during live status, keeping offline and incomplete evidence unknown.
+
 ## [0.33.7] - 2026-12-30
 
 ### Fixed
