@@ -138,6 +138,17 @@ pub async fn setting_presence(
     names: &[String],
     cwd: &Path,
 ) -> Result<(Vec<String>, Vec<String>)> {
+    scoped_presence(github, slug, names, cwd, true).await
+}
+
+#[allow(clippy::future_not_send)]
+async fn scoped_presence(
+    github: &impl GithubGateway,
+    slug: &str,
+    names: &[String],
+    cwd: &Path,
+    include_org: bool,
+) -> Result<(Vec<String>, Vec<String>)> {
     let owner = slug.split('/').next().unwrap_or_default();
     let mut present = Vec::new();
     let mut missing = Vec::new();
@@ -155,7 +166,7 @@ pub async fn setting_presence(
                 cwd,
             )
             .await?;
-        if metadata.is_null() {
+        if include_org && metadata.is_null() {
             // Organization metadata may be inaccessible (403/404/422): absent.
             metadata = github
                 .call(
@@ -360,6 +371,20 @@ pub(crate) async fn store_selected_pair(
     input: Value,
     replacement: bool,
 ) -> Result<Value> {
+    if replacement {
+        let mut request = input.clone();
+        request["previous"] = Value::Null;
+        let current = context
+            .github
+            .central_selection(request)
+            .await
+            .unwrap_or_default();
+        if current["status"] != "eligible" || current != input["previous"] {
+            return Ok(
+                json!({"status":"unverified","stop":true,"reason":"Central recovery evidence changed while waiting. No secrets were written."}),
+            );
+        }
+    }
     for (name, value) in names.iter().zip(values) {
         let mut args = vec![
             "secret".into(),
@@ -373,7 +398,7 @@ pub(crate) async fn store_selected_pair(
         }
         context.github.call(&args, Some(value), context.cwd).await.map_err(|_|anyhow::anyhow!("Central pair write incomplete at {name}. Replace both fields with PRM_REPLACE_CENTRAL_PAIR={slug} before retrying CI"))?;
     }
-    let (_, unread) = setting_presence(context.github, slug, names, context.cwd).await?;
+    let (_, unread) = scoped_presence(context.github, slug, names, context.cwd, false).await?;
     if !unread.is_empty() {
         return Ok(json!({
             "status": "unverified",
@@ -398,8 +423,7 @@ pub fn manual_prerequisite(step: &SetupStep) -> Value {
     json!({"status":"manual-prerequisite","reason":"no automated read-back evidence"})
 }
 
-/// Settings-only repair: restart only the failed main jobs whose logs show
-/// the missing Central secrets, then follow them through gh-manager.
+/// Recheck the selected push and missing uploads before targeted repair.
 #[allow(clippy::future_not_send)]
 pub async fn retry_causal_jobs(
     context: &StepContext<'_, impl GithubGateway>,

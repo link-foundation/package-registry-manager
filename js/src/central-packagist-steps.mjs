@@ -263,6 +263,20 @@ async function ensureCentralPair(session, step) {
       stop: true,
     };
   }
+  // The user may have spent several minutes in the token dialog.
+  if (!missing.length) {
+    const current = await centralSelection(input, github, parse).catch(
+      () => null,
+    );
+    if (JSON.stringify(current) !== JSON.stringify(selection)) {
+      return {
+        status: "unverified",
+        stop: true,
+        reason:
+          "Central recovery evidence changed while waiting. No secrets were written.",
+      };
+    }
+  }
   const values = [pair.username, pair.password];
   // The pair is matched: both fields are written together after the
   // explicit confirmation above, never one silently.
@@ -276,11 +290,13 @@ async function ensureCentralPair(session, step) {
         );
       });
   }
-  const check = await secretPresence(session, names);
-  if (check.missing.length) {
+  const check = await Promise.all(
+    names.map((name) => github.secrets({ repo: slug }).getMetadata(name)),
+  );
+  if (check.some((meta) => !meta)) {
     return {
       status: "unverified",
-      secrets: check.missing,
+      secrets: names.filter((_, index) => !check[index]),
       reason: "gh-manager did not read the stored secrets back",
       stop: true,
     };
@@ -314,8 +330,7 @@ async function ensureCentralPair(session, step) {
 }
 
 /**
- * Settings-only repair: restart only the failed main jobs whose logs show
- * the missing Central secrets, then follow them through gh-manager.
+ * Recheck the selected push and missing uploads before targeted repair.
  */
 async function retryCausalJobs(session, input, previous) {
   if (previous.status !== "eligible") {

@@ -502,6 +502,7 @@ test("authorized Central replacement stores one pair, preserves signing and retr
     instance.runStep(instance.plan.steps.find((s) => s.id === id));
   const pair = await run("ensure-central-credential-pair");
   assert.equal(pair.status, "configured");
+  await instance.runStep({ id: "recover-release", version: "0.36.0" });
   assert.equal((await run("ensure-signing-key")).status, "not-used");
   assert.deepEqual(
     github.writes.map((w) => w.name),

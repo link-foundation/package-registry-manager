@@ -131,7 +131,7 @@ async function consumer(pkg, chain, load, parse, pair) {
 
 function diagnosis(log, pair) {
   if (
-    /invalid token|unauthorized|authentication failed|(?:HTTP|status(?: code)?)[: ]+401\b/i.test(
+    /invalid (?:user )?token|401.*unauthorized|403.*forbidden|authentication failed|(?:HTTP|status(?: code)?)[: ]+401\b/i.test(
       log,
     )
   ) {
@@ -303,7 +303,12 @@ async function trace(pkg, ctx) {
           return evidence;
         }
         if (Date.parse(meta.updated_at) >= Date.parse(job.started_at)) {
-          return { ...evidence, status: "pair-changed" };
+          return {
+            ...evidence,
+            status: "pair-changed",
+            reason:
+              "Central secrets changed after this failure. Check a newer publishing push before replacing them.",
+          };
         }
       }
       return { ...evidence, status: "candidate" };
@@ -362,7 +367,7 @@ export async function centralRecovery(input) {
       plan.cause === "missing-pair"
         ? "missing"
         : "both fields predate the failed upload";
-    plan.action = `Verify Portal ownership, then authorize PRM_REPLACE_CENTRAL_PAIR=${input.slug} to replace ${plan.pair.join(" + ")} together. Preserve the signing key. Retry only the missing publication after read-back.`;
+    plan.action = `Run ${plan.run_id}, attempt ${plan.attempt}, job ${plan.job_id} (${plan.cause}). Verify Portal ownership, then authorize PRM_REPLACE_CENTRAL_PAIR=${input.slug} to replace ${plan.pair.join(" + ")} together. Preserve the signing key. Retry only the missing publication after read-back.`;
   }
   return plans;
 }

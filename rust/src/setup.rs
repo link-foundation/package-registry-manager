@@ -296,6 +296,17 @@ impl<'a> Session<'a> {
 
     async fn run_step(&mut self, step: &SetupStep) -> Result<()> {
         if matches!(step.id.as_str(), "trigger-release" | "recover-release") {
+            if self.plan.registry == Registry::MavenCentral
+                && self.step_results.iter().any(|s| {
+                    s["step"] == "ensure-central-credential-pair"
+                        && s["retry"]["jobs"]
+                            .as_array()
+                            .is_some_and(|jobs| !jobs.is_empty())
+                })
+            {
+                // The targeted retry already ran. The following step verifies publication.
+                return Ok(());
+            }
             let id = Box::pin(crate::release_recovery::trigger(
                 self.plan,
                 step,

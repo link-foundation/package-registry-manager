@@ -135,7 +135,7 @@ pub fn plan_recovery(plan: &mut SetupPlan, version: &str, authorize: Option<&str
     }
     if matches!(
         plan.registry,
-        crate::Registry::Packagist | crate::Registry::NuGet
+        crate::Registry::Packagist | crate::Registry::NuGet | crate::Registry::MavenCentral
     ) {
         plan.package.version = Some(version.into());
     }

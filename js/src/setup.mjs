@@ -229,6 +229,17 @@ export class SetupSession extends SetupChecks {
 
   async runStep(step) {
     if (["trigger-release", "recover-release"].includes(step.id)) {
+      if (
+        this.plan.registry === "maven-central" &&
+        this.stepResults?.some(
+          (s) =>
+            s.step === "ensure-central-credential-pair" &&
+            s.retry?.jobs?.length,
+        )
+      ) {
+        // The targeted retry already ran. The following step verifies publication.
+        return;
+      }
       const { recoverRelease } = await import("./release-recovery.mjs");
       this.values.run_id = String(
         await recoverRelease(
