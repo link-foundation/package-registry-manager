@@ -1,0 +1,9 @@
+{
+  "package.json": "{\"name\":\"tools\",\"private\":true,\"scripts\":{\"check\":\"changeset publish\"}}",
+  "js/package.json": "{\"name\":\"codec\",\"version\":\"1.3.6\",\"scripts\":{\"changeset:publish\":\"changeset publish\",\"check\":\"node check.mjs\"}}",
+  "other/package.json": "{\"name\":\"other\",\"version\":\"1.0.0\",\"scripts\":{\"changeset:publish\":\"npm test\"}}",
+  "js/scripts/release.mjs": "const result = spawnSync('npm', ['run', 'changeset:publish'], { encoding: 'utf8' });",
+  "other/scripts/release.mjs": "spawnSync('npm', ['run', 'changeset:publish']);",
+  "js/scripts/check.mjs": "// spawnSync('npm', ['run', 'changeset:publish']);\nspawnSync('npm', ['run', 'check']);",
+  ".github/workflows/js.yml": "on: push\npermissions:\n  id-token: write\njobs:\n  release:\n    name: Release\n    steps:\n      - working-directory: ./js\n        run: node scripts/release.mjs\n  instant-release:\n    steps:\n      - run: node scripts/release.mjs\n        working-directory: ./js\n  check:\n    steps:\n      - working-directory: ./js\n        run: node scripts/check.mjs\n  unrelated:\n    steps:\n      - working-directory: ./other\n        run: node scripts/release.mjs\n"
+}

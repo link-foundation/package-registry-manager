@@ -28,38 +28,53 @@ pub fn job_publishes(root: &Path, parsed: &ParsedWorkflow, job: &Job, registry: 
     let Some(pattern) = job_pattern(registry) else {
         return false;
     };
-    matches_commands(root, parsed, job, executable, Some(registry), pattern)
+    matches_commands(root, parsed, job, &executable, Some(registry), pattern)
 }
 
 pub(super) fn matches_commands(
     root: &Path,
     parsed: &ParsedWorkflow,
     job: &Job,
-    executable: Vec<String>,
+    executable: &[String],
     registry: Option<Registry>,
     pattern: &Regex,
 ) -> bool {
-    let commands: Vec<String> = if job
-        .lines
-        .iter()
-        .any(|line| line.contains("changesets/action@"))
-    {
-        job.lines
+    // Keep the wrapper and package.json in the same step's effective cwd.
+    if matches!(registry, Some(Registry::Npm) | None) {
+        let step = regex(r"^\s*-\s+[\w-]+\s*:");
+        let starts: Vec<_> = job
+            .lines
             .iter()
-            .filter_map(|line| CHANGESETS_PUBLISH.captures(line))
-            .map(|captures| unquote(&captures[1]).to_owned())
-            .collect()
-    } else {
-        Vec::new()
-    };
+            .enumerate()
+            .filter_map(|(i, line)| step.is_match(line).then_some(i))
+            .collect();
+        if let Some(&first) = starts.first() {
+            let defaults = parsed.header.iter().chain(&job.lines[..first]);
+            return starts.iter().enumerate().any(|(i, &start)| {
+                let lines =
+                    &job.lines[start..starts.get(i + 1).copied().unwrap_or(job.lines.len())];
+                let directories = working_directories(defaults.clone().chain(lines));
+                let mut commands = executable_lines(lines);
+                if lines.iter().any(|line| line.contains("changesets/action@")) {
+                    commands.extend(
+                        lines
+                            .iter()
+                            .filter_map(|line| CHANGESETS_PUBLISH.captures(line))
+                            .map(|captures| unquote(&captures[1]).to_owned()),
+                    );
+                }
+                commands_publish(
+                    root,
+                    &directories[directories.len() - 1..],
+                    &commands,
+                    registry,
+                    pattern,
+                )
+            });
+        }
+    }
     let directories = working_directories(parsed.header.iter().chain(&job.lines));
-    commands_publish(
-        root,
-        &directories,
-        &[executable, commands].concat(),
-        registry,
-        pattern,
-    )
+    commands_publish(root, &directories, executable, registry, pattern)
 }
 
 pub fn workspace_publisher(root: &Path, line: &str) -> bool {
@@ -70,6 +85,12 @@ pub fn workspace_publisher(root: &Path, line: &str) -> bool {
     });
     commands_publish(root, &[String::new()], &[line.to_owned()], None, &WORKSPACE)
 }
+
+static SPAWNED_SCRIPT: LazyLock<Regex> = LazyLock::new(|| {
+    regex(
+        r#"(?m)^[ \t]*(?:(?:const|let|var)\s+\w+\s*=\s*|return\s+)?(?:spawn|execFile)(?:Sync)?\s*\(\s*["']npm["']\s*,\s*\[\s*["']run(?:-script)?["']\s*,\s*["']([\w:.-]+)["']\s*,?\s*\]\s*(?:\)|,\s*\{[^{}]*\})"#,
+    )
+});
 
 fn commands_publish(
     root: &Path,
@@ -110,6 +131,18 @@ fn commands_publish(
                 );
                 if publishes {
                     return true;
+                }
+                if matches!(registry, None | Some(Registry::Npm))
+                    && matches!(
+                        script.rsplit('.').next(),
+                        Some("js" | "mjs" | "cjs" | "ts" | "mts" | "cts")
+                    )
+                {
+                    for call in SPAWNED_SCRIPT.captures_iter(&lines.join("\n")) {
+                        if !call[0].contains("cwd") {
+                            script_lines.push(format!("npm run {}", &call[1]));
+                        }
+                    }
                 }
                 script_lines.extend(lines);
             }

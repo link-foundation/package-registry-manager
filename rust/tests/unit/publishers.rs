@@ -756,3 +756,55 @@ fn binds_display_paths_to_the_reusable_publishing_job() {
     let publisher = detect_publisher(root.path(), &workflows, Registry::Npm);
     assert_eq!(publisher.labels, ["Deploy / Publish"]);
 }
+
+#[test]
+fn scopes_spawned_npm_scripts_to_step_package() {
+    let files: std::collections::BTreeMap<String, String> =
+        serde_json::from_str(include_str!("../../../tests/fixtures/npm-wrapper.json")).unwrap();
+    let root = repository(
+        &files
+            .iter()
+            .map(|(name, source)| (name.as_str(), source.as_str()))
+            .collect::<Vec<_>>(),
+    );
+    let inspection = inspect_repository(root.path()).unwrap();
+    let package = |name: &str| inspection.packages.iter().find(|p| p.name == name).unwrap();
+    assert_eq!(package("codec").workflow.as_deref(), Some("js.yml"));
+    assert_eq!(
+        package("codec").workflow_jobs,
+        ["release", "instant-release"]
+    );
+    assert!(package("other").workflow.is_none());
+}
+
+#[test]
+fn pypi_fallback_is_scoped_to_the_job_with_a_password() {
+    let workflows = workflow(
+        "python.yml",
+        r"on: push
+permissions:
+  id-token: write
+jobs:
+  release:
+    environment: Test Release
+    steps:
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          password: ${{ secrets.PYPI_API_TOKEN }}
+  current:
+    steps:
+      - uses: pypa/gh-action-pypi-publish@release/v1
+",
+    );
+    let result = detect_publisher(Path::new("."), &workflows, Registry::PyPi);
+    assert_eq!(result.fallbacks.len(), 1);
+    let fallback = &result.fallbacks[0];
+    assert_eq!(fallback["job"], "release");
+    assert_eq!(fallback["environment"], "Test Release");
+    assert_eq!(fallback["secret"], "PYPI_API_TOKEN");
+    assert_eq!(fallback["availability"], "unknown");
+    assert!(result
+        .warnings
+        .iter()
+        .any(|w| w.starts_with("Secret availability unknown.") && !w.contains("current")));
+}

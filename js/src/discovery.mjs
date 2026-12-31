@@ -455,6 +455,9 @@ function withPublisher(item, workflows, publishers) {
   if (publisher.jobNames?.length) {
     result.workflow_job_names = publisher.jobNames;
   }
+  if (publisher.fallbacks) {
+    result.token_fallbacks = publisher.fallbacks;
+  }
   if (publisher.policy) {
     result.publishing_policy = publisher.policy;
   }

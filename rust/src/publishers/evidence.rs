@@ -142,7 +142,7 @@ pub fn operation(root: &Path, item: &mut Package, workflows: &[Workflow]) {
                     root,
                     &parsed,
                     job,
-                    executable_lines(&job.lines),
+                    &executable_lines(&job.lines),
                     None,
                     pattern,
                 )

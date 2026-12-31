@@ -173,6 +173,8 @@ pub struct Publisher {
     pub warnings: Vec<String>,
     /// Reusable-workflow chains ending in each callee job that publishes.
     pub callees: Vec<String>,
+    /// Job-specific optional `PyPI` passwords, without secret values.
+    pub fallbacks: Vec<serde_json::Value>,
     /// Authentication policy of the publishing jobs, for OIDC registries.
     pub policy: Option<String>,
     /// Repository variable that selects OIDC, when one gates it.
@@ -261,8 +263,13 @@ pub fn detect_publisher(root: &Path, workflows: &[Workflow], registry: Registry)
     ) && (result.workflow.is_some() || !result.candidates.is_empty())
     {
         let (policy, gates) = publishing_policies(root, workflows, registry);
+        result.fallbacks = gates
+            .iter()
+            .flat_map(|g| g.fallbacks.iter().cloned())
+            .collect();
         let paths = gates
             .iter()
+            .filter(|g| !g.fallbacks.is_empty())
             .filter_map(|g| g.path.as_deref())
             .collect::<Vec<_>>();
         if paths.iter().any(|p| p.contains("token-if-nonempty")) {
@@ -731,10 +738,7 @@ fn working_directories<'a>(lines: impl Iterator<Item = &'a String>) -> Vec<Strin
             continue;
         };
         let directory = unquote(&captures[1]);
-        if !directory.is_empty()
-            && !directory.contains("${{")
-            && !directories.iter().any(|item| item == directory)
-        {
+        if !directory.is_empty() && !directory.contains("${{") {
             directories.push(directory.to_owned());
         }
     }
@@ -834,7 +838,7 @@ pub(crate) fn grants_id_token(block: Option<&Block>) -> Option<bool> {
     )
 }
 
-fn environment_name(block: Option<&Block>) -> Option<String> {
+pub(crate) fn environment_name(block: Option<&Block>) -> Option<String> {
     let block = block?;
     let value = if block.inline.starts_with('{') {
         INLINE_NAME
