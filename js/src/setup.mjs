@@ -234,10 +234,10 @@ export class SetupSession extends SetupChecks {
         this.stepResults?.some(
           (s) =>
             s.step === "ensure-central-credential-pair" &&
-            s.retry?.jobs?.length,
+            (s.replacement || s.retry?.jobs?.length),
         )
       ) {
-        // The targeted retry already ran. The following step verifies publication.
+        // Pair recovery owns the retry decision, including when evidence changed.
         return;
       }
       const { recoverRelease } = await import("./release-recovery.mjs");

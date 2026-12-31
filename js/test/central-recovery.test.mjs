@@ -81,3 +81,19 @@ test("recheck selected artifacts and attempts before allowing a repair", async (
     "unknown",
   );
 });
+
+test("recovery requires Portal confirmation for every selected group", async () => {
+  const { centralSelection } = await import("../src/central-recovery.mjs");
+  const input = {
+    ...fixture(),
+    names: ["CENTRAL_USERNAME", "CENTRAL_TOKEN"],
+    ownership: {
+      namespace: "io.github.acme",
+      verified_groups: ["io.github.acme"],
+    },
+  };
+  assert.equal(
+    (await centralSelection(input, input.github, input.parse)).status,
+    "unknown",
+  );
+});

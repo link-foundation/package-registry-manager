@@ -133,17 +133,17 @@ impl Session<'_> {
                 json!({"status":"unverified","reason":"Verify the signed-in Central account and namespace before replacing the pair","stop":true}),
             );
         }
-        let namespace = self
+        let ownership = self
             .step_results
             .iter()
             .find(|s| s["step"] == "verify-namespace" && s["status"] == "verified")
-            .map_or(&Value::Null, |s| &s["namespace"]);
+            .unwrap_or(&Value::Null);
         let input = crate::central_packagist::recovery_input(
             &self.step_context(),
             &slug,
             &names,
             &self.central_packages,
-            namespace,
+            ownership,
         )
         .await;
         if missing.is_empty() && input["previous"]["status"] != "eligible" {

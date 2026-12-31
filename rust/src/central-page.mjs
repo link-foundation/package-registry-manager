@@ -126,64 +126,77 @@ export default async function centralPage(expected, action = "read") {
     ) {
       return { status: "unknown", account };
     }
-    const names = entries
-      .map((e) => e.name)
-      .filter(
-        (name) =>
-          name === group ||
-          (group.startsWith(`${name}.`) && !["io", "io.github"].includes(name)),
-      );
-    const owner = names.sort((a, b) => b.length - a.length)[0];
-    const inherited = owner && owner !== group;
-    if (!owner && /^io\.github\.[^.]+\./.test(group)) {
-      return { status: "unknown", account, group_id: group };
-    }
-    const matches = entries.filter((entry) => entry.name === owner);
-    if (matches.length > 1) {
-      return { status: "ambiguous", account };
-    }
-    const entry = matches[0];
-    if (
-      entry &&
-      expected.organization &&
-      entry?.owningOrgName !== expected.organization
-    ) {
+    const resolveGroup = (group) => {
+      const names = entries
+        .map((e) => e.name)
+        .filter(
+          (name) =>
+            name === group ||
+            (group.startsWith(`${name}.`) &&
+              !["io", "io.github"].includes(name)),
+        );
+      const owner = names.sort((a, b) => b.length - a.length)[0];
+      const inherited = owner && owner !== group;
+      if (!owner && /^io\.github\.[^.]+\./.test(group)) {
+        return { status: "unknown", account, group_id: group };
+      }
+      const matches = entries.filter((entry) => entry.name === owner);
+      if (matches.length > 1) {
+        return { status: "ambiguous", account };
+      }
+      const entry = matches[0];
+      if (
+        entry &&
+        expected.organization &&
+        entry?.owningOrgName !== expected.organization
+      ) {
+        return {
+          status: "wrong-organization",
+          account,
+          namespace: owner,
+        };
+      }
+      if (entry?.userSuspended) {
+        return {
+          status: "unverified",
+          suspended: true,
+          account,
+          namespace: owner,
+        };
+      }
+      if (
+        entry &&
+        entry.state !== "VERIFIED" &&
+        (inherited || !["UNVERIFIED", "VERIFYING"].includes(entry.state))
+      ) {
+        return { status: "unknown", account };
+      }
       return {
-        status: "wrong-organization",
+        status: !entry
+          ? "missing"
+          : entry.state === "VERIFIED" && !entry.userSuspended
+            ? "verified"
+            : "unverified",
         account,
-        namespace: owner,
+        namespace: owner ?? group,
+        group_id: group,
+        state: entry?.state,
+        verification_key: entry?.verificationKey,
+        organization: entry?.owningOrgName,
+        namespace_id: entry?.id,
+        source: "authenticated-portal",
       };
-    }
-    if (entry?.userSuspended) {
-      return {
-        status: "unverified",
-        suspended: true,
-        account,
-        namespace: owner,
-      };
-    }
-    if (
-      entry &&
-      entry.state !== "VERIFIED" &&
-      (inherited || !["UNVERIFIED", "VERIFYING"].includes(entry.state))
-    ) {
-      return { status: "unknown", account };
-    }
-    return {
-      status: !entry
-        ? "missing"
-        : entry.state === "VERIFIED" && !entry.userSuspended
-          ? "verified"
-          : "unverified",
-      account,
-      namespace: owner ?? group,
-      group_id: group,
-      state: entry?.state,
-      verification_key: entry?.verificationKey,
-      organization: entry?.owningOrgName,
-      namespace_id: entry?.id,
-      source: "authenticated-portal",
     };
+    const state = resolveGroup(group);
+    if (state.status === "verified" && Array.isArray(expected.groups)) {
+      state.verified_groups = expected.groups.filter(
+        (id) =>
+          typeof id === "string" &&
+          /^[\w-]+(?:\.[\w-]+)*$/.test(id) &&
+          resolveGroup(id).status === "verified",
+      );
+    }
+    return state;
   }
   // Fallback to the actual signed-in UI. Require a unique exact namespace card.
   const cards = [

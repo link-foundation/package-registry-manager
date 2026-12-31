@@ -126,6 +126,13 @@ impl Session<'_> {
             Err(e) => return Err(e.into()),
         };
         let mut expected = json!({"namespace":namespace,"account":config["central"]["account"],"organization":config["central"]["organization"]});
+        expected["groups"] = json!(self
+            .central_packages
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|p| p["name"].as_str()?.split_once(':').map(|(group, _)| group))
+            .collect::<Vec<_>>());
         let url = "https://central.sonatype.com/publishing/namespaces";
         let deadline = std::time::Instant::now() + self.options.wait_timeout;
         let page = self.visible_automated().await?;

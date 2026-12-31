@@ -176,6 +176,9 @@ async function trace(pkg, ctx) {
   if (pkg.expected_version_exists === true || pkg.state === "published") {
     return { ...result, status: "published" };
   }
+  if (["pending", "processing"].includes(pkg.state)) {
+    return { ...result, status: pkg.state };
+  }
   const state = await artifact(pkg, version, ctx.fetch ?? globalThis.fetch);
   if (state !== "missing") {
     return { ...result, status: state };
@@ -432,12 +435,14 @@ export async function centralSelection(input, github, parse) {
   }
   const { workflow, run_id, head_sha, latest_attempt } = first;
   if (
-    input.namespace &&
+    input.ownership &&
     targets.some((target) => {
       const group = target.coordinate.split(":")[0];
-      return (
-        group !== input.namespace && !group.startsWith(`${input.namespace}.`)
-      );
+      return !(
+        input.ownership.verified_groups ?? [
+          input.ownership.group_id ?? input.ownership.namespace,
+        ]
+      ).includes(group);
     })
   ) {
     return {

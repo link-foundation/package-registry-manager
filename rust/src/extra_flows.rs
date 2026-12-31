@@ -30,9 +30,7 @@ fn describe(entries: &[Value]) -> String {
         .join(" + ")
 }
 
-/// Central publishing needs a provider-specific pair plus signing material; no
-/// OIDC is claimed. Missing secrets are requested, present ones are kept, and
-/// nothing is rotated or revoked.
+/// Central uses a matched token pair and separate signing material.
 #[must_use]
 pub fn maven_credential_steps(package: &Package) -> Vec<SetupStep> {
     let requirements = requirements(package, Registry::MavenCentral);
@@ -44,7 +42,7 @@ pub fn maven_credential_steps(package: &Package) -> Vec<SetupStep> {
             &format!("Ensure the Central user-token pair {}", describe(&pair)),
             StepKind::Api,
             format!(
-                "{} Generate a Central Portal user token (username + password pair) only when {} is missing, hold the values in memory, and store them as encrypted GitHub secrets through gh-manager. Existing secrets are kept; nothing is rotated or revoked.",
+                "{} Keep the Central Portal username + password pair {} unless incomplete or explicitly authorized for replacement after a verified upload failure. Store both fields as encrypted GitHub secrets through gh-manager. Pair recovery preserves the signing key.",
                 requirements["oidc_note"].as_str().unwrap_or_default(),
                 describe(&pair)
             ),

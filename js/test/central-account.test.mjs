@@ -371,3 +371,25 @@ test("a passive reader never requests credentials on an untrusted origin or repl
   await assert.rejects(readCentralPage(page, { namespace }, "register"));
   assert.equal(source.calls.length, 0);
 });
+
+test("a verified batch parent cannot authorize a suspended child", async () => {
+  const source = portal({
+    entries: [
+      { name: namespace, state: "VERIFIED" },
+      { name: `${namespace}.kotlin`, state: "VERIFIED", userSuspended: true },
+    ],
+  });
+  const expected = {
+    namespace,
+    groups: [namespace, `${namespace}.java`, `${namespace}.kotlin`],
+  };
+  const result = await vm.runInNewContext(
+    `(${centralPage})(${JSON.stringify(expected)})`,
+    source.context,
+  );
+  assert.deepEqual(
+    [...result.verified_groups],
+    [namespace, `${namespace}.java`],
+  );
+  assert.equal(source.calls.length, 2);
+});

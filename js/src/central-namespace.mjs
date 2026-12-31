@@ -43,6 +43,13 @@ export async function verifyNamespace(session, step) {
   );
   const expected = {
     namespace,
+    groups: session.options.centralPlans
+      ?.filter(
+        (p) =>
+          repositorySlug(p.repository) ===
+          repositorySlug(session.plan.repository),
+      )
+      .map((p) => p.package.name.split(":")[0]),
     account: config.central?.account,
     organization: config.central?.organization,
   };

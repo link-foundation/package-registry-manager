@@ -105,9 +105,7 @@ export function tokenFlow(item) {
 }
 
 /**
- * Central publishing needs a provider-specific pair plus signing material; no
- * OIDC is claimed. Missing secrets are requested, present ones are kept, and
- * nothing is rotated or revoked.
+ * Central uses a matched token pair and separate signing material.
  */
 export function mavenCredentialSteps(item) {
   const requirements =
@@ -126,7 +124,7 @@ export function mavenCredentialSteps(item) {
       confirm: true,
       secrets: pair,
       oidc: "unsupported",
-      description: `${requirements.oidc_note} Generate a Central Portal user token (username + password pair) only when ${describe(pair)} is missing, hold the values in memory, and store them as encrypted GitHub secrets through gh-manager. Existing secrets are kept; nothing is rotated or revoked.`,
+      description: `${requirements.oidc_note} Keep the Central Portal username + password pair ${describe(pair)} unless incomplete or explicitly authorized for replacement after a verified upload failure. Store both fields as encrypted GitHub secrets through gh-manager. Pair recovery preserves the signing key.`,
       url: "https://central.sonatype.com/usertoken",
     },
     {

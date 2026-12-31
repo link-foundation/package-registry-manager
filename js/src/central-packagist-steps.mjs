@@ -184,13 +184,14 @@ async function ensureCentralPair(session, step) {
     };
   }
   const github = services(session);
+  const ownership = session.stepResults?.find(
+    (s) => s.step === "verify-namespace" && s.status === "verified",
+  );
   const input = {
     slug,
     names,
     coordinate: session.plan.package.name,
-    namespace: session.stepResults?.find(
-      (s) => s.step === "verify-namespace" && s.status === "verified",
-    )?.namespace,
+    ownership,
     fetch: options.fetch,
     packages: (options.centralPlans ?? [session.plan])
       .filter((p) => repositorySlug(p.repository) === slug)

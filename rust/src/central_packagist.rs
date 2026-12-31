@@ -350,9 +350,9 @@ pub(crate) async fn recovery_input(
     slug: &str,
     names: &[String],
     packages: &Value,
-    namespace: &Value,
+    ownership: &Value,
 ) -> Value {
-    let mut input = json!({"operation":"central-recovery","slug":slug,"names":names,"coordinate":context.plan.package.name,"packages":packages,"namespace":namespace});
+    let mut input = json!({"operation":"central-recovery","slug":slug,"names":names,"coordinate":context.plan.package.name,"packages":packages,"ownership":ownership});
     input["previous"] = context
         .github
         .central_selection(input.clone())

@@ -489,6 +489,7 @@ test("authorized Central replacement stores one pair, preserves signing and retr
       status: "verified",
       account: "test",
       namespace: "io.github.acme",
+      verified_groups: ["io.github.acme", "io.github.acme.kotlin"],
     },
   ];
   instance.automatedPage = async () => ({
