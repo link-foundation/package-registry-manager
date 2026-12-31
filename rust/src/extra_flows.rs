@@ -142,15 +142,17 @@ pub fn token_flow(package: &Package) -> Vec<SetupStep> {
         let mut step = SetupStep::new(
             "verify-namespace",
             &format!(
-                "Verify the Central namespace{}",
+                "Verify Central access for group ID{}",
                 group.map_or(String::new(), |group| format!(" {group}"))
             ),
             StepKind::Browser,
-            "Sign in to the Central Portal and verify the namespace used by the package coordinates. Publishing stays blocked until the namespace reads back as verified.",
+            "Sign in to the Central Portal and check the exact namespace or an authorized parent for this group ID. Publishing stays blocked until the namespace reads back as verified.",
         )
         .url("https://central.sonatype.com/publishing/namespaces");
         if let Some(group) = group {
-            step = step.detail("namespace", json!(group));
+            step = step
+                .detail("namespace", json!(group))
+                .detail("group_id", json!(group));
         }
         steps.push(step.detail("state", json!("manual-prerequisite")));
         steps.extend(maven_credential_steps(package));

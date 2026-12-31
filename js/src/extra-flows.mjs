@@ -87,12 +87,12 @@ export function tokenFlow(item) {
     const group = /^([\w.-]+):/.exec(item.name ?? "")?.[1];
     steps.push({
       id: "verify-namespace",
-      title: `Verify the Central namespace${group ? ` ${group}` : ""}`,
+      title: `Verify Central access for group ID${group ? ` ${group}` : ""}`,
       kind: "browser",
       description:
-        "Sign in to the Central Portal and verify the namespace used by the package coordinates. Publishing stays blocked until the namespace reads back as verified.",
+        "Sign in to the Central Portal and check the exact namespace or an authorized parent for this group ID. Publishing stays blocked until the namespace reads back as verified.",
       url: "https://central.sonatype.com/publishing/namespaces",
-      ...(group ? { namespace: group } : {}),
+      ...(group ? { namespace: group, group_id: group } : {}),
       state: "manual-prerequisite",
     });
     return steps.concat(mavenCredentialSteps(item), [

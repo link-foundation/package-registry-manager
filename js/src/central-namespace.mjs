@@ -1,3 +1,4 @@
+import { readCentralPage } from "./central-read.mjs";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { activateSignInStrategy } from "./sign-in-strategy.mjs";
@@ -7,7 +8,7 @@ import { repositorySlug } from "./repository-identity.mjs";
 
 /** Namespace ownership comes from the authenticated Portal, never public search. */
 export async function verifyNamespace(session, step) {
-  const namespace = step.namespace;
+  const namespace = step.group_id ?? step.namespace;
   if (!namespace) {
     return {
       status: "manual-prerequisite",
@@ -53,11 +54,13 @@ export async function verifyNamespace(session, step) {
   );
   await page.goto("https://central.sonatype.com/publishing/namespaces");
   const inspect = async (action = "read") =>
-    page.evaluate(
-      `(${centralPage})(${JSON.stringify(expected)},${JSON.stringify(action)})`,
-    );
+    action === "read"
+      ? readCentralPage(page, expected)
+      : page.evaluate(
+          `(${centralPage})(${JSON.stringify(expected)},${JSON.stringify(action)})`,
+        );
   let state = await inspect().catch(() => ({ status: "transport-unknown" }));
-  if (["auth-required", "transport-unknown"].includes(state.status)) {
+  if (state.status === "auth-required") {
     const strategy = {};
     const deadline = Date.now() + (session.options.waitTimeoutMs ?? 600000);
     let checked = false;
@@ -120,7 +123,7 @@ export async function verifyNamespace(session, step) {
   const cleanup = async (proof) => {
     if (
       !proof ||
-      proof.namespace !== namespace ||
+      proof.namespace !== state.namespace ||
       proof.account !== state.account
     ) {
       return;
@@ -170,7 +173,7 @@ export async function verifyNamespace(session, step) {
     await cleanup(pending);
     return state;
   }
-  if (!["missing", "unverified"].includes(state.status)) {
+  if (state.suspended || !["missing", "unverified"].includes(state.status)) {
     return state;
   }
   expected.account = state.account;
@@ -289,7 +292,6 @@ export async function verifyNamespace(session, step) {
     await new Promise((resolve) =>
       setTimeout(resolve, session.options.pollIntervalMs ?? 1000),
     );
-    await page.goto("https://central.sonatype.com/publishing/namespaces");
     state = await inspect();
   }
   if (state.status === "verified") {

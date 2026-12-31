@@ -1,6 +1,22 @@
 /* global document */
 /** Official Portal UI endpoints, evaluated only in the dedicated signed-in page. */
 export default async function centralPage(expected, action = "read") {
+  if (globalThis.location && ["read", "tokens"].includes(action)) {
+    const { href, origin } = globalThis.location;
+    if (origin === "https://identity.sonatype.com") {
+      return { status: "auth-required" };
+    }
+    if (
+      origin !== "https://central.sonatype.com" ||
+      document.readyState === "loading"
+    ) {
+      return { status: "transition" };
+    }
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    if (href !== globalThis.location.href) {
+      return { status: "transition" };
+    }
+  }
   if (
     typeof globalThis.location !== "undefined" &&
     globalThis.location.origin !== "https://central.sonatype.com"
@@ -12,6 +28,7 @@ export default async function centralPage(expected, action = "read") {
       const response = await fetch(path, {
         method,
         credentials: "same-origin",
+        redirect: "error",
         cache: "no-store",
         headers: {
           accept: "application/json",
@@ -98,9 +115,30 @@ export default async function centralPage(expected, action = "read") {
     ? result.body
     : result.body?.namespaces;
   if (Array.isArray(entries)) {
-    const matches = entries.filter(
-      (entry) => entry.name === expected.namespace,
-    );
+    // Central permits subsections of a registered groupId. Only the
+    // signed-in account's most specific registration can prove ownership.
+    const group = expected.namespace;
+    if (
+      !/^[\w-]+(?:\.[\w-]+)*$/.test(group) ||
+      entries.some((e) => !e?.name || typeof e.name !== "string") ||
+      result.body?.nextPageToken ||
+      result.body?.totalCount > entries.length
+    ) {
+      return { status: "unknown", account };
+    }
+    const names = entries
+      .map((e) => e.name)
+      .filter(
+        (name) =>
+          name === group ||
+          (group.startsWith(`${name}.`) && !["io", "io.github"].includes(name)),
+      );
+    const owner = names.sort((a, b) => b.length - a.length)[0];
+    const inherited = owner && owner !== group;
+    if (!owner && /^io\.github\.[^.]+\./.test(group)) {
+      return { status: "unknown", account, group_id: group };
+    }
+    const matches = entries.filter((entry) => entry.name === owner);
     if (matches.length > 1) {
       return { status: "ambiguous", account };
     }
@@ -113,8 +151,23 @@ export default async function centralPage(expected, action = "read") {
       return {
         status: "wrong-organization",
         account,
-        namespace: expected.namespace,
+        namespace: owner,
       };
+    }
+    if (entry?.userSuspended) {
+      return {
+        status: "unverified",
+        suspended: true,
+        account,
+        namespace: owner,
+      };
+    }
+    if (
+      entry &&
+      entry.state !== "VERIFIED" &&
+      (inherited || !["UNVERIFIED", "VERIFYING"].includes(entry.state))
+    ) {
+      return { status: "unknown", account };
     }
     return {
       status: !entry
@@ -123,7 +176,8 @@ export default async function centralPage(expected, action = "read") {
           ? "verified"
           : "unverified",
       account,
-      namespace: expected.namespace,
+      namespace: owner ?? group,
+      group_id: group,
       state: entry?.state,
       verification_key: entry?.verificationKey,
       organization: entry?.owningOrgName,
