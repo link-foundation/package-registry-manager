@@ -334,6 +334,12 @@ async function resolveFallbacks({ report, slug }, github) {
     if (!pkg.token_fallbacks?.length) {
       continue;
     }
+    // A caller may reuse its inspection for a later offline report.
+    pkg.token_fallbacks = pkg.token_fallbacks.map((f) => ({
+      ...f,
+      availability: "unknown",
+      selected_method: "unknown",
+    }));
     for (const fallback of pkg.token_fallbacks) {
       if (fallback.unresolved) {
         continue;

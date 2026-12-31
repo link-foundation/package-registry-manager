@@ -20,7 +20,7 @@ export {
 } from "./publisher-patterns.mjs";
 
 const SPAWNED_SCRIPT =
-  /^\s*(?:(?:const|let|var)\s+\w+\s*=\s*|return\s+)?(?:spawn|execFile)(?:Sync)?\s*\(\s*["']npm["']\s*,\s*\[\s*["']run(?:-script)?["']\s*,\s*["']([\w:.-]+)["']\s*,?\s*\]\s*(?:\)|,\s*\{[^{}]*\})/gm;
+  /^[ \t]*(?:(?:const|let|var)\s+\w+\s*=\s*|return\s+)?(?:spawn|execFile)(?:Sync)?\s*\(\s*["']npm["']\s*,\s*\[\s*["']run(?:-script)?["']\s*,\s*["']([\w:.-]+)["']\s*,?\s*\]\s*(?:\)|,\s*\{[^{}]*\})/gm;
 const RUN_SCRIPT =
   /\bnpm\s+run(?:-script)?\s+([\w:.-]+)|\b(?:pnpm|yarn|bun)\s+(?:run\s+)?([\w:.-]+)/g;
 // `changesets/action` runs its `publish` (v1) or `publish-script` (v2) input.

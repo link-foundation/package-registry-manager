@@ -28,14 +28,14 @@ pub fn job_publishes(root: &Path, parsed: &ParsedWorkflow, job: &Job, registry: 
     let Some(pattern) = job_pattern(registry) else {
         return false;
     };
-    matches_commands(root, parsed, job, executable, Some(registry), pattern)
+    matches_commands(root, parsed, job, &executable, Some(registry), pattern)
 }
 
 pub(super) fn matches_commands(
     root: &Path,
     parsed: &ParsedWorkflow,
     job: &Job,
-    executable: Vec<String>,
+    executable: &[String],
     registry: Option<Registry>,
     pattern: &Regex,
 ) -> bool {
@@ -74,7 +74,7 @@ pub(super) fn matches_commands(
         }
     }
     let directories = working_directories(parsed.header.iter().chain(&job.lines));
-    commands_publish(root, &directories, &executable, registry, pattern)
+    commands_publish(root, &directories, executable, registry, pattern)
 }
 
 pub fn workspace_publisher(root: &Path, line: &str) -> bool {
@@ -88,7 +88,7 @@ pub fn workspace_publisher(root: &Path, line: &str) -> bool {
 
 static SPAWNED_SCRIPT: LazyLock<Regex> = LazyLock::new(|| {
     regex(
-        r#"(?m)^\s*(?:(?:const|let|var)\s+\w+\s*=\s*|return\s+)?(?:spawn|execFile)(?:Sync)?\s*\(\s*["']npm["']\s*,\s*\[\s*["']run(?:-script)?["']\s*,\s*["']([\w:.-]+)["']\s*,?\s*\]\s*(?:\)|,\s*\{[^{}]*\})"#,
+        r#"(?m)^[ \t]*(?:(?:const|let|var)\s+\w+\s*=\s*|return\s+)?(?:spawn|execFile)(?:Sync)?\s*\(\s*["']npm["']\s*,\s*\[\s*["']run(?:-script)?["']\s*,\s*["']([\w:.-]+)["']\s*,?\s*\]\s*(?:\)|,\s*\{[^{}]*\})"#,
     )
 });
 

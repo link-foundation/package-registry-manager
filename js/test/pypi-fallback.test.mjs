@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { detectPublisher } from "../src/publishers.mjs";
 import { providerOperation } from "../src/provider-driver.mjs";
+import { workflowReport } from "../src/status-workflows.mjs";
 
 const job = (name, password = true, environment = "") => `  ${name}:
     ${environment}
@@ -113,4 +114,49 @@ test("environment secrets are job specific and incomplete metadata stays unknown
   );
   assert.match(pkg.warnings.at(-1), /manual/);
   assert.doesNotMatch(pkg.warnings.at(-1), /auto|current/);
+});
+
+test("live metadata does not change later offline status on the same inspection", async () => {
+  const { workflow, fallbacks, warnings } = await publisher();
+  const inspection = {
+    repository: { root: ".", github_owner: "org", github_repository: "repo" },
+    packages: [
+      {
+        registry: "pypi",
+        publishable: true,
+        name: "codec",
+        manifest: "pyproject.toml",
+        version: "0.3.3",
+        manifest_version_exists: true,
+        workflow,
+        token_fallbacks: fallbacks,
+        warnings,
+      },
+    ],
+  };
+  const calls = [];
+  const options = {
+    noRelease: true,
+    registries: ["pypi"],
+    github: {
+      rest: {
+        request: async (url) => {
+          calls.push(url);
+          if (url.endsWith("page=1")) {
+            return { total_count: 2, secrets: [{ name: "OTHER" }] };
+          }
+          return { total_count: 2, secrets: [{ name: "PYPI_API_TOKEN" }] };
+        },
+      },
+    },
+  };
+  const live = await workflowReport(inspection, options);
+  assert.equal(live.packages[0].token_fallbacks[0].availability, "configured");
+  assert.equal(calls.length, 2);
+  const offline = await workflowReport(inspection, {
+    ...options,
+    offline: true,
+  });
+  assert.equal(offline.packages[0].token_fallbacks[0].availability, "unknown");
+  assert.equal(calls.length, 2);
 });
