@@ -101,6 +101,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 
 
+
+## [0.33.9] - 2026-12-31
+
+### Fixed
+
+- Trace missing Maven Central publications through reusable workflows and push attempts, check shared token failures and report a read-only recovery plan before retrying selected uploads.
+- Retry interrupted Portal reads on the same target and recognize verified parent namespaces for nested group IDs before requesting ownership proof.
+
 ## [0.33.8] - 2026-12-31
 
 ### Fixed
