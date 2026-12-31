@@ -299,8 +299,93 @@ export async function artifactEvidence({
   };
 }
 
+// Only list metadata visible to this repository. A partial list cannot prove absence.
+async function secretNames(rest, scope) {
+  const names = new Set();
+  for (let page = 1; ; page++) {
+    const data = await rest.request(`${scope}?per_page=100&page=${page}`);
+    if (!Array.isArray(data?.secrets)) {
+      return null;
+    }
+    const before = names.size;
+    for (const secret of data.secrets) {
+      if (!secret?.name || typeof secret.name !== "string") {
+        return null;
+      }
+      names.add(secret.name.toUpperCase());
+    }
+    if (names.size === data.total_count) {
+      return names;
+    }
+    if (
+      names.size === before ||
+      !Number.isInteger(data.total_count) ||
+      names.size > data.total_count
+    ) {
+      return null;
+    }
+  }
+}
+
+async function resolveFallbacks({ report, slug }, github) {
+  const cache = new Map();
+  const root = `/repos/${slug}`;
+  for (const pkg of report.packages ?? []) {
+    if (!pkg.token_fallbacks?.length) {
+      continue;
+    }
+    for (const fallback of pkg.token_fallbacks) {
+      if (fallback.unresolved) {
+        continue;
+      }
+      const scopes = [
+        `${root}/actions/secrets`,
+        `${root}/actions/organization-secrets`,
+      ];
+      if (fallback.environment) {
+        scopes.unshift(
+          `${root}/environments/${encodeURIComponent(fallback.environment)}/secrets`,
+        );
+      }
+      let unknown = false;
+      for (const scope of scopes) {
+        const names = await cachedRead(cache, scope, () =>
+          secretNames(github.rest, scope),
+        ).catch(() => null);
+        if (!names) {
+          unknown = true;
+        }
+        if (names?.has(fallback.secret.toUpperCase())) {
+          fallback.availability = "configured";
+          fallback.selected_method = "token";
+          break;
+        }
+      }
+      if (!unknown && fallback.availability !== "configured") {
+        fallback.availability = "absent";
+        fallback.selected_method = "oidc";
+      }
+    }
+    const pending = pkg.token_fallbacks.filter(
+      (f) => f.availability === "unknown",
+    );
+    pkg.warnings = (pkg.warnings ?? []).filter(
+      (w) => !w.startsWith("Secret availability unknown."),
+    );
+    if (pending.length) {
+      pkg.warnings.push(
+        `Secret availability unknown. ${pending.map((f) => `${f.workflow}/${f.job}: ${f.policy}`).join(", ")}`,
+      );
+    }
+  }
+}
+
 export async function branchEvidence(input, github, verifyPublic) {
   const { slug, report, health, verify, runId } = input;
+  await resolveFallbacks(input, github);
+  if (!health && !verify) {
+    return report;
+  }
   const reader = branchReader(github, slug);
   const branch = (await reader.read(`/repos/${slug}`)).default_branch;
   const tip = (

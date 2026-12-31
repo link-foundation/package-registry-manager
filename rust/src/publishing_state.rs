@@ -147,7 +147,27 @@ fn visit(
                 }
             }
             if registry == Registry::PyPi {
+                let mut fallbacks = Vec::new();
+                if policy == "token-if-nonempty-otherwise-oidc" {
+                    let block = child_block(&job.lines, child_indent(&job.lines), "environment");
+                    let environment = crate::publishers::environment_name(block.as_ref());
+                    let unresolved = caller.is_some() || (block.is_some() && environment.is_none());
+                    let password = rx(r#"password:\s*["']?\$\{\{\s*secrets\.(\w+)\s*\}\}"#);
+                    for step in split_steps(&job.lines.join("\n")) {
+                        if step.contains("pypa/gh-action-pypi-publish@") {
+                            if let Some(secret) = password.captures(step) {
+                                fallbacks.push(serde_json::json!({
+                                    "workflow": name, "job": job.name, "policy": policy,
+                                    "secret": &secret[1], "environment": environment,
+                                    "unresolved": unresolved, "availability": "unknown",
+                                    "selected_method": "unknown"
+                                }));
+                            }
+                        }
+                    }
+                }
                 found.1.push(AuthenticationFacts {
+                    fallbacks,
                     path: Some(format!("{name}/{}: {policy}", job.name)),
                     ..Default::default()
                 });
@@ -251,6 +271,8 @@ pub use crate::model::AuthenticationGate;
 pub struct AuthenticationFacts {
     /// Job-scoped credential selection.
     pub path: Option<String>,
+    /// Optional PyPI passwords scoped to the job.
+    pub fallbacks: Vec<serde_json::Value>,
     pub gate: Option<AuthenticationGate>,
     pub shell_fallback: bool,
     pub password_always_token: bool,

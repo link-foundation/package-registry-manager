@@ -566,9 +566,12 @@ impl Options {
                 }
             }
         }
-        if let Some(name) =
-            slug.filter(|_| !args.offline && (self.ci_health || self.verify_release))
-        {
+        if let Some(name) = slug.filter(|_| {
+            !args.offline
+                && (self.ci_health
+                    || self.verify_release
+                    || packages.iter().any(|p| p.get("token_fallbacks").is_some()))
+        }) {
             let input = json!({"operation":"status","slug":name,"report":report,"health":self.ci_health,"verify":self.verify_release && !self.no_release,"runId":self.run});
             if let Ok(result) = package_registry_manager::provider_driver::run(input, true).await {
                 report = result;
@@ -941,6 +944,17 @@ fn render(report: &Value) -> Result<()> {
         ))?;
         if let Some(action) = row["readiness"]["action"].as_str().filter(|a| *a != "none") {
             write_stdout(&format!("  publisher next: {action}\n"))?;
+        }
+        for f in row["token_fallbacks"].as_array().into_iter().flatten() {
+            let field = |key: &str| f[key].as_str().unwrap_or("unknown");
+            write_stdout(&format!(
+                "  {}/{}: {} fallback {}, selected method: {}\n",
+                field("workflow"),
+                field("job"),
+                field("secret"),
+                field("availability"),
+                field("selected_method")
+            ))?;
         }
         if let Some(method) = row["authentication_gate"]["selected_method"].as_str() {
             write_stdout(&format!("  authentication: {method}\n"))?;

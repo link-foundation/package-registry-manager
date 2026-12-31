@@ -132,7 +132,13 @@ export async function workflowReport(inspection, options) {
       ),
     );
   }
-  if (slug && !options.offline && (options.ciHealth || options.verifyRelease)) {
+  if (
+    slug &&
+    !options.offline &&
+    (options.ciHealth ||
+      options.verifyRelease ||
+      report.packages.some((p) => p.token_fallbacks?.length))
+  ) {
     try {
       return await providerOperation(
         {

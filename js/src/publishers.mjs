@@ -86,15 +86,18 @@ export async function detectPublisher(root, workflows, registry) {
     ["crates-io", "npm", "pypi", "nuget"].includes(registry) &&
     (result.workflow || result.candidates.length)
   ) {
-    const { policy, gates, operations, paths } = await publishingPolicies(
+    const { policy, gates, operations, fallbacks } = await publishingPolicies(
       root,
       workflows,
       registry,
       result.workflow,
     );
     result.policy = policy;
-    if (paths.some((p) => p.includes("token-if-nonempty"))) {
-      result.warnings.push(`Secret availability unknown. ${paths.join(", ")}`);
+    if (fallbacks.length) {
+      result.fallbacks = fallbacks;
+      result.warnings.push(
+        `Secret availability unknown. ${fallbacks.map((f) => `${f.workflow}/${f.job}: ${f.policy}`).join(", ")}`,
+      );
     }
     if (operations.size) {
       result.operation = operations.size === 1 ? "stage" : "direct-and-stage";
@@ -145,7 +148,7 @@ async function publishingPolicies(root, workflows, registry, selected) {
     ]),
   );
   const policies = [];
-  const paths = [];
+  const fallbacks = [];
   const operations = new Set();
   const gates = [];
   const visit = async (name, callerGrant, seen = new Set()) => {
@@ -234,7 +237,34 @@ async function publishingPolicies(root, workflows, registry, selected) {
             }
           }
         }
-        paths.push(`${name}/${job.name}: ${policy}`);
+        if (policy === "token-if-nonempty-otherwise-oidc") {
+          const block = childBlock(
+            job.lines,
+            childIndent(job.lines),
+            "environment",
+          );
+          const environment = environmentName(block);
+          for (const step of job.lines.join("\n").split(/(?=^[ \t]*- )/m)) {
+            if (!step.includes("pypa/gh-action-pypi-publish@")) {
+              continue;
+            }
+            const secret =
+              /password:\s*["']?\$\{\{\s*secrets\.(\w+)\s*\}\}/.exec(step)?.[1];
+            if (secret) {
+              fallbacks.push({
+                workflow: name,
+                job: job.name,
+                policy,
+                secret,
+                environment,
+                unresolved:
+                  callerGrant !== undefined || Boolean(block && !environment),
+                availability: "unknown",
+                selected_method: "unknown",
+              });
+            }
+          }
+        }
         policies.push(policy);
       }
     }
@@ -257,7 +287,7 @@ async function publishingPolicies(root, workflows, registry, selected) {
   if (!operations.has("stage")) {
     operations.clear();
   }
-  return { policy, gates, operations, paths };
+  return { policy, gates, operations, fallbacks };
 }
 
 async function detectPublisherDetails(root, workflows, registry) {

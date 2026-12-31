@@ -31,6 +31,11 @@ function packageLine(packageInfo, verbose) {
   if (packageInfo.publishing_policy) {
     lines.push(`  authentication: ${packageInfo.publishing_policy}`);
   }
+  for (const f of packageInfo.token_fallbacks ?? []) {
+    lines.push(
+      `  ${f.workflow}/${f.job}: ${f.secret} fallback ${f.availability}, selected method: ${f.selected_method}`,
+    );
+  }
   if (packageInfo.trusted_publishing === true) {
     lines.push("  latest release: trusted publishing observed");
   }

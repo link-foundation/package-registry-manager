@@ -428,6 +428,12 @@ fn with_publisher(
     let mut names = std::collections::BTreeSet::new();
     secrets.retain(|s| names.insert(s.secret.clone()));
     item.warnings.extend(publisher.warnings.iter().cloned());
+    if !publisher.fallbacks.is_empty() {
+        item.audit.insert(
+            "token_fallbacks".into(),
+            serde_json::json!(publisher.fallbacks),
+        );
+    }
     if publisher.policy.is_some() {
         item.publishing_policy.clone_from(&publisher.policy);
     }
