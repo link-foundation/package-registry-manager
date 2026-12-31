@@ -176,7 +176,7 @@ async function trace(pkg, ctx) {
   if (pkg.expected_version_exists === true || pkg.state === "published") {
     return { ...result, status: "published" };
   }
-  if (["pending", "processing"].includes(pkg.state)) {
+  if (pkg.state === "processing") {
     return { ...result, status: pkg.state };
   }
   const state = await artifact(pkg, version, ctx.fetch ?? globalThis.fetch);
@@ -221,6 +221,38 @@ async function trace(pkg, ctx) {
     if (!consumers.length) {
       continue;
     }
+    const attemptUrl = (n) =>
+      `https://github.com/${slug}/actions/runs/${run.id}/attempts/${n}`;
+    // Attempts may show only carried-over jobs while runners are queued.
+    if (run.status !== "completed") {
+      const queued = run.check_suite_id
+        ? await githubPages(
+            (url) => read(`${url}&status=queued`),
+            `${base}/check-suites/${run.check_suite_id}/check-runs`,
+            "check_runs",
+          ).catch(() => [])
+        : [];
+      const check = queued.find(
+        (c) =>
+          c.status === "queued" &&
+          consumers.some((target) => target.name === c.name),
+      );
+      const waiting = check || run.status === "queued";
+      return {
+        ...result,
+        run_id: run.id,
+        attempt: run.run_attempt,
+        attempt_url: attemptUrl(run.run_attempt),
+        job_id: check?.id,
+        status: waiting ? "queued" : "pending",
+        reason: waiting
+          ? "Waiting for a runner. No credential rejection is established."
+          : "Publishing attempt still active. Wait for completion before recovery.",
+      };
+    }
+    if (pkg.state === "pending") {
+      return { ...result, status: "pending" };
+    }
     for (let attempt = run.run_attempt; attempt >= 1; attempt--) {
       const jobs = await githubPages(
         read,
@@ -243,6 +275,7 @@ async function trace(pkg, ctx) {
         run_id: run.id,
         head_sha: run.head_sha,
         attempt,
+        attempt_url: attemptUrl(attempt),
         latest_attempt: run.run_attempt,
         job_id: job.id,
         pair,
@@ -252,7 +285,6 @@ async function trace(pkg, ctx) {
       };
       if (
         matched.length !== 1 ||
-        run.status !== "completed" ||
         run.conclusion !== "failure" ||
         job.conclusion !== "failure" ||
         !job.steps?.some(

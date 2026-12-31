@@ -133,6 +133,16 @@ impl Session<'_> {
             .flatten()
             .filter_map(|p| p["name"].as_str()?.split_once(':').map(|(group, _)| group))
             .collect::<Vec<_>>());
+        let scope = json!([
+            cwd,
+            plan_slug(self.plan),
+            expected["account"],
+            expected["organization"]
+        ]);
+        let cache_key = |group: &str| json!([scope, group]).to_string();
+        if let Some(cached) = self.central_namespaces.get(&cache_key(namespace)) {
+            return Ok(cached.clone());
+        }
         let url = "https://central.sonatype.com/publishing/namespaces";
         let deadline = std::time::Instant::now() + self.options.wait_timeout;
         let page = self.visible_automated().await?;
@@ -170,6 +180,24 @@ impl Session<'_> {
             Err(e) => return Err(e.into()),
         };
         if state["status"] == "verified" {
+            for access in state["verified_access"]
+                .take()
+                .as_array()
+                .into_iter()
+                .flatten()
+            {
+                if let Some(group) = access["group_id"].as_str() {
+                    self.central_namespaces.insert(
+                        cache_key(group),
+                        json!({
+                            "status":"verified","state":"VERIFIED","group_id":group,
+                            "namespace":access["namespace"],"organization":access["organization"],
+                            "namespace_id":access["namespace_id"],"account":state["account"],
+                            "verified_groups":state["verified_groups"],"source":state["source"]
+                        }),
+                    );
+                }
+            }
             cleanup(&pending, &mut state, &file, cwd).await;
             return Ok(state);
         }

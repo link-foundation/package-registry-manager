@@ -60,6 +60,7 @@ export async function executePlans(plans, options, summary = true) {
     rotatedSecrets: options.rotatedSecrets ?? new Map(),
     recoveryChanges: new Map(),
     centralPairs: new Map(),
+    centralNamespaces: new Map(),
     centralPlans: plans.filter(
       (p) => p.registry === "maven-central" && !p.skipped_reason,
     ),

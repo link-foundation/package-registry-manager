@@ -14,7 +14,9 @@ export async function readCentralPage(page, expected, action = "read") {
       }
     } catch (error) {
       if (
-        !/execution context|navigation|document unloaded/i.test(error.message)
+        !/execution context|navigation|document unloaded|timed? ?out/i.test(
+          error.message,
+        )
       ) {
         break;
       }

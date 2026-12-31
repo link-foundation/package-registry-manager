@@ -484,6 +484,8 @@ async fn retry_selection(
     Ok(json!({
         "status": result["status"],
         "run": result["runUrl"],
+        "attempt_url":result["runAttempt"].as_u64().map(|attempt| format!("https://github.com/{slug}/actions/runs/{run_id}/attempts/{attempt}")),
+        "run_status":result["runStatus"],
         "jobs": causal,
         "head_sha": fresh["head_sha"],
     }))

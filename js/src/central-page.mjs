@@ -41,11 +41,16 @@ export default async function centralPage(expected, action = "read") {
         status: response.status,
         body: response.ok ? await response.json().catch(() => null) : null,
       };
-    } catch {
-      return { status: "transport" };
+    } catch (error) {
+      return {
+        status: error.name === "TimeoutError" ? "timeout" : "transport",
+      };
     }
   };
   const user = await request("/api/auth/me");
+  if (user.status === "timeout" && ["read", "tokens"].includes(action)) {
+    return { status: "transition" };
+  }
   const account = user.body?.sub;
   if (!account) {
     return {
@@ -111,6 +116,9 @@ export default async function centralPage(expected, action = "read") {
     }
   }
   const result = await request(base);
+  if (result.status === "timeout" && action === "read") {
+    return { status: "transition" };
+  }
   const entries = Array.isArray(result.body)
     ? result.body
     : result.body?.namespaces;
@@ -189,11 +197,20 @@ export default async function centralPage(expected, action = "read") {
     };
     const state = resolveGroup(group);
     if (state.status === "verified" && Array.isArray(expected.groups)) {
-      state.verified_groups = expected.groups.filter(
-        (id) =>
-          typeof id === "string" &&
-          /^[\w-]+(?:\.[\w-]+)*$/.test(id) &&
-          resolveGroup(id).status === "verified",
+      state.verified_access = [...new Set(expected.groups)]
+        .filter(
+          (id) => typeof id === "string" && /^[\w-]+(?:\.[\w-]+)*$/.test(id),
+        )
+        .map(resolveGroup)
+        .filter((entry) => entry.status === "verified")
+        .map(({ group_id, namespace, organization, namespace_id }) => ({
+          group_id,
+          namespace,
+          organization,
+          namespace_id,
+        }));
+      state.verified_groups = state.verified_access.map(
+        (entry) => entry.group_id,
       );
     }
     return state;

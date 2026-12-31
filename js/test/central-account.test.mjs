@@ -393,3 +393,43 @@ test("a verified batch parent cannot authorize a suspended child", async () => {
   );
   assert.equal(source.calls.length, 2);
 });
+
+test("a transient account timeout retries once and the batch reuses verified ownership", async () => {
+  const source = portal({ entries: [{ name: namespace, state: "VERIFIED" }] });
+  const fetch = source.context.fetch;
+  let count = 0;
+  source.context.fetch = (...args) => {
+    if (++count === 1) {
+      throw new globalThis.DOMException("timed out", "TimeoutError");
+    }
+    return fetch(...args);
+  };
+  const repository = { github_owner: "acme", github_repository: "library" };
+  const groups = [namespace, `${namespace}.kotlin`];
+  let pages = 0;
+  const session = {
+    plan: { repository },
+    options: {
+      github: {},
+      centralNamespaces: new Map(),
+      centralPlans: groups.map((group) => ({
+        repository,
+        package: { name: `${group}:lib` },
+      })),
+    },
+    automatedPage: async () => {
+      pages++;
+      return {
+        goto: async () => {},
+        evaluate: (script) => vm.runInNewContext(script, source.context),
+      };
+    },
+  };
+  for (const group of groups) {
+    const result = await verifyNamespace(session, { group_id: group });
+    assert.equal(result.status, "verified");
+    assert.equal(result.group_id, group);
+  }
+  assert.equal(pages, 1);
+  assert.equal(count, 3);
+});

@@ -53,6 +53,19 @@ export async function verifyNamespace(session, step) {
     account: config.central?.account,
     organization: config.central?.organization,
   };
+  const cache = session.options.centralNamespaces;
+  const cacheKey = (group) =>
+    JSON.stringify([
+      session.options.repository,
+      repositorySlug(session.plan.repository),
+      expected.account,
+      expected.organization,
+      group,
+    ]);
+  const cached = cache?.get(cacheKey(namespace));
+  if (cached) {
+    return { ...cached };
+  }
   const page = await session.automatedPage(
     { ...session.options.browserOptions, importScope: "domains" },
     true,
@@ -177,6 +190,17 @@ export async function verifyNamespace(session, step) {
     }
   };
   if (state.status === "verified") {
+    for (const access of state.verified_access ?? []) {
+      cache?.set(cacheKey(access.group_id), {
+        ...access,
+        account: state.account,
+        status: "verified",
+        state: "VERIFIED",
+        verified_groups: state.verified_groups,
+        source: state.source,
+      });
+    }
+    delete state.verified_access;
     await cleanup(pending);
     return state;
   }

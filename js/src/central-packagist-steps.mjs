@@ -357,6 +357,10 @@ async function retryCausalJobs(session, input, previous) {
   return {
     status: result.status,
     run: result.runUrl,
+    attempt_url: result.runAttempt
+      ? `https://github.com/${input.slug}/actions/runs/${fresh.run_id}/attempts/${result.runAttempt}`
+      : undefined,
+    run_status: result.runStatus,
     jobs: fresh.jobs,
     head_sha: fresh.head_sha,
   };

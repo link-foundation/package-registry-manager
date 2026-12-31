@@ -113,3 +113,44 @@ test("POM comments cannot join fragments into a matching artifact ID", async () 
   };
   assert.equal((await centralRecovery(input))[0].status, "unknown");
 });
+
+test("queued checks on a new attempt take precedence over carried-over failures", async () => {
+  const input = fixture();
+  const run = await input.github.runs.get();
+  input.github.runs.list = async () => [
+    {
+      ...run,
+      run_attempt: 4,
+      status: "in_progress",
+      conclusion: null,
+      check_suite_id: 42,
+    },
+  ];
+  const read = input.github.rest.request;
+  input.github.rest.request = async (url) => {
+    if (url.includes("/check-suites/42/check-runs")) {
+      assert.match(url, /status=queued/);
+      return {
+        check_runs: ["java", "kotlin"].map((lang, i) => ({
+          name: `release / ${lang} / publishToMavenCentral`,
+          status: "queued",
+          id: 201 + i,
+        })),
+      };
+    }
+    return read(url);
+  };
+  const plans = await centralRecovery(input);
+  assert.deepEqual(
+    plans.map((p) => [p.status, p.job_id]),
+    [
+      ["queued", 201],
+      ["queued", 202],
+    ],
+  );
+  assert.equal(
+    plans[0].attempt_url,
+    "https://github.com/acme/lib/actions/runs/7/attempts/4",
+  );
+  assert.ok(plans.every((p) => !p.cause && !p.action));
+});
