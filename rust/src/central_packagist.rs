@@ -7,7 +7,6 @@ use crate::github::GithubGateway;
 use crate::model::{Registry, SetupPlan, SetupStep};
 use crate::registry_state::RegistryClient;
 use anyhow::Result;
-use regex::Regex;
 use serde_json::{json, Value};
 use std::path::Path;
 use std::time::Duration;
@@ -39,8 +38,6 @@ pub fn read_central_pair_script() -> String {
         .1;
     format!("({source})()")
 }
-
-const MISSING_SECRET: &str = r"(?i)secrets? (?:are |is )?missing|missing (?:secrets?|credentials?)|(?:CENTRAL_USERNAME|CENTRAL_TOKEN|GPG_PRIVATE_KEY|GPG_PASSPHRASE)[^\n]*(?:not set|missing|empty)";
 
 /// Everything a generated step reads: the plan, a GitHub gateway, and a
 /// registry HTTP client whose endpoints tests can override.
@@ -325,6 +322,44 @@ pub async fn store_central_pair_with_expiry(
     values: [&str; 2],
     expires_at: Option<&str>,
 ) -> Result<Value> {
+    let input = recovery_input(
+        context,
+        slug,
+        names,
+        &json!([context.plan.package]),
+        &Value::Null,
+    )
+    .await;
+    store_selected_pair(context, slug, names, values, expires_at, input, false).await
+}
+
+#[allow(clippy::future_not_send)]
+pub(crate) async fn recovery_input(
+    context: &StepContext<'_, impl GithubGateway>,
+    slug: &str,
+    names: &[String],
+    packages: &Value,
+    namespace: &Value,
+) -> Value {
+    let mut input = json!({"operation":"central-recovery","slug":slug,"names":names,"coordinate":context.plan.package.name,"packages":packages,"namespace":namespace});
+    input["previous"] = context
+        .github
+        .central_selection(input.clone())
+        .await
+        .unwrap_or_default();
+    input
+}
+
+#[allow(clippy::future_not_send)]
+pub(crate) async fn store_selected_pair(
+    context: &StepContext<'_, impl GithubGateway>,
+    slug: &str,
+    names: &[String],
+    values: [&str; 2],
+    expires_at: Option<&str>,
+    input: Value,
+    replacement: bool,
+) -> Result<Value> {
     for (name, value) in names.iter().zip(values) {
         let mut args = vec![
             "secret".into(),
@@ -347,9 +382,9 @@ pub async fn store_central_pair_with_expiry(
             "stop": true,
         }));
     }
-    let retry = retry_causal_jobs(context, slug, names).await?;
+    let retry = retry_selection(context, slug, input).await?;
     Ok(
-        json!({"status":"configured","secrets":names,"retry":retry,"expiry":{"status":if expires_at.is_some() {"server-reported"} else {"unknown"},"expires_at":expires_at}}),
+        json!({"status":"configured","secrets":names,"retry":retry,"replacement":replacement,"expiry":{"status":if expires_at.is_some() {"server-reported"} else {"unknown"},"expires_at":expires_at}}),
     )
 }
 
@@ -371,63 +406,33 @@ pub async fn retry_causal_jobs(
     slug: &str,
     names: &[String],
 ) -> Result<Value> {
-    let Some(workflow) = context.plan.package.workflow.as_deref() else {
-        return Ok(json!({"status":"not-run","reason":"no publishing workflow to retry"}));
-    };
-    let github = context.github;
-    let repository = github
-        .rest(&format!("repos/{slug}"), context.cwd)
-        .await?
-        .unwrap_or_default();
-    let branch = repository["default_branch"].as_str().unwrap_or("main");
-    let runs = github
-        .release_runs(slug, workflow, branch, context.cwd)
-        .await?;
-    let Some(failed) = runs
-        .as_array()
-        .into_iter()
-        .flatten()
-        .max_by_key(|run| run["id"].as_u64().unwrap_or_default())
-        .filter(|run| run["conclusion"] == "failure")
-    else {
-        return Ok(json!({"status":"not-needed","reason":"no failed main run"}));
-    };
-    let run_id = failed["id"].as_u64().unwrap_or_default();
-    let auth = Regex::new(
-        &std::iter::once(MISSING_SECRET.to_owned())
-            .chain(crate::github::failure_patterns(Some(
-                Registry::MavenCentral,
-            )))
-            .collect::<Vec<_>>()
-            .join("|"),
-    )?;
-    let jobs = crate::github::run_jobs(
-        github,
-        &format!("repos/{slug}/actions/runs/{run_id}/jobs"),
-        context.cwd,
+    let input = recovery_input(
+        context,
+        slug,
+        names,
+        &json!([context.plan.package]),
+        &Value::Null,
     )
-    .await?;
-    let mut causal = Vec::new();
-    for job in jobs["jobs"].as_array().into_iter().flatten() {
-        if job["conclusion"] != "failure" {
-            continue;
-        }
-        let Some(id) = job["id"].as_u64() else {
-            continue;
-        };
-        if let Ok(log) = github.job_log(slug, id, context.cwd).await {
-            if auth.is_match(&log) && names.iter().any(|name| log.contains(name.as_str())) {
-                causal.push(id);
-            }
-        }
+    .await;
+    retry_selection(context, slug, input).await
+}
+
+#[allow(clippy::future_not_send)]
+async fn retry_selection(
+    context: &StepContext<'_, impl GithubGateway>,
+    slug: &str,
+    input: Value,
+) -> Result<Value> {
+    if input["previous"]["status"] != "eligible" {
+        return Ok(input["previous"].clone());
     }
-    if causal.is_empty() {
-        return Ok(json!({
-            "status": "unknown",
-            "reason": "no failed job log names the stored Central secrets; unrelated CI was not restarted",
-            "run": failed["html_url"],
-        }));
-    }
+    let github = context.github;
+    let fresh = github.central_selection(input).await.unwrap_or_default();
+    let Some(causal) = fresh["jobs"].as_array().filter(|jobs| !jobs.is_empty()) else {
+        return Ok(fresh);
+    };
+    let workflow = &fresh["workflow"];
+    let run_id = &fresh["run_id"];
     let request = json!({
         "repo": slug,
         "workflow": workflow,
@@ -454,9 +459,9 @@ pub async fn retry_causal_jobs(
         .await?;
     Ok(json!({
         "status": result["status"],
-        "run": if result["runUrl"].is_null() { failed["html_url"].clone() } else { result["runUrl"].clone() },
+        "run": result["runUrl"],
         "jobs": causal,
-        "head_sha": failed["head_sha"],
+        "head_sha": fresh["head_sha"],
     }))
 }
 

@@ -1,3 +1,4 @@
+import { centralSelection } from "./central-recovery.mjs";
 // Shared by both packages. Only structured, redacted results cross stdio.
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -133,6 +134,16 @@ export async function providerOperation(input, github) {
       );
     }
   }
+  if (input.operation === "central-recovery") {
+    const { parse } = input.client
+      ? await client(input.client, "yaml")
+      : await import("yaml");
+    return centralSelection(
+      input,
+      github ?? (await services(input.client)),
+      parse,
+    );
+  }
   if (input.operation === "chain") {
     const api = github ?? (await services(input.client));
     return releaseChain({ ...input, read: (path) => api.rest.request(path) });
@@ -140,7 +151,13 @@ export async function providerOperation(input, github) {
   if (input.operation === "status") {
     try {
       return await branchEvidence(
-        input,
+        {
+          ...input,
+          loadYaml:
+            input.loadYaml ??
+            (() =>
+              input.client ? client(input.client, "yaml") : import("yaml")),
+        },
         github ?? (await services(input.client)),
         verifyPublic,
       );

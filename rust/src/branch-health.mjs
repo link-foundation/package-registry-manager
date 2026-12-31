@@ -1,3 +1,4 @@
+import { centralRecovery } from "./central-recovery.mjs";
 import { cachedRead, releaseChain, uploadMethods } from "./nuget-proof.mjs";
 
 export function auditVerdict(job, log = "") {
@@ -406,6 +407,29 @@ export async function branchEvidence(input, github, verifyPublic) {
       ...context,
       releases: report.releases,
     }).catch(() => ({ state: "unavailable" }));
+    const packages = (report.packages ?? []).filter(
+      (p) => p.registry === "maven-central",
+    );
+    if (packages.length) {
+      const { parse } = await (input.loadYaml?.() ?? import("yaml"));
+      report.ci_health.central_recovery = await centralRecovery({
+        ...context,
+        github,
+        packages,
+        parse,
+        fetch: input.fetch,
+      });
+      for (const recovery of report.ci_health.central_recovery) {
+        const pkg = packages.find(
+          (p) =>
+            p.name === recovery.coordinate &&
+            (p.expected_version ?? p.version) === recovery.version,
+        );
+        if (pkg && (recovery.action || recovery.reason)) {
+          pkg.action = recovery.action ?? recovery.reason;
+        }
+      }
+    }
   }
   if (verify) {
     for (const pkg of report.packages.filter((p) => p.registry === "nuget")) {

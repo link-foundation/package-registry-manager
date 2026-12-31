@@ -118,6 +118,21 @@ struct FakeGithub {
 
 #[allow(clippy::unused_async_trait_impl)]
 impl GithubGateway for FakeGithub {
+    async fn central_selection(&self, input: Value) -> Result<Value> {
+        assert_eq!(input["operation"], "central-recovery");
+        assert_eq!(input["names"], json!(["CENTRAL_USERNAME", "CENTRAL_TOKEN"]));
+        if self.runs.is_null() {
+            return Ok(json!({"status":"not-run"}));
+        }
+        let run = &self.runs[0];
+        let mut selection = json!({"status":"eligible","workflow":"js.yml","run_id":run["id"]});
+        if !input["previous"].is_null() {
+            assert_eq!(input["previous"], selection);
+            selection["jobs"] = json!([self.jobs[0]["id"]]);
+        }
+        Ok(selection)
+    }
+
     async fn call(&self, args: &[String], input: Option<&str>, _: &Path) -> Result<Value> {
         match (args[0].as_str(), args[1].as_str()) {
             ("secret", "get-metadata") if args[3] == "--org" => anyhow::bail!("forbidden"),

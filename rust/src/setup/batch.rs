@@ -352,6 +352,15 @@ pub async fn execute_plans_with_output(
         let mut session = Session::new(plan, options);
         session.secret_list = secrets.remove(options.repository);
         session.central_pairs = central_pairs;
+        if plan.registry == crate::Registry::MavenCentral {
+            session.central_packages = serde_json::json!(plans
+                .iter()
+                .filter(|p| p.registry == plan.registry
+                    && p.repository.root == plan.repository.root
+                    && p.skipped_reason.is_none())
+                .map(|p| &p.package)
+                .collect::<Vec<_>>());
+        }
         session.toggle("crates-verified", crates_verified && browser.is_some());
         session.browser = browser.take();
         session.browser_headless = browser_headless;

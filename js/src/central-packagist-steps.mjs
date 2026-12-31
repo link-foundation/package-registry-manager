@@ -15,7 +15,8 @@ import readCentralPair from "./central-token-page.mjs";
 import { verifyNamespace } from "./central-namespace.mjs";
 import { verifyCentralPublication } from "./central-publication.mjs";
 import { githubServices } from "./github.mjs";
-import { AUTH_FAILURE_PATTERNS } from "./publishing-policy.mjs";
+import { centralSelection } from "./central-recovery.mjs";
+import { parse } from "yaml";
 import { repositorySlug } from "./repository-identity.mjs";
 import { verifySwiftConsumer, verifySwiftRelease } from "./swift-release.mjs";
 
@@ -37,15 +38,20 @@ export const CENTRAL_PACKAGIST_STEPS = new Set([
   "verify-gradle-toolchain",
 ]);
 
-const MISSING_SECRET =
-  /secrets? (?:are |is )?missing|missing (?:secrets?|credentials?)|(?:CENTRAL_USERNAME|CENTRAL_TOKEN|GPG_PRIVATE_KEY|GPG_PASSPHRASE)[^\n]*(?:not set|missing|empty)/i;
-
 /** Runs one generated Central/Packagist/SwiftPM step. */
 export async function runCentralPackagistStep(session, step) {
   const handlers = {
     "ensure-central-credential-pair": ensureCentralPair,
     "verify-namespace": verifyNamespace,
-    "ensure-signing-key": ensureSigningKey,
+    "ensure-signing-key": async (session, step) =>
+      session.stepResults?.some(
+        (s) => s.step === "ensure-central-credential-pair" && s.replacement,
+      )
+        ? {
+            status: "not-used",
+            reason: "Central pair recovery preserves signing material",
+          }
+        : ensureSigningKey(session, step),
     "verify-central-publication": verifyRecoveredPublication,
     "ensure-packagist-package": ensurePackagistPackage,
     "verify-packagist-package": async (session) => {
@@ -142,6 +148,7 @@ async function ensureCentralPair(session, step) {
       ...(expiry.expired ? { stop: true } : {}),
       secrets: present,
       retry: session.options.centralPairs?.get(key),
+      replacement: session.options.centralPairs?.has(key),
       reason: `Existing Central secrets kept. Presence does not prove validity. Authorize matched replacement with PRM_REPLACE_CENTRAL_PAIR=${slug}`,
       expiry,
     };
@@ -174,6 +181,34 @@ async function ensureCentralPair(session, step) {
       reason:
         "Verify the signed-in Central account and namespace before replacing the pair",
       stop: true,
+    };
+  }
+  const github = services(session);
+  const input = {
+    slug,
+    names,
+    coordinate: session.plan.package.name,
+    namespace: session.stepResults?.find(
+      (s) => s.step === "verify-namespace" && s.status === "verified",
+    )?.namespace,
+    fetch: options.fetch,
+    packages: (options.centralPlans ?? [session.plan])
+      .filter((p) => repositorySlug(p.repository) === slug)
+      .map((p) => p.package),
+  };
+  const selection =
+    options.noRetry && missing.length
+      ? { status: "not-run" }
+      : await centralSelection(input, github, parse).catch(() => ({
+          status: "unknown",
+        }));
+  if (!missing.length && selection.status !== "eligible") {
+    return {
+      status: "unverified",
+      stop: true,
+      reason:
+        "No current failed publication proves this pair needs replacement. Check status --ci-health.",
+      retry: selection,
     };
   }
   const replaces = present.length
@@ -228,7 +263,6 @@ async function ensureCentralPair(session, step) {
       stop: true,
     };
   }
-  const github = services(session);
   const values = [pair.username, pair.password];
   // The pair is matched: both fields are written together after the
   // explicit confirmation above, never one silently.
@@ -261,11 +295,14 @@ async function ensureCentralPair(session, step) {
       }),
     );
   }
-  const retry = await retryCausalJobs(session, slug, names);
+  const retry = options.noRetry
+    ? { status: "not-run" }
+    : await retryCausalJobs(session, input, selection);
   session.options.centralPairs?.set(key, retry);
   session.conditions.add("central-pair-stored");
   return {
     status: "configured",
+    replacement: !missing.length,
     secrets: names,
     expiry: {
       status: pair.expires_at ? "server-reported" : "unknown",
@@ -280,63 +317,32 @@ async function ensureCentralPair(session, step) {
  * Settings-only repair: restart only the failed main jobs whose logs show
  * the missing Central secrets, then follow them through gh-manager.
  */
-async function retryCausalJobs(session, slug, names) {
-  const workflow = session.plan.package.workflow;
-  if (!workflow || session.options.noRetry) {
-    return { status: "not-run", reason: "no publishing workflow to retry" };
+async function retryCausalJobs(session, input, previous) {
+  if (previous.status !== "eligible") {
+    return previous;
   }
   const github = services(session);
-  const repo = await github.rest.request(`/repos/${slug}`);
-  const runs = await github.runs.list(slug, {
-    workflow,
-    branch: repo.default_branch,
-    limit: 20,
-  });
-  const failed = runs.slice().sort((a, b) => b.id - a.id)[0];
-  if (failed?.conclusion !== "failure") {
-    return { status: "not-needed", reason: "no failed main run" };
-  }
-  const auth = new RegExp(
-    [MISSING_SECRET.source, ...(AUTH_FAILURE_PATTERNS["maven-central"] ?? [])]
-      .filter(Boolean)
-      .join("|"),
-    "i",
-  );
-  const causal = [];
-  for (const job of await github.runs.jobs(slug, failed.id)) {
-    if (job.conclusion !== "failure") {
-      continue;
-    }
-    const log = await github.runs.jobLog(slug, job.id).catch(() => null);
-    if (
-      typeof log === "string" &&
-      auth.test(log) &&
-      names.some((name) => log.includes(name))
-    ) {
-      causal.push(job.id);
-    }
-  }
-  if (!causal.length) {
-    return {
-      status: "unknown",
-      reason:
-        "no failed job log names the stored Central secrets; unrelated CI was not restarted",
-      run: failed.html_url,
-    };
+  const fresh = await centralSelection(
+    { ...input, previous },
+    github,
+    parse,
+  ).catch(() => ({ status: "unknown" }));
+  if (!fresh.jobs?.length) {
+    return fresh;
   }
   const result = await github.repair.verify({
-    repo: slug,
-    workflow,
-    runId: failed.id,
-    jobIds: causal,
+    repo: input.slug,
+    workflow: fresh.workflow,
+    runId: fresh.run_id,
+    jobIds: fresh.jobs,
     changes: [{ kind: "setting", changed: true, verified: true }],
     timeout: session.options.waitTimeoutMs ?? 600000,
   });
   return {
     status: result.status,
-    run: result.runUrl ?? failed.html_url,
-    jobs: causal,
-    head_sha: failed.head_sha,
+    run: result.runUrl,
+    jobs: fresh.jobs,
+    head_sha: fresh.head_sha,
   };
 }
 

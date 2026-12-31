@@ -1,3 +1,4 @@
+import { centralFixture } from "./central-fixture.mjs";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -196,28 +197,20 @@ test("Central pair: declining the confirmation is an interruption, not success",
 });
 
 test("Central pair: a confirmed new pair is stored, read back, and retries only causal jobs", async () => {
-  const github = fakeGithub({
-    runs: [
-      {
-        id: 7,
-        conclusion: "failure",
-        html_url: "https://github.com/x/y/actions/runs/7",
-      },
-    ],
-    jobs: [
-      { id: 1, conclusion: "failure" },
-      { id: 2, conclusion: "failure" },
-    ],
-    logs: {
-      1: "Error: CENTRAL_USERNAME secret is missing",
-      2: "test failure unrelated to credentials",
-    },
-  });
+  const github = fakeGithub();
+  const evidence = centralFixture();
+  github.rest = evidence.github.rest;
+  github.runs = {
+    ...evidence.github.runs,
+    jobLog: async () => "Error: CENTRAL_USERNAME secret is missing",
+  };
   const logs = [];
   const { instance } = session("maven-central", {
     github,
     prompt: async () => "y",
   });
+  instance.plan.package = evidence.packages[1];
+  instance.plan.repository = { github_owner: "acme", github_repository: "lib" };
   instance.log = (message) => logs.push(message);
   instance.automatedPage = async (options) => {
     assert.equal(options.importScope, "domains");
@@ -236,7 +229,7 @@ test("Central pair: a confirmed new pair is stored, read back, and retries only 
     github.writes.map((w) => w.name),
     ["CENTRAL_USERNAME", "CENTRAL_TOKEN"],
   );
-  assert.deepEqual(github.verifies[0].jobIds, [1]);
+  assert.deepEqual(github.verifies[0].jobIds, [102]);
   assert.equal(result.retry.status, "verified");
   assert.ok(!JSON.stringify(logs).includes("secret-xyz"));
   assert.ok(!JSON.stringify(result).includes("secret-xyz"));
@@ -458,4 +451,68 @@ test("Central refuses a revoked or expired pair without storing values", async (
     assert.equal((await instance.runStep(step)).status, "unverified");
     assert.equal(github.writes.length, 0);
   }
+});
+
+test("authorized Central replacement stores one pair, preserves signing and retries only missing consumers", async (t) => {
+  const saved = process.env.PRM_REPLACE_CENTRAL_PAIR;
+  process.env.PRM_REPLACE_CENTRAL_PAIR = "acme/lib";
+  t.after(() => {
+    if (saved === undefined) {
+      delete process.env.PRM_REPLACE_CENTRAL_PAIR;
+    } else {
+      process.env.PRM_REPLACE_CENTRAL_PAIR = saved;
+    }
+  });
+  const evidence = centralFixture();
+  const github = fakeGithub();
+  github.rest = evidence.github.rest;
+  github.runs = evidence.github.runs;
+  const selected = github.secrets;
+  github.secrets = (scope) => ({
+    ...selected(scope),
+    ...evidence.github.secrets(),
+  });
+  const repository = { github_owner: "acme", github_repository: "lib" };
+  const { instance } = session("maven-central", {
+    github,
+    yes: true,
+    centralPlans: evidence.packages.map((pkg) => ({
+      repository,
+      package: pkg,
+    })),
+  });
+  instance.plan.repository = repository;
+  instance.plan.package = evidence.packages[0];
+  instance.stepResults = [
+    {
+      step: "verify-namespace",
+      status: "verified",
+      account: "test",
+      namespace: "io.github.acme",
+    },
+  ];
+  instance.automatedPage = async () => ({
+    goto: async () => {},
+    evaluate: async () => ({
+      username: "private-user",
+      password: "private-token",
+    }),
+  });
+  const run = (id) =>
+    instance.runStep(instance.plan.steps.find((s) => s.id === id));
+  const pair = await run("ensure-central-credential-pair");
+  assert.equal(pair.status, "configured");
+  assert.equal((await run("ensure-signing-key")).status, "not-used");
+  assert.deepEqual(
+    github.writes.map((w) => w.name),
+    ["CENTRAL_USERNAME", "CENTRAL_TOKEN"],
+  );
+  assert.deepEqual(
+    github.verifies.map((v) => [v.runId, v.jobIds]),
+    [[7, [101, 102]]],
+  );
+  assert.doesNotMatch(
+    JSON.stringify(instance.stepResults),
+    /private-user|private-token|NEVER_PRINT/,
+  );
 });
