@@ -266,9 +266,9 @@ dependencies = [
 
 [[package]]
 name = "browser-commander"
-version = "0.23.1"
+version = "0.23.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "29b93e59b402dd88c26f41556438efc456e5c9e49f28e53f64cc58f1c735bb09"
+checksum = "e97e72032ff2d5942b3f9b1baa5a7c8429ef5ed4c81365657a01636a56beedd2"
 dependencies = [
  "aes",
  "aes-gcm",
