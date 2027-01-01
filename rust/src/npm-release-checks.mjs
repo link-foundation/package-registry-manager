@@ -48,15 +48,28 @@ export function blockers(required, jobs, name, log) {
       }
       if (job.conclusion === "failure" && /preflight/i.test(key)) {
         const failed = job.steps?.filter((s) => s.conclusion === "failure");
-        if (
-          failed?.length === 1 &&
-          log(job).includes(
-            `npm trusted publisher verification failed for ${
-              name
-            } (HTTP 404). The package is unavailable publicly`,
-          )
-        ) {
-          continue;
+        if (failed?.length === 1) {
+          let output;
+          try {
+            output = log(job);
+          } catch {
+            output = "";
+          }
+          const missing =
+            output.includes(
+              `npm trusted publisher verification failed for ${name} (HTTP 404). The package is unavailable publicly`,
+            ) ||
+            output.includes(
+              `npm has no package ${name} yet, and npm configures trusted publishing only for published packages.`,
+            );
+          if (
+            missing &&
+            !/refusing to release with (?!1 )\d+ refused|FAIL: (?!npm )/.test(
+              output,
+            )
+          ) {
+            continue;
+          }
         }
       }
       blocked.push(

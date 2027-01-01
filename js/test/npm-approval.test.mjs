@@ -610,3 +610,32 @@ test("retry only before dispatch when checking a background approval target", as
   assert.equal(clicks, 1);
   assert.deepEqual(statuses, ["attempted", "absent"]);
 });
+
+test("WebAuthn settlement releases the same serial once and never retries an active request", async () => {
+  const { KeyRequest } = await import("../src/npm-prompt.mjs");
+  const key = new KeyRequest();
+  const observe = (webauthn, serial) =>
+    key.observe(
+      { key: true, webauthn, serial },
+      undefined,
+      async () => "absent",
+    );
+  key.requested();
+  await observe("active", 1);
+  key.started = 0;
+  await observe("active", 1);
+  assert.ok(key.pending && !key.stop);
+  await observe("rejected", 1);
+  assert.ok(!key.pending && key.retried);
+  key.requested();
+  await observe("rejected", 1);
+  assert.ok(key.pending && !key.stop);
+  await observe("active", 2);
+  await observe("rejected", 2);
+  assert.ok(key.stop);
+  const idle = new KeyRequest();
+  idle.requested();
+  idle.started = 0;
+  await idle.observe({ key: true }, undefined, async () => "absent");
+  assert.ok(idle.stop);
+});

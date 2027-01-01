@@ -442,7 +442,7 @@ impl<'a> Session<'a> {
         if step.id == "inspect-release-run" {
             return self.inspect_release_run().await;
         }
-        if step.id == "check-trust" {
+        if step.id == "check-trust" && !self.values.contains_key("pending_stage") {
             if let Some(publishers) = &self.plan.package.configured_publishers {
                 let found = npm_settings::has_publisher(self.plan, publishers)?;
                 if publishers.is_empty() {

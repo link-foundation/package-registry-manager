@@ -201,8 +201,8 @@ fn commands_publish(
     false
 }
 
-pub(crate) fn script_directory(source: &str) -> Option<String> {
-    let cd = regex(r"\b(?:shell|\$)`cd\s+([^\s]+)\s*&&\s*npm run\b").captures(source)?;
+pub fn script_directory(source: &str) -> Option<String> {
+    let cd = regex(r"(?:\bshell|\$)`cd\s+([^\s]+)\s*&&\s*npm run\b").captures(source)?;
     match &cd[1] {
         "${packageRoot}" | "${jsRoot}" if source.contains("getJsRoot(") => Some("js".into()),
         path if regex(r"^[\w./-]+$").is_match(path) => Some(path.to_owned()),

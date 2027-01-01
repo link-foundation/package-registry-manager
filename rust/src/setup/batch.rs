@@ -18,6 +18,13 @@ fn proposes_workflow(plan: &SetupPlan) -> bool {
 }
 
 fn validate_plan(plan: &SetupPlan, execute: bool) -> Result<()> {
+    if execute
+        && std::env::var("PRM_NPM_STAGE").is_ok_and(|v| !v.is_empty())
+        && (!crate::npm_bootstrap::staging(&plan.package)
+            || !plan.steps.iter().any(|s| s.id == "verify-stage"))
+    {
+        bail!("Staging only. Select the exact unpublished npm package with --registry npm --package and omit migration or recovery.");
+    }
     if !plan.package.publishable {
         bail!(
             "{} is not publishable: {}",
@@ -419,6 +426,8 @@ pub async fn execute_plans_with_output(
                 } else {
                     "manifest-pr"
                 }
+            } else if session.values.contains_key("pending_stage") {
+                "pending-review"
             } else if plan.steps.is_empty() {
                 "complete"
             } else if session.values.contains_key("distribution_unverified") {

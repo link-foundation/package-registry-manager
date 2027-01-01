@@ -438,15 +438,15 @@ fn gives_up_after_three_expired_login_links_with_a_clear_message() {
 
 #[test]
 fn reruns_npm_publish_with_a_fresh_approval_link_once_one_expired() {
-    assert_publish_retries("FAKE_EXPIRED_PUBLISH");
+    assert_publish_attempts("FAKE_EXPIRED_PUBLISH", 2);
 }
 
 #[test]
-fn reruns_npm_publish_after_a_done_endpoint_404() {
-    assert_publish_retries("FAKE_DONE_404");
+fn stops_for_resume_after_a_done_endpoint_404() {
+    assert_publish_attempts("FAKE_DONE_404", 1);
 }
 
-fn assert_publish_retries(scenario: &str) {
+fn assert_publish_attempts(scenario: &str, attempts: usize) {
     let temporary = TempDir::new().expect("create temporary directory");
     let Some((repository, state)) = prepare(&temporary) else {
         return;
@@ -461,7 +461,7 @@ fn assert_publish_retries(scenario: &str) {
     );
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(
-        output.status.success(),
+        output.status.success() == (attempts == 2),
         "{stdout}\n{}",
         String::from_utf8_lossy(&output.stderr)
     );
@@ -469,7 +469,11 @@ fn assert_publish_retries(scenario: &str) {
         .iter()
         .filter(|command| command.starts_with("npm publish") && !command.contains("--dry-run"))
         .count();
-    assert_eq!(publishes, 2);
+    assert_eq!(publishes, attempts);
+    if attempts == 1 {
+        assert!(String::from_utf8_lossy(&output.stderr).contains("Resume setup"));
+        return;
+    }
     assert!(
         stdout.contains("npm's approval session ended); requesting a fresh one (attempt 2 of 3)."),
         "{stdout}"

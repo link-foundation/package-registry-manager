@@ -279,6 +279,62 @@ pub fn annotate(item: &Package, row: &mut Value, release: &Value) {
     row["readiness"]["action"] = json!(action);
 }
 
+pub(crate) fn reconcile_plan(
+    inspection: &crate::model::Inspection,
+    package: &Package,
+    options: &crate::plan::PlanOptions,
+) -> Option<crate::model::SetupPlan> {
+    use crate::model::{PlanMode, SetupStep, StepKind};
+    let gate = package.authentication_gate.as_ref()?;
+    if !options.migrate
+        || options.manual
+        || package.registry != Registry::CratesIo
+        || package.exists_on_registry != Some(true)
+        || gate.value != "true"
+        || gate.ineffective
+        || options.workflow.is_some()
+        || options.publisher_environment.is_some()
+        || !consumers(package).any(|c| c["role"] == "upload")
+        || consumers(package).any(|c| c["step_gate"] != true)
+        || !incompatible(
+            package,
+            package.workflow.as_deref(),
+            package.environment.as_deref(),
+        )
+        .is_empty()
+    {
+        return None;
+    }
+    let mut opts = options.clone();
+    opts.migrate = false;
+    let mut plan = crate::plan::flow_plan(inspection, package, &opts);
+    plan.oidc_publisher.as_ref()?;
+    plan.mode = Some(PlanMode::Attach);
+    plan.steps = vec![
+        SetupStep::new(
+            "crates-sign-in",
+            "Verify crates.io sign-in",
+            StepKind::Api,
+            "Reuse the signed-in crates.io profile.",
+        ),
+        SetupStep::new(
+            "reconcile-oidc-variable",
+            &format!("Verify publisher and enable {}", gate.variable),
+            StepKind::Api,
+            "Read back the matching publisher before activating OIDC. Keep fallback secrets.",
+        )
+        .confirmed(),
+        SetupStep::new(
+            "crates-sign-out",
+            "Finish crates.io session",
+            StepKind::Api,
+            "Respect the selected sign-out policy.",
+        )
+        .when("crates-signed-in"),
+    ];
+    Some(plan)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -336,60 +392,4 @@ mod tests {
             );
         }
     }
-}
-
-pub(crate) fn reconcile_plan(
-    inspection: &crate::model::Inspection,
-    package: &Package,
-    options: &crate::plan::PlanOptions,
-) -> Option<crate::model::SetupPlan> {
-    use crate::model::{PlanMode, SetupStep, StepKind};
-    let gate = package.authentication_gate.as_ref()?;
-    if !options.migrate
-        || options.manual
-        || package.registry != Registry::CratesIo
-        || package.exists_on_registry != Some(true)
-        || gate.value != "true"
-        || gate.ineffective
-        || options.workflow.is_some()
-        || options.publisher_environment.is_some()
-        || !consumers(package).any(|c| c["role"] == "upload")
-        || consumers(package).any(|c| c["step_gate"] != true)
-        || !incompatible(
-            package,
-            package.workflow.as_deref(),
-            package.environment.as_deref(),
-        )
-        .is_empty()
-    {
-        return None;
-    }
-    let mut opts = options.clone();
-    opts.migrate = false;
-    let mut plan = crate::plan::flow_plan(inspection, package, &opts);
-    plan.oidc_publisher.as_ref()?;
-    plan.mode = Some(PlanMode::Attach);
-    plan.steps = vec![
-        SetupStep::new(
-            "crates-sign-in",
-            "Verify crates.io sign-in",
-            StepKind::Api,
-            "Reuse the signed-in crates.io profile.",
-        ),
-        SetupStep::new(
-            "reconcile-oidc-variable",
-            &format!("Verify publisher and enable {}", gate.variable),
-            StepKind::Api,
-            "Read back the matching publisher before activating OIDC. Keep fallback secrets.",
-        )
-        .confirmed(),
-        SetupStep::new(
-            "crates-sign-out",
-            "Finish crates.io session",
-            StepKind::Api,
-            "Respect the selected sign-out policy.",
-        )
-        .when("crates-signed-in"),
-    ];
-    Some(plan)
 }

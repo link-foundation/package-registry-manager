@@ -73,12 +73,17 @@ impl Session<'_> {
                     && item.version.is_some()
                     && row["version"].as_str() == item.version.as_deref()
                     && row["actor"] == actor
+                    && self
+                        .values
+                        .get("pack_shasum")
+                        .is_some_and(|sum| row["shasum"] == sum.as_str())
                     && matches!(
                         row["status"].as_str(),
                         Some("pending" | "pending-review" | "pending_review")
                     ),
                 "Conflicting npm stage. Inspect the authenticated stage list."
             );
+            self.values.insert("pending_stage".into(), "true".into());
             println!("Pending review only. Do not approve a failing build. Validate any new trusted publisher within two days by a successful trusted publish or recreate it.");
             return Ok(());
         }

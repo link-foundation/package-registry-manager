@@ -215,3 +215,37 @@ test("only a matching npm identity check after registration can contradict a fre
     }
   }
 });
+
+test("explicit crates migration reconciles compatible gates without cleanup or dispatch", () => {
+  const source = {
+    ...pkg,
+    registry: "crates-io",
+    manifest: "Cargo.toml",
+    name: "server",
+    exists_on_registry: true,
+    publishing_policy: "variable-gated-oidc-or-token",
+    authentication_gate: { variable: "TRUST", value: "true" },
+    authentication_consumers: ["upload", "authentication-only"].map((role) => ({
+      role,
+      environment: null,
+      workflow: pkg.workflow,
+      step_gate: true,
+    })),
+  };
+  const steps = () =>
+    buildPlans(
+      {
+        packages: [source],
+        repository: { github_owner: "org", github_repository: "repo" },
+      },
+      ["crates-io"],
+      { migrate: true },
+    )[0].steps.map((s) => s.id);
+  assert.deepEqual(steps(), [
+    "crates-sign-in",
+    "reconcile-oidc-variable",
+    "crates-sign-out",
+  ]);
+  source.authentication_consumers[1].environment = "other";
+  assert.deepEqual(steps(), ["enable-oidc-variable"]);
+});

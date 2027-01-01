@@ -72,7 +72,7 @@ struct State {
 #[allow(clippy::struct_excessive_bools)]
 pub struct Prompt {
     seen: bool,
-    serial: Option<u64>,
+    serial: Option<(u64, bool)>,
     started: Option<Instant>,
     unavailable: bool,
     retried: bool,
@@ -114,6 +114,7 @@ impl Prompt {
         serial: Option<u64>,
         key: bool,
     ) -> bool {
+        let serial = serial.map(|id| (id, status == Some("active")));
         let changed = self.serial != serial;
         self.serial = serial;
         if status == Some("active") {

@@ -16,6 +16,17 @@ function proposesWorkflow(plan) {
 
 /** Validates a plan before running any registry or repository mutations. */
 export function validatePlan(plan, execute = true) {
+  if (
+    execute &&
+    process.env.PRM_NPM_STAGE &&
+    (plan.registry !== "npm" ||
+      plan.package.name !== process.env.PRM_NPM_STAGE ||
+      !plan.steps.some((s) => s.id === "verify-stage"))
+  ) {
+    throw new Error(
+      "Staging only. Select the exact unpublished npm package with --registry npm --package and omit migration or recovery.",
+    );
+  }
   if (!plan.package.publishable) {
     throw new Error(
       `${plan.package.name} is not publishable: ${(plan.package.problems ?? []).join("; ")}`,
@@ -209,7 +220,11 @@ export async function executePlans(plans, options, summary = true) {
           registry: plan.registry,
           package: plan.package.name,
           repository: `${plan.repository.github_owner}/${plan.repository.github_repository}`,
-          status: plan.steps.length === 0 ? "complete" : "configured",
+          status: session.pendingStage
+            ? "pending-review"
+            : plan.steps.length === 0
+              ? "complete"
+              : "configured",
           ...session.outcome,
         });
         if (plan.trusted_publisher?.workflow) {

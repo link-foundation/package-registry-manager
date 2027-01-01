@@ -409,7 +409,11 @@ export class SetupSession extends SetupChecks {
     if (step.id === "inspect-release-run") {
       return this.inspectReleaseRun();
     }
-    if (step.id === "check-trust" && this.plan.package.configured_publishers) {
+    if (
+      step.id === "check-trust" &&
+      !this.pendingStage &&
+      this.plan.package.configured_publishers
+    ) {
       const match = this.hasPublisher(this.plan.package.configured_publishers);
       this.publisherWasMissing =
         this.plan.package.configured_publishers.length === 0;
@@ -673,6 +677,7 @@ export class SetupSession extends SetupChecks {
         path.join(this.cwd(step), "package.json"),
       );
       validateExports(manifest.exports, packed.files ?? []);
+      this.packShasum = packed.shasum;
       this.packDigest = await artifactDigest(
         this.values.tarball,
         packed.integrity,

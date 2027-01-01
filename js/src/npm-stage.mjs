@@ -87,7 +87,7 @@ export function stagePin(session) {
     );
   }
 }
-export function pendingStage(items, item, actor) {
+export function pendingStage(items, item, actor, shasum) {
   if (!Array.isArray(items)) {
     throw new Error("Cannot verify authenticated npm stage list");
   }
@@ -101,6 +101,8 @@ export function pendingStage(items, item, actor) {
     row.version !== item.version ||
     !actor ||
     row.actor !== actor ||
+    !shasum ||
+    row.shasum !== shasum ||
     !/^pending(?:[-_]review)?$/i.test(row.status)
   ) {
     throw new Error(
@@ -138,6 +140,7 @@ export async function stageRequest(session, step) {
     JSON.parse(await read(["stage", "list", item.name, "--json"])),
     item,
     actor,
+    session.packShasum,
   );
   if (step.id === "verify-stage") {
     if (!pending) {
@@ -145,6 +148,8 @@ export async function stageRequest(session, step) {
         "Pending stage unverified. Inspect npm stage list before resuming.",
       );
     }
+    session.pendingStage = true;
+    item.version_state = "pending-review";
     session.log(
       "Pending review only. Do not approve a failing build. Validate any new trusted publisher within two days by a successful trusted publish or recreate it.",
     );

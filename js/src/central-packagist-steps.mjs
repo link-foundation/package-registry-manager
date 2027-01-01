@@ -320,9 +320,13 @@ async function ensureCentralPair(session, step) {
   // The pair is matched: both fields are written together after the
   // explicit confirmation above, never one silently.
   for (const [index, name] of names.entries()) {
-    await github
-      .secrets({ repo: slug })
-      .set(name, values[index], { expiresAt: pair.expires_at ?? undefined })
+    const write = () =>
+      github
+        .secrets({ repo: slug })
+        .set(name, values[index], { expiresAt: pair.expires_at ?? undefined });
+    // Re-send only the interrupted field, using the same in-memory pair.
+    await write()
+      .catch(write)
       .catch(() => {
         throw new Error(
           `Central pair write incomplete (${index}/2 confirmed). Replace both fields with PRM_REPLACE_CENTRAL_PAIR=${slug} before retrying CI`,

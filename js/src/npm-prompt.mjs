@@ -51,7 +51,13 @@ export class KeyRequest {
       this.pending = true;
     }
     const rejected =
-      state?.webauthn === "rejected" && state.serial !== this.serial;
+      state?.webauthn === "rejected" &&
+      (this.active || state.serial !== this.serial);
+    if (this.active && ["idle", "completed"].includes(state?.webauthn)) {
+      this.active = false;
+      this.started = Date.now();
+      this.seen = false;
+    }
     if (state?.serial !== undefined) {
       this.serial = state.serial;
     }

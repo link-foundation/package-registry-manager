@@ -468,9 +468,17 @@ test("authorized Central replacement stores one pair, preserves signing and retr
   github.rest = evidence.github.rest;
   github.runs = evidence.github.runs;
   const selected = github.secrets;
+  let interrupted = false;
   github.secrets = (scope) => ({
     ...selected(scope),
     ...evidence.github.secrets(),
+    async set(name, ...args) {
+      if (name === "CENTRAL_TOKEN" && !interrupted) {
+        interrupted = true;
+        throw new Error("interrupted");
+      }
+      return selected(scope).set(name, ...args);
+    },
   });
   const repository = { github_owner: "acme", github_repository: "lib" };
   const { instance } = session("maven-central", {
@@ -506,6 +514,7 @@ test("authorized Central replacement stores one pair, preserves signing and retr
     instance.runStep(instance.plan.steps.find((s) => s.id === id));
   const pair = await run("ensure-central-credential-pair");
   assert.equal(pair.status, "configured");
+  assert.equal(interrupted, true);
   await instance.runStep({ id: "recover-release", version: "0.36.0" });
   assert.equal((await run("ensure-signing-key")).status, "not-used");
   assert.deepEqual(
@@ -520,4 +529,75 @@ test("authorized Central replacement stores one pair, preserves signing and retr
     JSON.stringify(instance.stepResults),
     /private-user|private-token|NEVER_PRINT/,
   );
+});
+
+test("Central uses the visible six-month label and never resubmits after lost acknowledgement", async () => {
+  const { runInNewContext } = await import("node:vm");
+  const { default: generate } = await import("../src/central-generate.mjs");
+  let created = 0,
+    reads = 0,
+    token;
+  class Input {
+    set value(v) {
+      this.name = v;
+    }
+    get value() {
+      return this.name;
+    }
+    dispatchEvent() {}
+  }
+  const input = new Input();
+  const visible = () => [{}];
+  const radio = {
+    labels: [
+      {
+        innerText: "Six months",
+        getClientRects: visible,
+        click() {
+          radio.checked = true;
+        },
+      },
+    ],
+  };
+  const create = {
+    innerText: "Create Token",
+    getClientRects: visible,
+    click() {
+      created++;
+      token = { display_name: input.value };
+      throw new Error("lost acknowledgement");
+    },
+  };
+  const dialog = {
+    querySelector: () => input,
+    querySelectorAll: (s) => (s === "button" ? [create] : [radio]),
+  };
+  const context = {
+    AbortSignal,
+    Event: globalThis.Event,
+    HTMLInputElement: Input,
+    document: { querySelector: () => dialog },
+    location: {
+      origin: "https://central.sonatype.com",
+      pathname: "/usertoken",
+    },
+    fetch: async (url) => {
+      if (++reads === 1) {
+        throw new Error("read timeout");
+      }
+      return {
+        ok: true,
+        json: async () =>
+          url.includes("auth/me")
+            ? { sub: "account" }
+            : { tokens: token ? [token] : [] },
+      };
+    },
+  };
+  const attempt = () =>
+    runInNewContext(`(${generate})("prm-org-repo-1","account")`, context);
+  await assert.rejects(attempt(), /lost acknowledgement/);
+  assert.equal(await attempt(), false);
+  assert.ok(radio.checked);
+  assert.equal(created, 1);
 });

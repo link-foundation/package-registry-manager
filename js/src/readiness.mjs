@@ -291,7 +291,10 @@ export function readiness(item) {
     );
   }
   if (item.publish_operation === "stage") {
-    return result("staged", "approve the staged package for public release");
+    return result(
+      "staged",
+      "check authenticated staging and required tests before manual review",
+    );
   }
   return result("verified", "none");
 }

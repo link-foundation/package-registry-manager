@@ -55,7 +55,9 @@ fn delivered(url: &str, actual: &str) -> bool {
         Some(format!(
             "{}{}",
             request.path(),
-            request.query().map(|q| format!("?{q}")).unwrap_or_default()
+            request
+                .query()
+                .map_or_else(String::new, |q| format!("?{q}"))
         ))
     };
     (request.scheme() == "https"

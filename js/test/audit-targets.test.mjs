@@ -211,4 +211,14 @@ test("bootstrap separates the npm preflight from required matrix failures", () =
   }
   assert.deepEqual(blockers(required, jobs, "app", evidence), []);
   assert.equal(blockers(required, jobs, "other", evidence).length, 1);
+  const missing =
+    "npm has no package app yet, and npm configures trusted publishing only for published packages.";
+  assert.deepEqual(
+    blockers(required, jobs, "app", () => missing),
+    [],
+  );
+  assert.equal(
+    blockers(required, jobs, "app", () => `${missing} FAIL: tests`).length,
+    1,
+  );
 });

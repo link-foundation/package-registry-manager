@@ -396,7 +396,14 @@ pub(crate) async fn store_selected_pair(
         if let Some(expiry) = expires_at {
             args.extend(["--expires-at".into(), expiry.into()]);
         }
-        context.github.call(&args, Some(value), context.cwd).await.map_err(|_|anyhow::anyhow!("Central pair write incomplete at {name}. Replace both fields with PRM_REPLACE_CENTRAL_PAIR={slug} before retrying CI"))?;
+        if context
+            .github
+            .call(&args, Some(value), context.cwd)
+            .await
+            .is_err()
+        {
+            context.github.call(&args, Some(value), context.cwd).await.map_err(|_|anyhow::anyhow!("Central pair write incomplete at {name}. Replace both fields with PRM_REPLACE_CENTRAL_PAIR={slug} before retrying CI"))?;
+        }
     }
     let (_, unread) = scoped_presence(context.github, slug, names, context.cwd, false).await?;
     if !unread.is_empty() {
