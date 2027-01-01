@@ -98,6 +98,14 @@ export async function withFreshLinks(
       number -= 1;
       continue;
     }
+    if (
+      /security key inactive|approval deadline elapsed/.test(pageFailure) ||
+      (result.approvalLink && DONE_NOT_FOUND.test(result.stderr))
+    ) {
+      throw new Error(
+        "npm approval session ended. Resume setup when ready after checking registry state.",
+      );
+    }
     if (number >= attempts) {
       if (pageFailure) {
         throw new Error(

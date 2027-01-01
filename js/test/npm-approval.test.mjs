@@ -21,15 +21,16 @@ test(
     const links = [];
     const messages = [];
     const clicks = [];
-    const result = await withFreshLinks(
-      () => {
-        const current = ++attempt;
-        return runInteractive(
-          {
-            program: process.execPath,
-            args: [
-              "-e",
-              `
+    await assert.rejects(
+      withFreshLinks(
+        () => {
+          const current = ++attempt;
+          return runInteractive(
+            {
+              program: process.execPath,
+              args: [
+                "-e",
+                `
           const fs = require('node:fs');
           console.log('Authenticate your account at:');
           console.log('https://www.npmjs.com/auth/cli/${current}');
@@ -49,70 +50,68 @@ test(
             }, 2_000).unref();
           }
         `,
-            ],
-          },
-          {
-            cwd,
-            mirror: false,
-            watchApproval: true,
-            trustCreate: true,
-            watchStderr: true,
-            async onUrl(url, kind, signal) {
-              assert.equal(kind, "approve");
-              links.push(url);
-              if (current === 2) {
-                return undefined;
-              }
-              let cooldown = false;
-              let boxClicks = 0;
-              let pollsAfterKey = 0;
-              let pressed = false;
-              const page = {
-                async evaluate(script) {
-                  assert.equal(script, npmApprovalState);
-                  if (current === 1 && pressed && ++pollsAfterKey === 3) {
-                    return {
-                      failure:
-                        "the approval page reported Something went wrong",
-                    };
-                  }
-                  return { cooldown, key: true };
-                },
-                async click(selector) {
-                  clicks.push([current, selector]);
-                  if (selector.startsWith("#")) {
-                    // The first native click does not survive a page re-render.
-                    cooldown = ++boxClicks === 2;
-                  } else {
-                    assert.equal(cooldown, true);
-                    assert.equal(pressed, false);
-                    pressed = true;
-                    if (current === 3) {
-                      await writeFile(path.join(cwd, "approved"), "");
-                    }
-                  }
-                },
-              };
-              return watchNpmApproval(page, {
-                signal,
-                locked: async () => false,
-                pollIntervalMs: 5,
-                log: () => {},
-              });
+              ],
             },
-          },
-        );
-      },
-      { log: (message) => messages.push(message) },
+            {
+              cwd,
+              mirror: false,
+              watchApproval: true,
+              trustCreate: true,
+              watchStderr: true,
+              async onUrl(url, kind, signal) {
+                assert.equal(kind, "approve");
+                links.push(url);
+                if (current === 2) {
+                  return undefined;
+                }
+                let cooldown = false;
+                let boxClicks = 0;
+                let pollsAfterKey = 0;
+                let pressed = false;
+                const page = {
+                  async evaluate(script) {
+                    assert.equal(script, npmApprovalState);
+                    if (current === 1 && pressed && ++pollsAfterKey === 3) {
+                      return {
+                        failure:
+                          "the approval page reported Something went wrong",
+                      };
+                    }
+                    return { cooldown, key: true };
+                  },
+                  async click(selector) {
+                    clicks.push([current, selector]);
+                    if (selector.startsWith("#")) {
+                      // The first native click does not survive a page re-render.
+                      cooldown = ++boxClicks === 2;
+                    } else {
+                      assert.equal(cooldown, true);
+                      assert.equal(pressed, false);
+                      pressed = true;
+                      if (current === 3) {
+                        await writeFile(path.join(cwd, "approved"), "");
+                      }
+                    }
+                  },
+                };
+                return watchNpmApproval(page, {
+                  signal,
+                  locked: async () => false,
+                  pollIntervalMs: 5,
+                  log: () => {},
+                });
+              },
+            },
+          );
+        },
+        { log: (message) => messages.push(message) },
+      ),
+      /approval session ended.*Resume/,
     );
-
-    assert.equal(result.code, 0);
-    assert.equal(result.trustStored, true);
-    assert.equal(attempt, 3);
-    assert.equal(new Set(links).size, 3);
+    assert.equal(attempt, 2);
+    assert.equal(new Set(links).size, 2);
     assert.match(messages[0], /Something went wrong.*fresh one/);
-    assert.match(messages[1], /approval session ended.*fresh one/);
-    for (const number of [1, 3]) {
+    for (const number of [1]) {
       assert.deepEqual(
         clicks
           .filter(([current]) => current === number)
@@ -187,6 +186,7 @@ test("a locked screen pauses approval clicks until the Mac is unlocked", async (
     timeoutMs: 100,
     log: (message) => messages.push(message),
     locked: async () => states.shift() ?? false,
+    prompt: async () => "absent",
     focus: async () => {
       focused += 1;
     },
@@ -197,8 +197,8 @@ test("a locked screen pauses approval clicks until the Mac is unlocked", async (
   assert.deepEqual(messages, [
     "The screen is locked; waiting for you to unlock it before continuing.",
     "Screen unlocked; continuing.",
-    "  Security key requested. Waiting for a native prompt.",
-    "  Security key prompt visibility unavailable. Check the existing browser window. Do not click again while pending.",
+    "  Security key click attempted. Waiting for request evidence.",
+    "  Security key native prompt absent at last check.",
     "  Security key approval expired. Resume with a fresh npm link.",
   ]);
 });
@@ -272,6 +272,7 @@ test("a Cloudflare human check is reported and pauses the deadline", async () =>
     timeoutMs: 40,
     pollIntervalMs: 1,
     locked: async () => false,
+    prompt: async () => undefined,
     log: (message) => messages.push(message),
     snapshot: async (reason) => snapshots.push(reason),
   });
@@ -281,8 +282,8 @@ test("a Cloudflare human check is reported and pauses the deadline", async () =>
   assert.deepEqual(messages, [
     "  Cloudflare human check is showing; complete it in the browser window.",
     "  Human check passed; continuing.",
-    "  Security key requested. Waiting for a native prompt.",
-    "  Security key prompt visibility unavailable. Check the existing browser window. Do not click again while pending.",
+    "  Security key click attempted. Waiting for request evidence.",
+    "  Security key prompt visibility unavailable.",
     "  Security key approval expired. Resume with a fresh npm link.",
   ]);
 });
@@ -524,6 +525,15 @@ test("native Accessibility raises only the window containing an npm prompt", asy
   origin = "www.npmjs.com";
   assert.equal(observe(), "raised");
   assert.equal(observe(), "visible");
+  for (const [browser, label] of [
+    ["Firefox", "Clé de sécurité"],
+    ["Microsoft Edge", "Sicherheitsschlüssel"],
+    ["Chromium", "安全密钥"],
+  ]) {
+    processes.name = () => ["Google Chrome", browser];
+    dialog.name = () => label;
+    assert.equal(observe(), "visible");
+  }
   assert.deepEqual(events, ["AXRaise", true]);
 });
 
@@ -564,7 +574,7 @@ test("a delayed native prompt reports progress without stealing tab focus or ret
     })),
     /cancelled/,
   );
-  assert.deepEqual(status, ["requested", "unavailable", "visible", "pending"]);
+  assert.deepEqual(status, ["attempted", "absent", "visible", "pending"]);
   assert.equal(clicks, 1);
 });
 
@@ -600,5 +610,34 @@ test("retry only before dispatch when checking a background approval target", as
   assert.equal(failure, "authentication cancelled");
   assert.equal(checks, 2);
   assert.equal(clicks, 1);
-  assert.deepEqual(statuses, ["requested", "unavailable"]);
+  assert.deepEqual(statuses, ["attempted", "absent"]);
+});
+
+test("WebAuthn settlement releases the same serial once and never retries an active request", async () => {
+  const { KeyRequest } = await import("../src/npm-prompt.mjs");
+  const key = new KeyRequest();
+  const observe = (webauthn, serial) =>
+    key.observe(
+      { key: true, webauthn, serial },
+      undefined,
+      async () => "absent",
+    );
+  key.requested();
+  await observe("active", 1);
+  key.started = 0;
+  await observe("active", 1);
+  assert.ok(key.pending && !key.stop);
+  await observe("rejected", 1);
+  assert.ok(!key.pending && key.retried);
+  key.requested();
+  await observe("rejected", 1);
+  assert.ok(key.pending && !key.stop);
+  await observe("active", 2);
+  await observe("rejected", 2);
+  assert.ok(key.stop);
+  const idle = new KeyRequest();
+  idle.requested();
+  idle.started = 0;
+  await idle.observe({ key: true }, undefined, async () => "absent");
+  assert.ok(idle.stop);
 });

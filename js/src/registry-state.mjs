@@ -1,3 +1,4 @@
+import { resolveDockerImage } from "./containers.mjs";
 import { checkGate, exclusion } from "./readiness.mjs";
 import { readWorkflows } from "./workflows.mjs";
 import { npmSettings } from "./npm-settings.mjs";
@@ -171,6 +172,7 @@ export async function probeRegistryState(inspection, options = {}) {
   await mapRegistryPackages(probed.packages, probe);
   return probed;
   async function probe(packageInfo) {
+    await resolveDockerImage(packageInfo, options);
     if (!packageInfo.publishable) {
       return;
     }
@@ -556,6 +558,14 @@ export async function probePackage(packageInfo, options = {}) {
     };
   }
   if (packageInfo.registry === "npm" && document.version === "0.0.0-stage") {
+    if (process.env.PRM_NPM_STAGE === packageInfo.name) {
+      return {
+        version_state: "stage-placeholder",
+        registry_state_reason:
+          "Public placeholder only. Verify pending review with authenticated npm stage list.",
+        registry_evidence_url: url,
+      };
+    }
     if (packageInfo.version && packageInfo.version !== "0.0.0-stage") {
       const exact = `${url.slice(0, -"latest".length)}${encodeURIComponent(packageInfo.version)}`;
       for (const ms of [0, 500, 1500]) {
@@ -787,4 +797,40 @@ function validDocument({ registry, name }, doc) {
     default:
       return true;
   }
+}
+
+// Public placeholders alone never prove a review is pending.
+export function pendingStage(items, item, actor, shasum) {
+  if (!Array.isArray(items)) {
+    throw new Error("Cannot verify authenticated npm stage list");
+  }
+  if (!items.length) {
+    return false;
+  }
+  const [row] = items;
+  if (
+    items.length !== 1 ||
+    row.packageName !== item.name ||
+    row.version !== item.version ||
+    !actor ||
+    row.actor !== actor ||
+    (row.actorType !== undefined && row.actorType !== "user") ||
+    !shasum ||
+    row.shasum !== shasum
+  ) {
+    throw new Error(
+      "Conflicting npm stage. Inspect the authenticated stage list before continuing.",
+    );
+  }
+  if (row.status === "validating") {
+    throw new Error(
+      "npm is validating this stage. Resume with the same inputs after validation. No upload repeated.",
+    );
+  }
+  if (!/^(?:staged|pending(?:[-_]review)?)$/i.test(row.status)) {
+    throw new Error(
+      "Conflicting npm stage status. Inspect the authenticated stage list.",
+    );
+  }
+  return true;
 }

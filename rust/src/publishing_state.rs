@@ -190,6 +190,33 @@ fn resolved_policy(
     grant: bool,
     native: Option<bool>,
 ) -> &'static str {
+    if grant
+        && matches!(registry, Registry::CratesIo | Registry::NuGet)
+        && (if registry == Registry::NuGet {
+            rx(r"(?i)secrets\.NUGET_|outputs\.NUGET_API_KEY.*secrets\.").is_match(text)
+                && (!text.contains("inputs.nuget-user") || text.contains("vars.NUGET_USER"))
+        } else {
+            text.contains("secrets.CARGO_")
+        })
+        && rx(r"outputs\.(?:token|NUGET_API_KEY)").is_match(text)
+    {
+        let steps = split_steps(text);
+        if steps.iter().enumerate().any(|(i, step)| {
+            rx(r"(?i)crates-io-auth-action@|NuGet/login@").is_match(step)
+                && !rx(r"\bif:\s*(?:\$\{\{\s*)?false\b").is_match(step)
+                && (!rx(r"(?m)continue-on-error:\s*true\s*$").is_match(step)
+                    || steps[i + 1..].iter().any(|next| {
+                        next.contains("outputs.")
+                            && rx(r#"if:.*\.outcome\s*==\s*['"]success"#).is_match(next)
+                    }))
+        }) {
+            return if text.contains("vars.") {
+                "variable-gated-oidc-or-token"
+            } else {
+                "oidc-authentication-blocking"
+            };
+        }
+    }
     if registry == Registry::NuGet {
         let oidc = grant && text.contains("NuGet/login@");
         if oidc && nuget_gate(text) {
@@ -382,7 +409,7 @@ mod tests {
         let text = "- uses: rust-lang/crates-io-auth-action@v1\n  if: vars.CRATES_IO_TRUSTED_PUBLISHING != 'false'\n- run: cargo publish\n  env:\n    CARGO_REGISTRY_TOKEN: ${{ steps.crates_auth.outputs.token || (vars.CRATES_IO_TRUSTED_PUBLISHING == 'false' && (secrets.CARGO_REGISTRY_TOKEN || secrets.CARGO_TOKEN) || '') }}";
         assert_eq!(
             policy(text, Registry::CratesIo, true),
-            "oidc-with-token-fallback"
+            "variable-gated-oidc-or-token"
         );
     }
 }

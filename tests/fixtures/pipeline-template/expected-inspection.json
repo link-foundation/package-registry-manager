@@ -21,10 +21,14 @@
     },
     {
       "registry": "docker-hub",
-      "name": "acme/pipeline-app",
+      "name": "unknown-image",
       "version": null,
       "manifest": "Dockerfile",
-      "publishable": true,
+      "publishable": false,
+      "docker_gate": "indeterminate",
+      "problems": [
+        "DOCKERHUB_IMAGE configuration is indeterminate"
+      ],
       "workflow": "release.yml",
       "token_secrets": [
         "DOCKERHUB_TOKEN"

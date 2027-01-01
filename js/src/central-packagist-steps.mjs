@@ -1,3 +1,4 @@
+import generateCentral from "./central-generate.mjs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { waitForCompletion } from "./browser-completion.mjs";
@@ -237,13 +238,50 @@ async function ensureCentralPair(session, step) {
     },
     true,
   );
-  await page.goto(step.url);
-  const pair = await waitForCompletion(
-    session,
-    () => page.evaluate(READ_CENTRAL_PAIR),
-    (p) => p?.username && p?.password,
-    "Generate the Central user token and leave its dialog open. Never paste credentials.",
-  );
+  const rotate =
+    process.env.PRM_REPLACE_CENTRAL_PAIR === slug && ownership?.account;
+  const display = `prm-${slug.replace("/", "-")}-${selection.run_id ?? "setup"}`;
+  if (
+    !rotate ||
+    (await page.evaluate("location.href").catch(() => null)) !== step.url
+  ) {
+    await page.goto(step.url);
+  }
+  let pair;
+  if (rotate) {
+    await page
+      .evaluate(
+        `(${generateCentral})(${JSON.stringify(display)},${JSON.stringify(ownership.account)})`,
+      )
+      .catch(() => false);
+    for (let i = 0; i < 12; i++) {
+      pair = await page.evaluate(READ_CENTRAL_PAIR).catch(() => null);
+      if (pair?.token_name === display && pair.token_id && pair.expires_at) {
+        break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+    if (
+      pair?.token_name !== display ||
+      !pair.token_id ||
+      !Number.isFinite(Date.parse(pair.expires_at)) ||
+      Date.parse(pair.expires_at) > Date.now() + 190 * 86400000
+    ) {
+      return {
+        status: "unverified",
+        stop: true,
+        reason:
+          "Check the existing Central dialog and token list. Creation was not repeated.",
+      };
+    }
+  } else {
+    pair = await waitForCompletion(
+      session,
+      () => page.evaluate(READ_CENTRAL_PAIR),
+      (p) => p?.username && p?.password,
+      "Generate the Central user token and leave its dialog open. Never paste credentials.",
+    );
+  }
   if (!pair?.username || !pair?.password) {
     return {
       status: "manual-prerequisite",
@@ -282,9 +320,13 @@ async function ensureCentralPair(session, step) {
   // The pair is matched: both fields are written together after the
   // explicit confirmation above, never one silently.
   for (const [index, name] of names.entries()) {
-    await github
-      .secrets({ repo: slug })
-      .set(name, values[index], { expiresAt: pair.expires_at ?? undefined })
+    const write = () =>
+      github
+        .secrets({ repo: slug })
+        .set(name, values[index], { expiresAt: pair.expires_at ?? undefined });
+    // Re-send only the interrupted field, using the same in-memory pair.
+    await write()
+      .catch(write)
       .catch(() => {
         throw new Error(
           `Central pair write incomplete (${index}/2 confirmed). Replace both fields with PRM_REPLACE_CENTRAL_PAIR=${slug} before retrying CI`,

@@ -53,6 +53,9 @@ impl Session<'_> {
             bail!("Packed artifact SHA-512 mismatch");
         }
         println!("  {hash}");
+        if let Some(sum) = packed["shasum"].as_str() {
+            self.values.insert("pack_shasum".into(), sum.into());
+        }
         self.values.insert("pack_digest".into(), hash);
         self.values.insert(
             "tarball".to_owned(),

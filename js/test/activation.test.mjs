@@ -32,7 +32,7 @@ test("bootstrap requires the exact npm package and first publication diagnostic"
     assert.deepEqual(bootstrapNames(log, plan), []);
   }
 });
-test("NuGet empty-user fallback remains visible on both release paths", () => {
+test("NuGet empty-user token selection remains visible on both release paths", () => {
   for (const id of ["nuget-login", "other"]) {
     const job = [
       "- uses: NuGet/login@v1",
@@ -45,7 +45,7 @@ test("NuGet empty-user fallback remains visible on both release paths", () => {
     ];
     assert.equal(
       publishingPolicy(job, "nuget", true),
-      "variable-gated-oidc-with-token-fallback",
+      "variable-gated-oidc-or-token",
     );
     assert.equal(authenticationFacts(job, "nuget").gate.variable, "NUGET_USER");
   }
@@ -213,5 +213,87 @@ test("only a matching npm identity check after registration can contradict a fre
     if (conclusion === "success") {
       assert.match(result.action, /succeeded/);
     }
+  }
+});
+
+test("explicit crates migration reconciles compatible gates without cleanup or dispatch", () => {
+  const source = {
+    ...pkg,
+    registry: "crates-io",
+    manifest: "Cargo.toml",
+    name: "server",
+    exists_on_registry: true,
+    publishing_policy: "variable-gated-oidc-or-token",
+    authentication_gate: { variable: "TRUST", value: "true" },
+    authentication_consumers: ["upload", "authentication-only"].map((role) => ({
+      role,
+      id_token: true,
+      environment: null,
+      workflow: pkg.workflow,
+      step_gate: true,
+    })),
+  };
+  const steps = () =>
+    buildPlans(
+      {
+        packages: [source],
+        repository: { github_owner: "org", github_repository: "repo" },
+      },
+      ["crates-io"],
+      { migrate: true },
+    )[0].steps.map((s) => s.id);
+  assert.deepEqual(steps(), [
+    "crates-sign-in",
+    "reconcile-oidc-variable",
+    "crates-sign-out",
+  ]);
+  source.authentication_consumers[1].environment = "other";
+  assert.deepEqual(steps(), ["enable-oidc-variable"]);
+});
+
+import { branchEvidence } from "../src/branch-health.mjs";
+test("per-job fallback availability cannot prove a token was selected after fatal authentication", async () => {
+  const item = {
+    registry: "crates-io",
+    workflow: "rust.yml",
+    workflow_jobs: ["publish"],
+    token_secrets: ["CARGO_TOKEN"],
+    authentication_gate: { variable: "TRUST", value: "true" },
+  };
+  consumers(item, [
+    {
+      name: item.workflow,
+      contents: `permissions: {id-token: write}
+jobs:
+  publish:
+    steps:
+      - uses: rust-lang/crates-io-auth-action@v1
+        if: vars.TRUST == 'true'
+      - run: cargo publish
+        env:
+          CARGO_REGISTRY_TOKEN: \${{ steps.auth.outputs.token || secrets.CARGO_TOKEN }}
+`,
+    },
+  ]);
+  const consumer = item.authentication_consumers[0];
+  assert.ok(consumer.blocking_auth && consumer.step_gate && consumer.id_token);
+  for (const state of ["enabled", "absent"]) {
+    consumer.gate_state = state;
+    await branchEvidence(
+      { report: { packages: [item] }, slug: "org/repo" },
+      {
+        rest: {
+          request: async () => ({
+            total_count: 1,
+            secrets: [{ name: "CARGO_TOKEN" }],
+          }),
+        },
+      },
+    );
+    assert.equal(item.token_fallbacks[0].availability, "configured");
+    assert.equal(
+      item.token_fallbacks[0].selected_method,
+      state === "enabled" ? "oidc" : "token",
+    );
   }
 });

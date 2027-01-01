@@ -6,6 +6,7 @@ import {
   readInside,
   parseWorkflow,
   scriptReferences,
+  scriptDirectory,
 } from "./publishers.mjs";
 import { globExpression } from "./skips.mjs";
 import { commandPosition } from "./source-code.mjs";
@@ -56,7 +57,22 @@ export async function npmCoverage(root, workflows, packages) {
       }
     }
   }
-  return { members, commands, sources };
+  const roots = new Map();
+  for (const file of workflows) {
+    for (const script of scriptReferences(
+      parseWorkflow(file.contents).jobs.flatMap((j) =>
+        executableLines(j.lines),
+      ),
+    )) {
+      if (!roots.has(script)) {
+        roots.set(
+          script,
+          scriptDirectory((await readInside(root, [""], script)) ?? ""),
+        );
+      }
+    }
+  }
+  return { members, commands, sources, roots };
 }
 
 function npmStem(name) {
@@ -202,7 +218,13 @@ export function packageWorkflows(
           ? directory
           : undefined;
         const cwd =
-          (working(block) ?? cd ?? inferred ?? fallback)
+          (
+            working(block) ??
+            cd ??
+            scripts.map((s) => npm?.roots?.get(s)).find(Boolean) ??
+            inferred ??
+            fallback
+          )
             .replace(/^\.\//, "")
             .replace(/\/$/, "") || ".";
         if (packageInfo.registry === "npm") {

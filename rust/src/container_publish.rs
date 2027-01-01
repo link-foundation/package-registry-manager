@@ -22,7 +22,7 @@ pub struct ContainerOptions {
     #[arg(global = true, long = "container-tag")]
     pub tag: Option<String>,
     /// Build context relative to the repository root.
-    #[arg(global = true, long = "container-context", default_value = ".")]
+    #[arg(global = true, long = "container-context", default_value = "")]
     pub context: String,
     /// Also push latest; explicit opt-in for a versioned tag.
     #[arg(global = true, long = "container-latest")]
@@ -77,7 +77,11 @@ pub fn container_step(package: &Package, options: &ContainerOptions) -> Result<S
         other => other,
     };
     let context = if options.context.is_empty() {
-        "."
+        package
+            .audit
+            .get("container_context")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or(".")
     } else {
         &options.context
     };

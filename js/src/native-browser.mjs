@@ -8,7 +8,7 @@
 // the browser must allow them once: View > Developer > Allow JavaScript from
 // Apple Events. Without it the tool says so and leaves the page to the user
 // instead of failing the run.
-import { KeyRequest } from "./npm-prompt.mjs";
+import { KeyRequest, lifecycle } from "./npm-prompt.mjs";
 import { execFile } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -67,6 +67,7 @@ export function tabPrefix(url) {
  * password field is filled, and where that field is on screen.
  */
 export const PAGE_STATE = `(() => {
+${lifecycle}
   const text = document.body ? document.body.innerText : '';
   if (/(?:passkey|security key|webauthn|authentication).{0,60}(?:cancelled|canceled)/i.test(text)) return { failure: 'authentication cancelled' };
 ${CHALLENGE_SNIPPET}
@@ -88,6 +89,7 @@ ${CHALLENGE_SNIPPET}
     url: location.href,
     failure,
     challenge,
+    webauthn:globalThis.__prmKey?.state,serial:globalThis.__prmKey?.serial,
     dismissed: /(?:passkey|security key|webauthn|authentication).{0,60}(?:dismissed|failed to start|could not start|notallowederror)/i.test(text), key: Boolean(key),
     keyLabel: key ? label(key) : '',
     submit: Boolean(submit),
@@ -360,6 +362,9 @@ export async function driveNativeSignIn(
         return parsed.state.failure;
       }
       await request.observe(parsed.state, signal);
+      if (request.stop) {
+        return "security key inactive. Resume when ready";
+      }
       if (signal?.aborted) {
         return;
       }

@@ -1,5 +1,5 @@
 import { auditRepository } from "./repository-audit.mjs";
-import { selectedInspection } from "./readiness.mjs";
+import { selectionForProbe } from "./readiness.mjs";
 import { markIdentityConflicts } from "./identity-conflicts.mjs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -236,7 +236,7 @@ export async function withAccountScan(options, callback) {
           const inspection = saved.item.inspection;
           await mkdir(root, { recursive: true });
           inspection.repository.root = root;
-          const selected = selectedInspection(inspection, options);
+          const selected = await selectionForProbe(inspection, options);
           const refreshed = await (options.probe ?? probeRegistryState)(
             selected,
             { ...options, repository: root, onError },
@@ -339,9 +339,8 @@ export async function withAccountScan(options, callback) {
           options.package ||
           options.registries?.length
         ) {
-          discovered.packages = selectedInspection(
-            discovered,
-            options,
+          discovered.packages = (
+            await selectionForProbe(discovered, options)
           ).packages;
         }
         item.inspection = discovered;

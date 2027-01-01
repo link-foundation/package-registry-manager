@@ -2,7 +2,7 @@
 use crate::{workflows::Workflow, Package, Registry};
 use serde_json::{json, Value};
 
-fn consumer(item: &Package, id: &str, job: &Value) -> Option<Value> {
+fn consumer(item: &Package, id: &str, job: &Value, permissions: &Value) -> Option<Value> {
     if job["if"] == false {
         return None;
     }
@@ -41,17 +41,24 @@ fn consumer(item: &Package, id: &str, job: &Value) -> Option<Value> {
         .or_else(|| auth["uses"].as_str().map(|s| format!("Run {s}")));
     let upload = item.registry != Registry::Npm && item.workflow_jobs.iter().any(|j| j == id);
     let environment = &job["environment"];
-    Some(json!({
+    let grant = job.get("permissions").unwrap_or(permissions);
+    let login = condition.replace(char::is_whitespace, "").replace('"', "'");
+    let mut entry = json!({
         "workflow": item.workflow,
         "job": id,
         "name": job["name"].as_str().unwrap_or(id),
         "environment": environment.get("name").unwrap_or(environment),
         "role": if upload { "upload" } else { "authentication-only" },
         "step": step,
-        "step_gate": item.authentication_gate.as_ref().is_some_and(|gate|condition.contains(&format!("vars.{}",gate.variable))),
+        "step_gate": item.authentication_gate.as_ref().is_some_and(|gate|login.contains(&format!("vars.{}{}",gate.variable,if gate.value=="true" {"=='true'"}else{"!=''"}))),
         "excludes_pr": condition.contains("github.event_name != 'pull_request'"),
+        "blocking_auth":auth["uses"].is_string() && auth["continue-on-error"]!=true,
         "legacy_key": legacy
-    }))
+    });
+    if auth["uses"].is_string() {
+        entry["id_token"] = json!(grant == "write-all" || grant["id-token"] == "write");
+    }
+    Some(entry)
 }
 
 pub(crate) fn audit(items: &mut [Package], workflows: &[Workflow]) {
@@ -72,10 +79,50 @@ pub(crate) fn audit(items: &mut [Package], workflows: &[Workflow]) {
         let Some(jobs) = doc["jobs"].as_object() else {
             continue;
         };
+        if item.registry == Registry::Npm {
+            crate::npm_bootstrap::requirements(item, jobs);
+        }
         let entries: Vec<_> = jobs
             .iter()
-            .filter_map(|(id, job)| consumer(item, id, job))
+            .filter_map(|(id, job)| consumer(item, id, job, &doc["permissions"]))
             .collect();
+        let mut credentials = Vec::new();
+        let mut denied = Vec::new();
+        for entry in &entries {
+            let id = entry["job"].as_str().unwrap_or_default();
+            if entry["id_token"] == false {
+                denied.push(id);
+            }
+            if !matches!(item.registry, Registry::CratesIo | Registry::NuGet) {
+                continue;
+            }
+            let source = jobs[id].to_string();
+            for secret in &item.token_secrets {
+                if source.contains(&format!("secrets.{secret}")) {
+                    credentials.push(json!({"workflow":item.workflow,"job":id,"environment":entry["environment"],"secret":secret,"unresolved":entry["environment"].as_str().is_some_and(|s|s.contains("${{")),"policy":"Credential selection depends on the login gate","availability":"unknown","selected_method":"unknown","gated":true}));
+                }
+            }
+        }
+        if !credentials.is_empty() {
+            item.audit
+                .insert("token_fallbacks".into(), Value::Array(credentials));
+        }
+        if !denied.is_empty() {
+            item.warnings
+                .push(format!("Missing id-token: write in {}", denied.join(", ")));
+        }
+        let fatal = entries
+            .iter()
+            .filter(|e| e["blocking_auth"] == true)
+            .filter_map(|e| e["job"].as_str())
+            .collect::<Vec<_>>();
+        if !fatal.is_empty() {
+            item.warnings.push(format!("OIDC failure blocks {}. A token selected while the variable is off cannot recover a failed login. Verify credential availability separately.",fatal.join(", ")));
+            if item.publishing_policy.as_deref() == Some("variable-gated-oidc-with-token-fallback")
+            {
+                item.publishing_policy = Some("variable-gated-oidc-or-token".into());
+            }
+        }
         if !entries.is_empty() {
             item.audit
                 .insert("authentication_consumers".into(), json!(entries));
@@ -118,7 +165,7 @@ pub(crate) fn guidance(
     } else {
         format!("Incompatible claims in {}. Do not enable a repository-wide gate or broaden trust. Align these jobs with the publisher on a permitted protected branch, keeping pull requests outside the protected environment. An environment-only step gate is a partial migration. ",jobs.join(", "))
     };
-    format!("{align}Register or confirm {} for {}. Run authentication-only verification without uploading. After claims match, set or verify {} is {} in the upload scope. Keep fallback credentials until a real OIDC release succeeds and all legacy references are removed.",file.unwrap_or("the caller workflow"),env.unwrap_or("no environment"),gate.variable,gate.value)
+    format!("{align}Register or confirm {} for {}. Do not dispatch a release to test authentication. Check publisher and variable readback. After claims match, set or verify {} is {} in the upload scope. Keep fallback credentials until a real OIDC release succeeds and all legacy references are removed.",file.unwrap_or("the caller workflow"),env.unwrap_or("no environment"),gate.variable,gate.value)
 }
 
 fn observation(item: &Package, c: &Value, release: &Value) -> Option<Value> {
@@ -263,6 +310,66 @@ pub fn annotate(item: &Package, row: &mut Value, release: &Value) {
     row["readiness"]["action"] = json!(action);
 }
 
+pub(crate) fn reconcile_plan(
+    inspection: &crate::model::Inspection,
+    package: &Package,
+    options: &crate::plan::PlanOptions,
+) -> Option<crate::model::SetupPlan> {
+    use crate::model::{PlanMode, SetupStep, StepKind};
+    let gate = package.authentication_gate.as_ref()?;
+    if !options.migrate
+        || options.manual
+        || package.registry != Registry::CratesIo
+        || package.exists_on_registry != Some(true)
+        || gate.value != "true"
+        || gate.ineffective
+        || options.workflow.is_some()
+        || options.publisher_environment.is_some()
+        || !consumers(package).any(|c| c["role"] == "upload")
+        || consumers(package).any(|c| c["step_gate"] != true || c["id_token"] != true)
+        || package
+            .workflow_jobs
+            .iter()
+            .any(|id| !consumers(package).any(|c| c["job"] == id.as_str()))
+        || !incompatible(
+            package,
+            package.workflow.as_deref(),
+            package.environment.as_deref(),
+        )
+        .is_empty()
+    {
+        return None;
+    }
+    let mut opts = options.clone();
+    opts.migrate = false;
+    let mut plan = crate::plan::flow_plan(inspection, package, &opts);
+    plan.oidc_publisher.as_ref()?;
+    plan.mode = Some(PlanMode::Attach);
+    plan.steps = vec![
+        SetupStep::new(
+            "crates-sign-in",
+            "Verify crates.io sign-in",
+            StepKind::Api,
+            "Reuse the signed-in crates.io profile.",
+        ),
+        SetupStep::new(
+            "reconcile-oidc-variable",
+            &format!("Verify publisher and enable {}", gate.variable),
+            StepKind::Api,
+            "Read back the matching publisher before activating OIDC. Keep fallback secrets.",
+        )
+        .confirmed(),
+        SetupStep::new(
+            "crates-sign-out",
+            "Finish crates.io session",
+            StepKind::Api,
+            "Respect the selected sign-out policy.",
+        )
+        .when("crates-signed-in"),
+    ];
+    Some(plan)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -316,7 +423,7 @@ mod tests {
             let text=format!("- uses: NuGet/login@v1\n  if: vars.NUGET_USER != ''\n- run: dotnet nuget push\n  env:\n    NUGET_API_KEY: vars.NUGET_USER == '' && secrets.NUGET_API_KEY || steps.{login}.outputs.NUGET_API_KEY");
             assert_eq!(
                 crate::publishing_state::policy(&text, Registry::NuGet, true),
-                "variable-gated-oidc-with-token-fallback"
+                "variable-gated-oidc-or-token"
             );
         }
     }

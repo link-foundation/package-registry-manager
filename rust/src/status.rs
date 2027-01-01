@@ -3,6 +3,7 @@ mod providers;
 pub mod web;
 use super::{write_stdout, Args, Inspection, OutputFormat, Registry, RegistryClient};
 use anyhow::{bail, Result};
+use package_registry_manager::npm_bootstrap::blocker as npm_blocker;
 use package_registry_manager::nuget_evidence::{stages, REMEDIATION};
 use package_registry_manager::{repository_identity::repository_slug, Package};
 use serde_json::{json, Value};
@@ -508,6 +509,18 @@ impl Options {
                         .insert("nuget_user_state".into(), json!(state));
                 }
             }
+            if !args.offline
+                && item.registry == Registry::Npm
+                && item.exists_on_registry == Some(false)
+            {
+                if let Some(reason) =
+                    npm_blocker(item, &inspection.repository, item.workflow.as_deref(), None)
+                {
+                    updated
+                        .audit
+                        .insert("release_blocker".into(), reason.into());
+                }
+            }
             packages.push(package_status(
                 &updated,
                 expected.as_deref(),
@@ -622,10 +635,7 @@ impl Options {
 fn excluded(item: &Package) -> bool {
     !item.publishable
         || !item.repository_mismatches.is_empty()
-        || item
-            .audit
-            .get("template_manifest")
-            .is_some_and(|v| v == true)
+        || item.audit.get("template_manifest") == Some(&Value::Bool(true))
         || item
             .audit
             .get("identity_conflicts")
@@ -721,6 +731,8 @@ fn package_status(
         "not-publishable"
     } else if excluded(item) {
         "excluded"
+    } else if row["version_state"] == "stage-placeholder" {
+        "staged"
     } else if row["version_state"] == "processing" && present != Some(true) {
         "processing"
     } else {
@@ -798,7 +810,7 @@ fn package_status(
         "published" | "not-publishable" => "none",
         "processing" => "wait for npm public integrity metadata. Do not publish again",
         "pending" => "wait for the release workflow to finish",
-        "staged" => "check staging and approve public release",
+        "staged" => "check authenticated staging and required tests before manual review",
         "excluded" => "confirm package ownership and scope",
         _ => "check the public version and release jobs",
     });
@@ -828,7 +840,13 @@ fn package_status(
         && item.exists_on_registry == Some(false)
         && !matches!(state, "published" | "excluded" | "not-publishable")
     {
-        row["action"] = json!("bootstrap the first npm publication, then configure the publisher");
+        row["action"] = item
+            .audit
+            .get("release_blocker")
+            .cloned()
+            .unwrap_or_else(|| {
+                json!("bootstrap the first npm publication, then configure the publisher")
+            });
         row["readiness"]["action"] = row["action"].clone();
         row["readiness"]["state"] = json!("missing");
     } else if state == "published" {

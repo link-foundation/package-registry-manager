@@ -50,7 +50,11 @@ test("replacement is stored and verified before old token revocation (#38)", asy
     {
       create: async () => {
         calls.push("create");
-        return { value: token, id: "new", expires_at: "2027-01-01T00:00:00Z" };
+        return {
+          value: token,
+          id: "new",
+          expires_at: new Date(Date.now() + 86400000).toISOString(),
+        };
       },
       store: async (credential) => {
         assert.equal(credential.value, token);
@@ -81,7 +85,7 @@ test("failed verification preserves old token and cleans up new credential (#38)
         create: async () => ({
           id: "new",
           value: "sensitive",
-          expires_at: "2027-01-01T00:00:00Z",
+          expires_at: new Date(Date.now() + 86400000).toISOString(),
         }),
         store: async () => {},
         verify: async () => {
@@ -102,7 +106,7 @@ test("without rollback, failed validation retains both tokens (#38)", async () =
   const created = {
     id: "new",
     value: "sensitive",
-    expires_at: "2027-01-01T00:00:00Z",
+    expires_at: new Date(Date.now() + 86400000).toISOString(),
   };
   await assert.rejects(
     rotateCredential(

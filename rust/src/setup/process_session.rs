@@ -32,6 +32,14 @@ fn delivered(url: &str, actual: &str) -> bool {
     let (Ok(request), Ok(page)) = (reqwest::Url::parse(url), reqwest::Url::parse(actual)) else {
         return false;
     };
+    if [&request, &page].iter().any(|u| {
+        !u.username().is_empty()
+            || u.password().is_some()
+            || u.fragment().is_some()
+            || (u.path() == "/login" && u.query_pairs().filter(|(k, _)| k == "next").count() > 1)
+    }) {
+        return false;
+    }
     let redirects = |login: &reqwest::Url, target: &reqwest::Url| {
         login.path() == "/login"
             && login.query_pairs().any(|(key, next)| {
@@ -43,7 +51,30 @@ fn delivered(url: &str, actual: &str) -> bool {
                             .unwrap_or_default()
             })
     };
-    request == page
+    let next = |url: &reqwest::Url| {
+        let mut values = url.query_pairs().filter(|(key, _)| key == "next");
+        let value = values.next()?.1.into_owned();
+        (values.next().is_none() && value.starts_with('/') && !value.starts_with("//"))
+            .then_some(value)
+    };
+    let target = if request.path() == "/login" {
+        next(&request)
+    } else {
+        Some(format!(
+            "{}{}",
+            request.path(),
+            request
+                .query()
+                .map_or_else(String::new, |q| format!("?{q}"))
+        ))
+    };
+    (request.scheme() == "https"
+        && request.host_str() == Some("www.npmjs.com")
+        && request.origin() == page.origin()
+        && page.path() == "/escalate/webauthn"
+        && target.is_some()
+        && next(&page) == target)
+        || request == page
         || (request.origin() == page.origin()
             && (redirects(&request, &page) || redirects(&page, &request)))
 }
@@ -76,6 +107,10 @@ impl Session<'_> {
     }
 
     async fn before_write_retry(&mut self, step: &SetupStep) -> Result<()> {
+        ensure!(
+            step.id != "stage-publish",
+            "Check npm stage list before resuming. No second upload attempted."
+        );
         if step.id == "first-publish" {
             let mut item = self.plan.package.clone();
             if let Some(version) = self.values.get("version") {
@@ -206,6 +241,11 @@ impl Session<'_> {
                     approval.lock.wait(async {}).await;
                     approval.lock.interrupted = false;
                     if attempted {
+                        if step.id == "stage-publish" {
+                            anyhow::bail!(
+                                "Check npm stage list before resuming. No second upload attempted."
+                            );
+                        }
                         self.before_write_retry(step).await?;
                     }
                     attempted = true;

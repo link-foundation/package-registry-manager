@@ -172,10 +172,53 @@ impl Session<'_> {
                 "stop": true,
             }));
         }
+        let rotation = std::env::var("PRM_REPLACE_CENTRAL_PAIR").as_deref() == Ok(slug.as_str())
+            && ownership["account"].is_string();
+        let account = ownership["account"].clone();
         let page = self.visible_automated().await?;
-        page.goto(&url).await?;
-        let pair = self
-            .wait_for_page(
+        if !rotation || page.evaluate("location.href").await.unwrap_or_default() != url {
+            page.goto(&url).await?;
+        }
+        let pair = if rotation {
+            let id = input["previous"]["run_id"]
+                .as_u64()
+                .map_or_else(|| "setup".into(), |v| v.to_string());
+            let name = format!("prm-{}-{id}", slug.replace('/', "-"));
+            let source = include_str!("../central-generate.mjs")
+                .split_once("export default ")
+                .expect("generation function")
+                .1;
+            let _ = page
+                .evaluate(&format!("({source})({},{account})", json!(name)))
+                .await;
+            let mut pair = Value::Null;
+            for _ in 0..12 {
+                pair = page
+                    .evaluate(&read_central_pair_script())
+                    .await
+                    .unwrap_or_default();
+                if pair["token_name"] == name
+                    && !pair["token_id"].is_null()
+                    && pair["expires_at"].is_string()
+                {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+            }
+            anyhow::ensure!(
+                pair["token_name"] == name
+                    && !pair["token_id"].is_null()
+                    && pair["expires_at"]
+                        .as_str()
+                        .and_then(|v| crate::timestamps::parse(v).ok())
+                        .is_some_and(
+                            |v| v <= time::OffsetDateTime::now_utc() + time::Duration::days(190)
+                        ),
+                "Check the existing Central dialog and token list. Creation was not repeated."
+            );
+            pair
+        } else {
+            self.wait_for_page(
                 &read_central_pair_script(),
                 |p| {
                     ["username", "password"]
@@ -185,7 +228,8 @@ impl Session<'_> {
                 "Generate the Central token and leave the dialog open. Never paste credentials.",
                 None,
             )
-            .await?;
+            .await?
+        };
         let (Some(username), Some(password)) = (
             pair["username"].as_str().filter(|value| !value.is_empty()),
             pair["password"].as_str().filter(|value| !value.is_empty()),

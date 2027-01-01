@@ -70,9 +70,9 @@ pub fn aliases(root: &Path, packages: &mut Vec<Package>) -> Result<()> {
 }
 
 /// Resolve Cargo's inherited version only from the declared/nearest workspace.
-pub fn cargo_version(root: &Path, manifest: &Path, text: &str) -> Option<String> {
+pub fn cargo_field(root: &Path, manifest: &Path, text: &str, field: &str) -> Option<toml::Value> {
     let data: toml::Value = toml::from_str(text).ok()?;
-    if data["package"].get("version")?.get("workspace")?.as_bool() != Some(true) {
+    if data["package"].get(field)?.get("workspace")?.as_bool() != Some(true) {
         return None;
     }
     let directory = manifest.parent()?;
@@ -97,11 +97,7 @@ pub fn cargo_version(root: &Path, manifest: &Path, text: &str) -> Option<String>
             continue;
         };
         if let Some(workspace) = data.get("workspace") {
-            return workspace
-                .get("package")?
-                .get("version")?
-                .as_str()
-                .map(str::to_owned);
+            return workspace.get("package")?.get(field).cloned();
         }
     }
     None

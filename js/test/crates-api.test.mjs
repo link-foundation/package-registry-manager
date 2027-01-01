@@ -15,6 +15,7 @@ import { after, test } from "node:test";
 
 import {
   attachWithSession,
+  runCratesApiStep,
   firstPublish,
   firstPublishQuestion,
   crateVersion,
@@ -718,4 +719,49 @@ test("authenticated settings prevent a second attach", async () => {
     page.calls.map((c) => c.method),
     ["GET", "POST", "GET", "GET"],
   );
+});
+
+test("migration confirms before writes and ensures the switch only after publisher readback", async () => {
+  const page = stubPage({
+    [`GET ${settingsPath}`]: () => [
+      200,
+      {
+        github_configs: [githubConfigRequest("demo", PUBLISHER).github_config],
+      },
+    ],
+  });
+  const ensured = [];
+  const session = {
+    automatedPage: async () => page,
+    prompt: async () => "no",
+    options: {
+      github: {
+        variables: ({ repo }) => ({
+          ensure: async (variable, value) => {
+            assert.equal(page.calls.at(-1).method, "GET");
+            ensured.push([repo, variable, value]);
+            return { verified: true, effective: [{ value }] };
+          },
+        }),
+      },
+    },
+    plan: {
+      registry: "crates-io",
+      trusted_publisher: PUBLISHER,
+      package: {
+        name: "demo",
+        authentication_gate: { variable: "USE_OIDC", value: "true" },
+      },
+    },
+  };
+  const reconcile = () =>
+    runCratesApiStep(session, {
+      id: "reconcile-oidc-variable",
+      title: "Enable",
+    });
+  await assert.rejects(reconcile(), /declined/);
+  assert.equal(page.calls.length, 0);
+  session.prompt = async () => "yes";
+  await reconcile();
+  assert.deepEqual(ensured, [["acme/demo", "USE_OIDC", "true"]]);
 });

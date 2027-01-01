@@ -39,7 +39,7 @@ export async function deliverApproval(
       if (signal?.aborted) {
         return;
       }
-      if (!automate || attempt) {
+      if (!automate) {
         return new ApprovalOpenFailure(sanitized(error));
       }
       const prior = session.automation;
@@ -47,6 +47,9 @@ export async function deliverApproval(
       session.approvalPage = undefined;
       await prior?.closeApproval?.().catch(() => {});
       await prior?.close?.().catch(() => {});
+      if (attempt) {
+        return new ApprovalOpenFailure(sanitized(error));
+      }
       session.options.log?.(
         "Approval target unavailable. Reconnecting once for the same link.",
       );
@@ -68,6 +71,33 @@ export async function verifyNavigation(page, url, response) {
     if (typeof href === "string" && URL.canParse(href)) {
       const actual = new URL(href);
       if (
+        actual.username ||
+        actual.password ||
+        actual.hash ||
+        requested.username ||
+        requested.password ||
+        requested.hash ||
+        [actual, requested].some(
+          (u) =>
+            u.pathname === "/login" && u.searchParams.getAll("next").length > 1,
+        )
+      ) {
+        throw new Error("navigation unverified");
+      }
+      const next =
+        requested.pathname === "/login"
+          ? requested.searchParams.getAll("next")
+          : [requested.pathname + requested.search];
+      const destination = actual.searchParams.getAll("next");
+      if (
+        (requested.protocol === "https:" &&
+          requested.hostname === "www.npmjs.com" &&
+          actual.origin === requested.origin &&
+          actual.pathname === "/escalate/webauthn" &&
+          next.length === 1 &&
+          /^\/[^/]/.test(next[0]) &&
+          destination.length === 1 &&
+          destination[0] === next[0]) ||
         actual.href === requested.href ||
         (actual.origin === requested.origin &&
           requested.pathname === "/login" &&
@@ -97,6 +127,11 @@ export function noPublishers(stdout) {
 }
 
 export async function beforeWriteRetry(session, step) {
+  if (step.id === "stage-publish") {
+    throw new Error(
+      "Check npm stage list before resuming. No second upload attempted.",
+    );
+  }
   if (step.id === "first-publish") {
     const item = session.plan.package;
     const version = session.values.version ?? item.version;

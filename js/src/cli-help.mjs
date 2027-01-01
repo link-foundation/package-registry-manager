@@ -75,7 +75,7 @@ Setup options:
                                   such as "Google Chrome" (macOS) or firefox
   --container-path auto|local|web|oidc  Container publishing route (default: auto)
   --container-tag TAG              Image tag (default: manifest version or latest)
-  --container-context DIR          Build context relative to repository (default: .)
+  --container-context DIR          Build context relative to repository (workflow context or .)
   --container-latest               Also push :latest (explicit opt-in)
   --manual                        Keep legacy registry setup; crates.io: create, use, and revoke the
                                   first-publish token by hand instead of

@@ -40,7 +40,9 @@ function run() {
         ].join(" ");
         if (
           !/(?:^|[^a-z0-9.-])(?:www\.)?npmjs\.com(?![a-z0-9.-])/i.test(label) ||
-          !/touch id|passkey|security key/i.test(label)
+          !/touch id|passkey|security key|sicherheitsschlüssel|clé de sécurité|llave de seguridad|セキュリティ キー|ключ безопасности|安全密钥/i.test(
+            label,
+          )
         ) {
           continue;
         }

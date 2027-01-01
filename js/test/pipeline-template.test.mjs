@@ -95,7 +95,7 @@ test("detects Docker Hub and GHCR images from the Dockerfile and release workflo
   assert.deepEqual(
     containers.map((item) => [item.registry, item.name, item.manifest]),
     [
-      ["docker-hub", "acme/pipeline-app", "Dockerfile"],
+      ["docker-hub", "unknown-image", "Dockerfile"],
       ["ghcr", "acme/pipeline-app", "Dockerfile"],
     ],
   );
@@ -103,6 +103,16 @@ test("detects Docker Hub and GHCR images from the Dockerfile and release workflo
 
 test("manual plans Docker Hub repository, token, variables, and secret", async () => {
   const inspection = await inspectRepository(repository);
+  const docker = inspection.packages.find((p) => p.registry === "docker-hub");
+  const { resolveDockerImage } = await import("../src/containers.mjs");
+  await resolveDockerImage(docker, {
+    slug: "acme/pipeline-app",
+    github: {
+      variables: () => ({
+        effective: async () => ({ verified: true, value: "acme/pipeline-app" }),
+      }),
+    },
+  });
   const [plan] = buildPlans(inspection, ["docker-hub"], { manual: true });
   assert.deepEqual(
     plan.steps.map((step) => step.id),

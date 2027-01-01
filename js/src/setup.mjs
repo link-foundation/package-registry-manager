@@ -1,3 +1,4 @@
+import { stageRequest, stagePin, guardRelease } from "./npm-stage.mjs";
 import { noPublishers } from "./npm-delivery.mjs";
 import { existsSync } from "node:fs";
 import {
@@ -315,7 +316,19 @@ export class SetupSession extends SetupChecks {
             this.options,
           );
         }
+        if (step.id === "check-release-tests") {
+          return guardRelease(this);
+        }
+        if (step.id === "check-stage-pin") {
+          return stagePin(this);
+        }
+        if (step.id === "verify-stage") {
+          return stageRequest(this, step);
+        }
         if (step.id === "check-name-policy") {
+          if (this.stagePlaceholder) {
+            return;
+          }
           return checkNamePolicy(this.plan.package.name, {
             ...this.options,
             npmScope:
@@ -396,7 +409,11 @@ export class SetupSession extends SetupChecks {
     if (step.id === "inspect-release-run") {
       return this.inspectReleaseRun();
     }
-    if (step.id === "check-trust" && this.plan.package.configured_publishers) {
+    if (
+      step.id === "check-trust" &&
+      !this.pendingStage &&
+      this.plan.package.configured_publishers
+    ) {
       const match = this.hasPublisher(this.plan.package.configured_publishers);
       this.publisherWasMissing =
         this.plan.package.configured_publishers.length === 0;
@@ -548,7 +565,7 @@ export class SetupSession extends SetupChecks {
       const rendered = render(this.expand(step.command));
       const answer = await this.prompt(`Run \`${rendered}\`? [y/N] `);
       if (!/^(?:y|yes)$/i.test(answer)) {
-        if (step.id === "first-publish") {
+        if (["first-publish", "stage-publish"].includes(step.id)) {
           throw new Error("the first publish was declined");
         }
         console.log(`  skipped ${step.id}`);
@@ -594,7 +611,11 @@ export class SetupSession extends SetupChecks {
     if (step.id === "pack") {
       prepareBuild(this.cwd(step), this.values.worktree);
     }
+    if (step.id === "stage-publish") {
+      return stageRequest(this, step);
+    }
     if (step.id === "first-publish" && this.values.tarball) {
+      guardRelease(this);
       await artifactDigest(this.values.tarball, this.packDigest);
     }
     // Pack output is captured so npm's warnings can be reviewed.
@@ -656,6 +677,7 @@ export class SetupSession extends SetupChecks {
         path.join(this.cwd(step), "package.json"),
       );
       validateExports(manifest.exports, packed.files ?? []);
+      this.packShasum = packed.shasum;
       this.packDigest = await artifactDigest(
         this.values.tarball,
         packed.integrity,

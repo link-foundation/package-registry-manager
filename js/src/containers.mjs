@@ -45,11 +45,6 @@ export function containerPackages(dockerfiles, workflows, coordinates) {
   if (dockerfiles.length === 0) {
     return [];
   }
-  const manifest = [...dockerfiles].sort(
-    (left, right) =>
-      left.split("/").length - right.split("/").length ||
-      left.localeCompare(right),
-  )[0];
   const packages = [];
   for (const [registry, host] of HOSTS) {
     const workflow = publishingWorkflow(workflows, registry);
@@ -57,10 +52,30 @@ export function containerPackages(dockerfiles, workflows, coordinates) {
       continue;
     }
     const contents = stripComments(workflow.contents);
-    const name =
-      (registry === "docker-hub" ? dockerHubImage(contents) : null) ??
-      literalImage(contents, host) ??
-      defaultImage(coordinates);
+    const context =
+      /^\s*context:\s*["']?(?:\.\/)?([\w./-]+)\/?["']?\s*$/m
+        .exec(contents)?.[1]
+        ?.replace(/\/$/, "") ?? ".";
+    const file =
+      /^\s*file:\s*["']?(?:\.\/)?([\w./-]*(?:Dockerfile|Containerfile))["']?\s*$/m.exec(
+        contents,
+      )?.[1];
+    const manifest = dockerfiles.find((path) =>
+      file
+        ? path === file
+        : path ===
+          (context === "." ? "" : `${context}/`) + path.split("/").at(-1),
+    );
+    if (!manifest) {
+      continue;
+    }
+    const gated =
+      registry === "docker-hub" && /vars\.DOCKERHUB_IMAGE\b/.test(contents);
+    const name = gated
+      ? null
+      : ((registry === "docker-hub" ? dockerHubImage(contents) : null) ??
+        literalImage(contents, host) ??
+        defaultImage(coordinates));
     const item = {
       registry,
       name: name ?? "unknown-image",
@@ -68,6 +83,8 @@ export function containerPackages(dockerfiles, workflows, coordinates) {
       manifest,
       publishable: Boolean(name),
       workflow: workflow.name,
+      ...(context === "." ? {} : { container_context: context }),
+      ...(gated ? { docker_gate: "indeterminate" } : {}),
     };
     const secrets = tokenSecrets(workflows, registry);
     if (secrets.length) {
@@ -86,7 +103,9 @@ export function containerPackages(dockerfiles, workflows, coordinates) {
         }
       }
     }
-    if (!name) {
+    if (gated) {
+      item.problems = ["DOCKERHUB_IMAGE configuration is indeterminate"];
+    } else if (!name) {
       item.problems = [
         "the image name could not be derived from the workflow or a GitHub remote",
       ];
@@ -130,4 +149,44 @@ function defaultImage({ github_owner, github_repository }) {
   return github_owner && github_repository
     ? `${github_owner}/${github_repository}`.toLowerCase()
     : null;
+}
+
+export async function resolveDockerImage(item, options) {
+  if (!item.docker_gate) {
+    return;
+  }
+  item.publishable = false;
+  item.name = "unknown-image";
+  item.docker_gate = "indeterminate";
+  item.problems = ["DOCKERHUB_IMAGE configuration is indeterminate"];
+  if (!options.slug) {
+    return;
+  }
+  try {
+    const github =
+      options.github ?? (await import("./github.mjs")).githubServices(options);
+    const { verified, value } = await github
+      .variables({ repo: options.slug })
+      .effective("DOCKERHUB_IMAGE");
+    if (!verified) {
+      return;
+    }
+    if (!value) {
+      item.docker_gate = "disabled";
+      item.problems = [
+        "Docker publishing disabled because DOCKERHUB_IMAGE is unset",
+      ];
+      return;
+    }
+    const image = dockerHubImage(`DOCKERHUB_IMAGE: ${value}`);
+    if (!image || /[\r\n]/.test(value)) {
+      return;
+    }
+    item.docker_gate = "enabled";
+    item.publishable = true;
+    item.name = image;
+    delete item.problems;
+  } catch {
+    /* No permission to establish the effective value. */
+  }
 }

@@ -394,6 +394,14 @@ impl RegistryClient {
             };
         }
         if package.registry == Registry::Npm && document["version"] == "0.0.0-stage" {
+            if crate::npm_bootstrap::staging(package) {
+                let mut audit=invalid_version_metadata(package,&url,"Public placeholder only. Verify pending review with authenticated npm stage list.");
+                audit.insert("version_state".into(), json!("stage-placeholder"));
+                return PackageState {
+                    audit,
+                    ..PackageState::default()
+                };
+            }
             if let Some(version) = package.version.as_deref().filter(|v| *v != "0.0.0-stage") {
                 let target = format!(
                     "{}{}",
@@ -600,6 +608,7 @@ impl RegistryClient {
         if resolve {
             resolve_repository(&mut probed, self.verbose).await;
         }
+        crate::containers::resolve_images(&mut probed).await;
         inspect_manifest_repositories(&mut probed);
         let mut tasks = tokio::task::JoinSet::new();
         let mut queues = BTreeMap::new();

@@ -138,6 +138,20 @@ fn commands_publish(
                         Some("js" | "mjs" | "cjs" | "ts" | "mts" | "cts")
                     )
                 {
+                    let source = lines.join("\n");
+                    if let Some(cwd) = script_directory(&source)
+                        .filter(|_| !line.trim_start().starts_with("echo "))
+                    {
+                        if let Some(manifest) = read_inside(root, &[cwd], "package.json") {
+                            for call in regex(r"&&\s*npm run\s+([\w:.-]+)").captures_iter(&source) {
+                                if package_script(&manifest, &call[1])
+                                    .is_some_and(|command| publishing_line(&[command], pattern))
+                                {
+                                    return true;
+                                }
+                            }
+                        }
+                    }
                     for call in SPAWNED_SCRIPT.captures_iter(&lines.join("\n")) {
                         if !call[0].contains("cwd") {
                             script_lines.push(format!("npm run {}", &call[1]));
@@ -185,4 +199,13 @@ fn commands_publish(
         }
     }
     false
+}
+
+pub fn script_directory(source: &str) -> Option<String> {
+    let cd = regex(r"(?:\bshell|\$)`cd\s+([^\s]+)\s*&&\s*npm run\b").captures(source)?;
+    match &cd[1] {
+        "${packageRoot}" | "${jsRoot}" if source.contains("getJsRoot(") => Some("js".into()),
+        path if regex(r"^[\w./-]+$").is_match(path) => Some(path.to_owned()),
+        _ => None,
+    }
 }

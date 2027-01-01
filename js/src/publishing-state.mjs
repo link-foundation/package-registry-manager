@@ -8,6 +8,47 @@ const gatedCargoFallback =
 /** Describe release authentication, independently from the last registry publication. */
 export function publishingPolicy(contents, registry, grantOverride, native) {
   const text = contents.join("\n");
+  const auth =
+    registry === "crates-io"
+      ? /crates-io-auth-action@/
+      : registry === "nuget"
+        ? /NuGet\/login@/i
+        : null;
+  if (
+    auth &&
+    grantOverride !== false &&
+    (registry === "nuget"
+      ? /secrets\.NUGET_|outputs\.NUGET_API_KEY.*secrets\./i
+      : /secrets\.CARGO_/
+    ).test(text) &&
+    !(
+      registry === "nuget" &&
+      /inputs\.nuget-user/.test(text) &&
+      !/vars\.NUGET_USER/.test(text)
+    ) &&
+    /outputs\.(?:token|NUGET_API_KEY)/.test(text)
+  ) {
+    const steps = text.split(/(?=^[ \t]*- )/m);
+    if (
+      steps.some(
+        (step, i) =>
+          auth.test(step) &&
+          !/\bif:\s*(?:\$\{\{\s*)?false\b/.test(step) &&
+          (!/continue-on-error:\s*true\s*$/m.test(step) ||
+            steps
+              .slice(i + 1)
+              .some(
+                (next) =>
+                  /outputs\.(?:token|NUGET_API_KEY)/.test(next) &&
+                  /if:.*\.outcome\s*==\s*['"]success/.test(next),
+              )),
+      )
+    ) {
+      return /vars\./.test(text)
+        ? "variable-gated-oidc-or-token"
+        : "oidc-authentication-blocking";
+    }
+  }
   if (registry === "nuget") {
     const oidc =
       (grantOverride ??

@@ -97,7 +97,7 @@ jobs:
   );
   assert.equal(
     items.find((p) => p.registry === "crates-io").publishing_policy,
-    "variable-gated-oidc-with-token-fallback",
+    "variable-gated-oidc-or-token",
   );
 });
 
@@ -130,7 +130,7 @@ test("local NuGet action follows pack inputs, excluding example and C++ job", as
   });
   const foo = items.find((p) => p.name === "Platform.Foo");
   assert.equal(foo.workflow, "csharp.yml");
-  assert.equal(foo.publishing_policy, "oidc-with-token-fallback");
+  assert.equal(foo.publishing_policy, "oidc-authentication-blocking");
   assert.equal(
     items.find((p) => p.name === "Other").workflow,
     "deploy-cpp.yml",
@@ -339,7 +339,7 @@ test("push shell script belongs to the packed C# project and not the C++ package
   });
   const library = items.find((p) => p.name === "Platform.Interfaces");
   assert.equal(library.workflow, "csharp.yml");
-  assert.equal(library.publishing_policy, "oidc-with-token-fallback");
+  assert.equal(library.publishing_policy, "oidc-authentication-blocking");
   assert.equal(
     items.find((p) => p.name === "Platform.Native").workflow,
     "deploy-cpp.yml",

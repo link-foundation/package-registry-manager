@@ -180,7 +180,9 @@ With Accessibility access, PRM raises the window once when it detects an npm
 Touch ID or security-key dialog that needs attention. Without that access,
 bring the window forward yourself if needed.
 The CLI watches for page errors, expiry, and unsuccessful npm exits and asks
-npm for a fresh link when needed, up to 3 links in total. It stops on success.
+npm for a fresh link after an explicit expiry, up to 3 links in total.
+A 404 from the approval polling endpoint ends the session. Check registry
+state and resume setup when available to respond.
 
 When the link opens in your own Chromium browser (the detected default browser
 or `--open-with <app>` on macOS), the CLI reads that tab through Apple Events
@@ -442,6 +444,29 @@ dependencies first. Set `PRM_REVIEWED_NPM_BUILD` to the full reviewed commit
 SHA for that invocation. Only a matching disposable checkout runs
 `npm ci --ignore-scripts` followed by the explicit hooks. The worktree
 isolates files, but scripts still run with your user permissions.
+
+Before interactive authentication and again before a first public upload,
+PRM checks release prerequisites at the checkout SHA. Follow the job links
+to resolve independent test failures. You can prepare workflow permissions
+and repository settings while blocked. npm needs a public package entry
+before publisher registration.
+
+To stage a new package for review with npm 12, explicitly select one name
+and pin the reviewed revision. For example, after reviewing HEAD, run
+
+```sh
+PRM_NPM_STAGE=my-package PRM_NPM_ACTOR=my-npm-user \
+PRM_REVIEWED_NPM_BUILD="$(git rev-parse HEAD)" \
+package-registry-manager setup --registry npm --package my-package --execute
+```
+
+This creates a **public 0.0.0-stage placeholder**. The candidate stays
+unpublished. PRM checks 2FA and the authenticated stage list against the
+name, version, actor and archive checksum. Repeat with the same inputs to
+resume a matching review. PRM never approves it or retries failed CI.
+Do not approve a failing build. Verify the selected workflow's publisher
+registration and complete a successful trusted publish within two days
+or recreate the registration.
 
 A bootstrap run:
 
@@ -768,6 +793,11 @@ Central token setup records the server's actual expiry and token name when
 available. Both secret names get nonsecret `<NAME>_EXPIRES_AT` variables so
 health checks can warn before expiration. Existing pairs are retained; absent
 lifetime evidence stays unknown instead of assuming validity or guessing dates.
+
+For an authorized replacement, set `PRM_REPLACE_CENTRAL_PAIR=owner/repo`
+for that run. PRM checks account and namespace, selects six months and
+submits once. If interrupted, reconcile the existing token and any partial
+secret writes before generating another pair. Verify the consuming release.
 
 Public Gradle verification traverses the exact version's metadata, platform
 redirects and referenced files, including root-component identities in platform
