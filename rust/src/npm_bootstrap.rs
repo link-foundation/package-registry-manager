@@ -8,6 +8,13 @@ pub(crate) fn requirements(item: &mut Package, jobs: &Map<String, Value>) {
         let Some(job) = jobs.get(id) else {
             continue;
         };
+        let condition = job["if"]
+            .as_str()
+            .unwrap_or_default()
+            .replace(char::is_whitespace, "")
+            .replace('"', "'")
+            .replace("['", ".")
+            .replace("']", "");
         let needs = &job["needs"];
         for key in needs
             .as_array()
@@ -23,13 +30,10 @@ pub(crate) fn requirements(item: &mut Package, jobs: &Map<String, Value>) {
                 .next()
                 .unwrap_or(key)
                 .trim_end_matches([' ', '(', ':', '-']);
-            let condition = job["if"].as_str().unwrap_or_default();
             let strict = !["always(", "cancelled(", "failure("]
                 .iter()
                 .any(|c| condition.contains(c))
-                || condition
-                    .replace('"', "'")
-                    .contains(&format!("needs.{key}.result == 'success'"));
+                || condition.contains(&format!("needs.{key}.result=='success'"));
             if strict || !required.contains_key(key) {
                 required.insert(
                     key,
@@ -153,4 +157,28 @@ pub(crate) fn steps(
         });
     }
     steps
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compact_and_indexed_success_conditions_require_tests() {
+        for condition in [
+            "!cancelled() && needs.test.result=='success'",
+            "always() && needs['test'].result == 'success'",
+        ] {
+            let mut item = Package::new(
+                crate::Registry::Npm,
+                "app".into(),
+                None,
+                "package.json".into(),
+            );
+            item.workflow_jobs = vec!["release".into()];
+            let jobs = json!({"release":{"needs":"test","if":condition}});
+            requirements(&mut item, jobs.as_object().unwrap());
+            assert_eq!(item.audit["release_prerequisites"][0]["strict"], true);
+        }
+    }
 }

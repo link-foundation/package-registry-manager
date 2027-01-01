@@ -262,3 +262,17 @@ test("discovery keeps an explicitly selected example image and resolves its opti
     }
   }
 });
+
+test("compact and indexed success conditions still require a completed test", () => {
+  for (const condition of [
+    "!cancelled() && needs.test.result=='success'",
+    "always() && needs['test'].result == 'success'",
+  ]) {
+    const required = prerequisites(
+      { release: { needs: "test", if: condition } },
+      ["release"],
+    );
+    const skipped = [{ name: "test", conclusion: "skipped", html_url: "link" }];
+    assert.deepEqual(blockers(required, skipped, "app"), ["test skipped link"]);
+  }
+});

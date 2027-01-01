@@ -7,16 +7,18 @@ export function prerequisites(jobs, publishers) {
     if (!job?.needs) {
       continue;
     }
+    const condition = String(job.if ?? "")
+      .replace(/\s+/g, "")
+      .replaceAll('"', "'")
+      .replace(/\['([\w-]+)'\]/g, ".$1");
     for (const key of [job.needs].flat()) {
       if (typeof key !== "string") {
         continue;
       }
       const label = jobs[key]?.name ?? key;
-      const condition = String(job.if ?? "");
       const strict =
         !/always\(|cancelled\(|failure\(/.test(condition) ||
-        condition.includes(`needs.${key}.result == 'success'`) ||
-        condition.includes(`needs.${key}.result == "success"`);
+        condition.includes(`needs.${key}.result=='success'`);
       required.set(key, {
         key,
         label: label.split("${{")[0].replace(/[ (:-]+$/, "") || key,
