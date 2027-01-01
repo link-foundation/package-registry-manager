@@ -166,11 +166,36 @@ export async function registryTarget(context, url, profile, browser) {
   }
 }
 
+export class BrowserAttachError extends Error {
+  constructor(error, connected) {
+    // Playwright errors and their call logs can contain the entire endpoint.
+    const unsupported =
+      /Browser\.setDownloadBehavior|browser context management is not supported/i.test(
+        error?.message,
+      );
+    super(
+      unsupported
+        ? "Browser context management is unsupported"
+        : connected
+          ? "Could not attach registry browser"
+          : "Could not connect to the running browser",
+    );
+  }
+}
+
 // Browser Commander's generic connector creates a blank page for empty contexts.
 // Connect directly so even the first target has a destination and an owner.
 export async function attachRegistryBrowser({ wsEndpoint, destination }) {
   const { chromium } = await import("playwright");
-  const browser = await chromium.connectOverCDP(wsEndpoint, { timeout: 10000 });
+  let browser;
+  try {
+    browser = await chromium.connectOverCDP(wsEndpoint, {
+      timeout: 10000,
+      noDefaults: true,
+    });
+  } catch (error) {
+    throw new BrowserAttachError(error, false);
+  }
   const detach = () => browser.close();
   try {
     const context = browser.contexts()[0];
@@ -189,8 +214,8 @@ export async function attachRegistryBrowser({ wsEndpoint, destination }) {
       browser,
     );
     return { ...created, created: true, detach };
-  } catch {
+  } catch (error) {
     await detach().catch(() => {});
-    throw new Error("Could not attach registry browser");
+    throw new BrowserAttachError(error, true);
   }
 }
