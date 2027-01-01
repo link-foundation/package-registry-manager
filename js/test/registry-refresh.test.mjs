@@ -297,3 +297,25 @@ test("version metadata without provider identity cannot trigger settings reads",
     assert.match(state.registry_state_reason, /invalid/);
   }
 });
+
+test("explicit npm staging stops at the public placeholder without polling for a release", async (t) => {
+  const old = process.env.PRM_NPM_STAGE;
+  t.after(() => {
+    if (old === undefined) {
+      delete process.env.PRM_NPM_STAGE;
+    } else {
+      process.env.PRM_NPM_STAGE = old;
+    }
+  });
+  process.env.PRM_NPM_STAGE = "demo";
+  const state = await probePackage(
+    { registry: "npm", name: "demo", version: "1.2.3" },
+    {
+      fetch: async () => response({ name: "demo", version: "0.0.0-stage" }),
+      sleep: assert.fail,
+    },
+  );
+  assert.equal(state.version_state, "stage-placeholder");
+  assert.equal(state.exists, undefined);
+  assert.equal(state.manifest_version_exists, undefined);
+});

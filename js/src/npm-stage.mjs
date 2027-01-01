@@ -1,3 +1,4 @@
+import { pendingStage } from "./registry-state.mjs";
 import { execFileSync } from "node:child_process";
 import { checkRelease } from "./npm-release-checks.mjs";
 import { artifactDigest } from "./npm-artifact.mjs";
@@ -87,31 +88,6 @@ export function stagePin(session) {
     );
   }
 }
-export function pendingStage(items, item, actor, shasum) {
-  if (!Array.isArray(items)) {
-    throw new Error("Cannot verify authenticated npm stage list");
-  }
-  if (!items.length) {
-    return false;
-  }
-  const [row] = items;
-  if (
-    items.length !== 1 ||
-    row.packageName !== item.name ||
-    row.version !== item.version ||
-    !actor ||
-    row.actor !== actor ||
-    !shasum ||
-    row.shasum !== shasum ||
-    !/^pending(?:[-_]review)?$/i.test(row.status)
-  ) {
-    throw new Error(
-      "Conflicting npm stage. Inspect the authenticated stage list before continuing.",
-    );
-  }
-  return true;
-}
-
 export async function stageRequest(session, step) {
   const item = session.plan.package,
     actor = process.env.PRM_NPM_ACTOR;

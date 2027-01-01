@@ -2,7 +2,7 @@
 use crate::{workflows::Workflow, Package, Registry};
 use serde_json::{json, Value};
 
-fn consumer(item: &Package, id: &str, job: &Value) -> Option<Value> {
+fn consumer(item: &Package, id: &str, job: &Value, permissions: &Value) -> Option<Value> {
     if job["if"] == false {
         return None;
     }
@@ -41,18 +41,24 @@ fn consumer(item: &Package, id: &str, job: &Value) -> Option<Value> {
         .or_else(|| auth["uses"].as_str().map(|s| format!("Run {s}")));
     let upload = item.registry != Registry::Npm && item.workflow_jobs.iter().any(|j| j == id);
     let environment = &job["environment"];
-    Some(json!({
+    let grant = job.get("permissions").unwrap_or(permissions);
+    let login = condition.replace(char::is_whitespace, "").replace('"', "'");
+    let mut entry = json!({
         "workflow": item.workflow,
         "job": id,
         "name": job["name"].as_str().unwrap_or(id),
         "environment": environment.get("name").unwrap_or(environment),
         "role": if upload { "upload" } else { "authentication-only" },
         "step": step,
-        "step_gate": item.authentication_gate.as_ref().is_some_and(|gate|condition.contains(&format!("vars.{}",gate.variable))),
+        "step_gate": item.authentication_gate.as_ref().is_some_and(|gate|login.contains(&format!("vars.{}{}",gate.variable,if gate.value=="true" {"=='true'"}else{"!=''"}))),
         "excludes_pr": condition.contains("github.event_name != 'pull_request'"),
         "blocking_auth":auth["uses"].is_string() && auth["continue-on-error"]!=true,
         "legacy_key": legacy
-    }))
+    });
+    if auth["uses"].is_string() {
+        entry["id_token"] = json!(grant == "write-all" || grant["id-token"] == "write");
+    }
+    Some(entry)
 }
 
 pub(crate) fn audit(items: &mut [Package], workflows: &[Workflow]) {
@@ -78,8 +84,33 @@ pub(crate) fn audit(items: &mut [Package], workflows: &[Workflow]) {
         }
         let entries: Vec<_> = jobs
             .iter()
-            .filter_map(|(id, job)| consumer(item, id, job))
+            .filter_map(|(id, job)| consumer(item, id, job, &doc["permissions"]))
             .collect();
+        let mut credentials = Vec::new();
+        let mut denied = Vec::new();
+        for entry in &entries {
+            let id = entry["job"].as_str().unwrap_or_default();
+            if entry["id_token"] == false {
+                denied.push(id);
+            }
+            if !matches!(item.registry, Registry::CratesIo | Registry::NuGet) {
+                continue;
+            }
+            let source = jobs[id].to_string();
+            for secret in &item.token_secrets {
+                if source.contains(&format!("secrets.{secret}")) {
+                    credentials.push(json!({"workflow":item.workflow,"job":id,"environment":entry["environment"],"secret":secret,"unresolved":entry["environment"].as_str().is_some_and(|s|s.contains("${{")),"policy":"Credential selection depends on the login gate","availability":"unknown","selected_method":"unknown","gated":true}));
+                }
+            }
+        }
+        if !credentials.is_empty() {
+            item.audit
+                .insert("token_fallbacks".into(), Value::Array(credentials));
+        }
+        if !denied.is_empty() {
+            item.warnings
+                .push(format!("Missing id-token: write in {}", denied.join(", ")));
+        }
         let fatal = entries
             .iter()
             .filter(|e| e["blocking_auth"] == true)
@@ -295,7 +326,11 @@ pub(crate) fn reconcile_plan(
         || options.workflow.is_some()
         || options.publisher_environment.is_some()
         || !consumers(package).any(|c| c["role"] == "upload")
-        || consumers(package).any(|c| c["step_gate"] != true)
+        || consumers(package).any(|c| c["step_gate"] != true || c["id_token"] != true)
+        || package
+            .workflow_jobs
+            .iter()
+            .any(|id| !consumers(package).any(|c| c["job"] == id.as_str()))
         || !incompatible(
             package,
             package.workflow.as_deref(),

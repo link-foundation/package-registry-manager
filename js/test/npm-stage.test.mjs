@@ -6,8 +6,10 @@ import { createServer } from "node:http";
 import { mkdtemp, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { validatePlan } from "../src/setup-batch.mjs";
 import { buildPlans } from "../src/plan.mjs";
-import { stageRequest, pendingStage } from "../src/npm-stage.mjs";
+import { pendingStage } from "../src/registry-state.mjs";
+import { stageRequest } from "../src/npm-stage.mjs";
 import { checkRelease } from "../src/npm-release-checks.mjs";
 
 const item = {
@@ -26,7 +28,8 @@ const row = {
   packageName: item.name,
   version: item.version,
   actor,
-  status: "pending",
+  actorType: "user",
+  status: "staged",
   shasum: "a".repeat(40),
 };
 const run = promisify(execFile);
@@ -83,6 +86,13 @@ test("staging a direct workflow resumes the exact authenticated review without d
   assert.ok(
     ids.indexOf("verify-stage") < ids.indexOf("verify-trusted-publisher"),
   );
+  validatePlan(plan);
+  for (const id of ["recover-release", "cleanup-migrated-secrets"]) {
+    assert.throws(
+      () => validatePlan({ ...plan, steps: [...plan.steps, { id }] }),
+      /Staging only/,
+    );
+  }
   const publish = plan.steps.find((s) => s.id === "stage-publish");
   assert.deepEqual(publish.command.args.slice(0, 2), ["stage", "publish"]);
   const session = {
@@ -101,7 +111,13 @@ test("staging a direct workflow resumes the exact authenticated review without d
   };
   await stageRequest(session, publish);
   await stageRequest(session, { id: "verify-stage" });
+  assert.throws(
+    () =>
+      pendingStage([{ ...row, status: "validating" }], item, actor, row.shasum),
+    /validating/,
+  );
   for (const conflict of [
+    { actorType: "trusted automation" },
     { actor: "wrong" },
     { version: "2.0.0" },
     { status: "approved" },

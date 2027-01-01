@@ -73,14 +73,19 @@ impl Session<'_> {
                     && item.version.is_some()
                     && row["version"].as_str() == item.version.as_deref()
                     && row["actor"] == actor
+                    && row.get("actorType").is_none_or(|kind| kind == "user")
                     && self
                         .values
                         .get("pack_shasum")
-                        .is_some_and(|sum| row["shasum"] == sum.as_str())
-                    && matches!(
-                        row["status"].as_str(),
-                        Some("pending" | "pending-review" | "pending_review")
-                    ),
+                        .is_some_and(|sum| row["shasum"] == sum.as_str()),
+                "Conflicting npm stage. Inspect the authenticated stage list."
+            );
+            ensure!(row["status"]!="validating", "npm is validating this stage. Resume with the same inputs after validation. No upload repeated.");
+            ensure!(
+                matches!(
+                    row["status"].as_str(),
+                    Some("staged" | "pending" | "pending-review" | "pending_review")
+                ),
                 "Conflicting npm stage. Inspect the authenticated stage list."
             );
             self.values.insert("pending_stage".into(), "true".into());

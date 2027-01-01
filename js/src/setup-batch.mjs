@@ -21,7 +21,16 @@ export function validatePlan(plan, execute = true) {
     process.env.PRM_NPM_STAGE &&
     (plan.registry !== "npm" ||
       plan.package.name !== process.env.PRM_NPM_STAGE ||
-      !plan.steps.some((s) => s.id === "verify-stage"))
+      !plan.steps.some((s) => s.id === "verify-stage") ||
+      plan.steps.some((s) =>
+        [
+          "recover-release",
+          "trigger-release",
+          "rerun-release",
+          "cleanup-migrated-secrets",
+          "first-publish",
+        ].includes(s.id),
+      ))
   ) {
     throw new Error(
       "Staging only. Select the exact unpublished npm package with --registry npm --package and omit migration or recovery.",

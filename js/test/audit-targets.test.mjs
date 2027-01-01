@@ -222,3 +222,43 @@ test("bootstrap separates the npm preflight from required matrix failures", () =
     1,
   );
 });
+
+test("discovery keeps an explicitly selected example image and resolves its optional gate before probing", async (t) => {
+  const root = await repository(t, {
+    "examples/tool/Dockerfile": "FROM scratch",
+    ".github/workflows/image.yml":
+      "on: push\njobs:\n  push:\n    env:\n      DOCKERHUB_IMAGE: ${{ vars.DOCKERHUB_IMAGE }}\n    steps:\n      - uses: docker/login-action@v3\n      - uses: docker/build-push-action@v6\n        with:\n          context: examples/tool\n          push: true\n      - run: docker push ${{ env.DOCKERHUB_IMAGE }}\n",
+  });
+  const inspection = await inspectRepository(root);
+  Object.assign(inspection.repository, {
+    github_owner: "org",
+    github_repository: "tool",
+  });
+  for (const [verified, value, state] of [
+    [false, null, "indeterminate"],
+    [true, null, "disabled"],
+    [true, "org/selected", "enabled"],
+  ]) {
+    const requests = [];
+    const {
+      packages: [pkg],
+    } = await probeRegistryState(inspection, {
+      noRelease: true,
+      github: {
+        variables: () => ({ effective: async () => ({ verified, value }) }),
+      },
+      fetch: async (url) => {
+        requests.push(url);
+        return new Response("{}", { status: 404 });
+      },
+    });
+    assert.equal(pkg.manifest, "examples/tool/Dockerfile");
+    assert.equal(pkg.docker_gate, state);
+    assert.equal(pkg.publishable, state === "enabled");
+    if (pkg.publishable) {
+      assert.equal(pkg.name, "org/selected");
+    } else {
+      assert.deepEqual(requests, []);
+    }
+  }
+});

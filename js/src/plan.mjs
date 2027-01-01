@@ -256,9 +256,13 @@ function buildSetupPlan(inspection, packageInfo, options) {
       !options.workflow &&
       !options.publisherEnvironment &&
       consumers.some((c) => c.role === "upload") &&
+      (packageInfo.workflow_jobs ?? []).every((id) =>
+        consumers.some((c) => c.job === id),
+      ) &&
       consumers.every(
         (c) =>
           c.step_gate &&
+          c.id_token === true &&
           c.workflow === packageInfo.workflow &&
           c.environment === (packageInfo.environment ?? null) &&
           !String(c.environment).includes("${{"),

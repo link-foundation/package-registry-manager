@@ -32,6 +32,14 @@ fn delivered(url: &str, actual: &str) -> bool {
     let (Ok(request), Ok(page)) = (reqwest::Url::parse(url), reqwest::Url::parse(actual)) else {
         return false;
     };
+    if [&request, &page].iter().any(|u| {
+        !u.username().is_empty()
+            || u.password().is_some()
+            || u.fragment().is_some()
+            || (u.path() == "/login" && u.query_pairs().filter(|(k, _)| k == "next").count() > 1)
+    }) {
+        return false;
+    }
     let redirects = |login: &reqwest::Url, target: &reqwest::Url| {
         login.path() == "/login"
             && login.query_pairs().any(|(key, next)| {
@@ -64,9 +72,6 @@ fn delivered(url: &str, actual: &str) -> bool {
         && request.host_str() == Some("www.npmjs.com")
         && request.origin() == page.origin()
         && page.path() == "/escalate/webauthn"
-        && page.username().is_empty()
-        && page.password().is_none()
-        && page.fragment().is_none()
         && target.is_some()
         && next(&page) == target)
         || request == page

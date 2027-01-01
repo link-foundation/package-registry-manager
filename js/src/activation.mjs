@@ -11,9 +11,9 @@ export function consumers(item, workflows) {
   if (!file) {
     return;
   }
-  let jobs;
+  let jobs, permissions;
   try {
-    jobs = parse(file.contents, { maxAliasCount: 50 })?.jobs;
+    ({ jobs, permissions } = parse(file.contents, { maxAliasCount: 50 }));
   } catch {
     return;
   }
@@ -46,6 +46,29 @@ export function consumers(item, workflows) {
       continue;
     }
     const upload = item.workflow_jobs?.includes(id) && item.registry !== "npm";
+    const grant = job.permissions ?? permissions;
+    const login = String(auth?.if ?? "")
+      .replace(/\s/g, "")
+      .replaceAll('"', "'");
+    const gate = item.authentication_gate;
+    if (gate && ["crates-io", "nuget"].includes(item.registry)) {
+      const source = JSON.stringify({ ...job, steps });
+      for (const secret of item.token_secrets ?? []) {
+        if (source.includes(`secrets.${secret}`)) {
+          (item.token_fallbacks ??= []).push({
+            workflow: file.name,
+            job: id,
+            environment: env,
+            secret,
+            unresolved: String(env).includes("${{"),
+            policy: "Credential selection depends on the login gate",
+            availability: "unknown",
+            selected_method: "unknown",
+            gated: true,
+          });
+        }
+      }
+    }
     entries.push({
       workflow: file.name,
       job: id,
@@ -53,8 +76,14 @@ export function consumers(item, workflows) {
       environment: env,
       role: upload ? "upload" : "authentication-only",
       step: auth?.name ?? (auth?.uses ? `Run ${auth.uses}` : null),
+      ...(auth?.uses
+        ? { id_token: grant === "write-all" || grant?.["id-token"] === "write" }
+        : {}),
       step_gate: Boolean(
-        auth?.if?.includes?.(`vars.${item.authentication_gate?.variable}`),
+        gate &&
+        login.includes(
+          `vars.${gate.variable}${gate.value === "true" ? "=='true'" : "!=''"}`,
+        ),
       ),
       excludes_pr: /github\.event_name\s*!=\s*['"]pull_request/.test(auth?.if),
       legacy_key: legacy,
@@ -63,6 +92,12 @@ export function consumers(item, workflows) {
   }
   if (entries.length) {
     item.authentication_consumers = entries;
+    const denied = entries.filter((e) => e.id_token === false);
+    if (denied.length) {
+      (item.warnings ??= []).push(
+        `Missing id-token: write in ${denied.map((e) => e.job).join(", ")}`,
+      );
+    }
     const fatal = entries.filter((e) => e.blocking_auth);
     if (fatal.length) {
       (item.warnings ??= []).push(

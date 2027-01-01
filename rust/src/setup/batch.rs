@@ -21,7 +21,17 @@ fn validate_plan(plan: &SetupPlan, execute: bool) -> Result<()> {
     if execute
         && std::env::var("PRM_NPM_STAGE").is_ok_and(|v| !v.is_empty())
         && (!crate::npm_bootstrap::staging(&plan.package)
-            || !plan.steps.iter().any(|s| s.id == "verify-stage"))
+            || !plan.steps.iter().any(|s| s.id == "verify-stage")
+            || plan.steps.iter().any(|s| {
+                matches!(
+                    s.id.as_str(),
+                    "recover-release"
+                        | "trigger-release"
+                        | "rerun-release"
+                        | "cleanup-migrated-secrets"
+                        | "first-publish"
+                )
+            }))
     {
         bail!("Staging only. Select the exact unpublished npm package with --registry npm --package and omit migration or recovery.");
     }

@@ -212,6 +212,9 @@ impl Session<'_> {
             }
             "reconcile-oidc-variable" => {
                 use crate::github::{GhManager, GithubGateway};
+                if !self.options.yes && !is_yes(&prompt(&format!("{}? [y/N] ", step.title))?) {
+                    bail!("Publisher and variable reconciliation declined.");
+                }
                 let publisher = plan.oidc_publisher.as_ref().context("missing publisher")?;
                 let gate = plan
                     .package

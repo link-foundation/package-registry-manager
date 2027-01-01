@@ -570,6 +570,12 @@ export async function runCratesApiStep(session, step) {
       return;
     }
     case "reconcile-oidc-variable": {
+      if (
+        !options.yes &&
+        !/^(?:y|yes)$/i.test(await session.prompt(`${step.title}? [y/N] `))
+      ) {
+        throw new Error("Publisher and variable reconciliation declined.");
+      }
       const publisher = plan.trusted_publisher;
       if (!(await attachWithSession(page, crate, publisher))) {
         throw new Error("Publisher readback failed. OIDC variable unchanged.");

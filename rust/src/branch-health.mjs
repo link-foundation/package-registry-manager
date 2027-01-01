@@ -372,6 +372,19 @@ async function resolveFallbacks({ report, slug }, github) {
         fallback.availability = "absent";
         fallback.selected_method = "oidc";
       }
+      if (fallback.gated) {
+        const consumer = pkg.authentication_consumers?.find(
+          (c) => c.workflow === fallback.workflow && c.job === fallback.job,
+        );
+        const state = consumer?.gate_state;
+        fallback.selected_method =
+          state === "enabled" && consumer.id_token
+            ? "oidc"
+            : ["disabled", "absent"].includes(state) &&
+                fallback.availability === "configured"
+              ? "token"
+              : "unknown";
+      }
     }
     const pending = pkg.token_fallbacks.filter(
       (f) => f.availability === "unknown",

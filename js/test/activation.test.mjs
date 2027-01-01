@@ -227,6 +227,7 @@ test("explicit crates migration reconciles compatible gates without cleanup or d
     authentication_gate: { variable: "TRUST", value: "true" },
     authentication_consumers: ["upload", "authentication-only"].map((role) => ({
       role,
+      id_token: true,
       environment: null,
       workflow: pkg.workflow,
       step_gate: true,
@@ -248,4 +249,51 @@ test("explicit crates migration reconciles compatible gates without cleanup or d
   ]);
   source.authentication_consumers[1].environment = "other";
   assert.deepEqual(steps(), ["enable-oidc-variable"]);
+});
+
+import { branchEvidence } from "../src/branch-health.mjs";
+test("per-job fallback availability cannot prove a token was selected after fatal authentication", async () => {
+  const item = {
+    registry: "crates-io",
+    workflow: "rust.yml",
+    workflow_jobs: ["publish"],
+    token_secrets: ["CARGO_TOKEN"],
+    authentication_gate: { variable: "TRUST", value: "true" },
+  };
+  consumers(item, [
+    {
+      name: item.workflow,
+      contents: `permissions: {id-token: write}
+jobs:
+  publish:
+    steps:
+      - uses: rust-lang/crates-io-auth-action@v1
+        if: vars.TRUST == 'true'
+      - run: cargo publish
+        env:
+          CARGO_REGISTRY_TOKEN: \${{ steps.auth.outputs.token || secrets.CARGO_TOKEN }}
+`,
+    },
+  ]);
+  const consumer = item.authentication_consumers[0];
+  assert.ok(consumer.blocking_auth && consumer.step_gate && consumer.id_token);
+  for (const state of ["enabled", "absent"]) {
+    consumer.gate_state = state;
+    await branchEvidence(
+      { report: { packages: [item] }, slug: "org/repo" },
+      {
+        rest: {
+          request: async () => ({
+            total_count: 1,
+            secrets: [{ name: "CARGO_TOKEN" }],
+          }),
+        },
+      },
+    );
+    assert.equal(item.token_fallbacks[0].availability, "configured");
+    assert.equal(
+      item.token_fallbacks[0].selected_method,
+      state === "enabled" ? "oidc" : "token",
+    );
+  }
 });

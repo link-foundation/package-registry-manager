@@ -798,3 +798,39 @@ function validDocument({ registry, name }, doc) {
       return true;
   }
 }
+
+// Public placeholders alone never prove a review is pending.
+export function pendingStage(items, item, actor, shasum) {
+  if (!Array.isArray(items)) {
+    throw new Error("Cannot verify authenticated npm stage list");
+  }
+  if (!items.length) {
+    return false;
+  }
+  const [row] = items;
+  if (
+    items.length !== 1 ||
+    row.packageName !== item.name ||
+    row.version !== item.version ||
+    !actor ||
+    row.actor !== actor ||
+    (row.actorType !== undefined && row.actorType !== "user") ||
+    !shasum ||
+    row.shasum !== shasum
+  ) {
+    throw new Error(
+      "Conflicting npm stage. Inspect the authenticated stage list before continuing.",
+    );
+  }
+  if (row.status === "validating") {
+    throw new Error(
+      "npm is validating this stage. Resume with the same inputs after validation. No upload repeated.",
+    );
+  }
+  if (!/^(?:staged|pending(?:[-_]review)?)$/i.test(row.status)) {
+    throw new Error(
+      "Conflicting npm stage status. Inspect the authenticated stage list.",
+    );
+  }
+  return true;
+}
