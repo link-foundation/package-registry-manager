@@ -221,7 +221,7 @@ test(
         // A trusted click can fail on the web page before any native
         // prompt appears. It must leave the approval tab in the background.
         assert.equal(raises, 0);
-        assert.deepEqual(states, ["requested"]);
+        assert.deepEqual(states, ["attempted"]);
         assert.equal(
           await attached.evaluate("document.querySelector('input').checked"),
           true,

@@ -186,6 +186,7 @@ test("a locked screen pauses approval clicks until the Mac is unlocked", async (
     timeoutMs: 100,
     log: (message) => messages.push(message),
     locked: async () => states.shift() ?? false,
+    prompt: async () => "absent",
     focus: async () => {
       focused += 1;
     },
@@ -197,7 +198,7 @@ test("a locked screen pauses approval clicks until the Mac is unlocked", async (
     "The screen is locked; waiting for you to unlock it before continuing.",
     "Screen unlocked; continuing.",
     "  Security key click attempted. Waiting for request evidence.",
-    "  Security key prompt visibility unavailable.",
+    "  Security key native prompt absent at last check.",
     "  Security key approval expired. Resume with a fresh npm link.",
   ]);
 });
@@ -271,6 +272,7 @@ test("a Cloudflare human check is reported and pauses the deadline", async () =>
     timeoutMs: 40,
     pollIntervalMs: 1,
     locked: async () => false,
+    prompt: async () => undefined,
     log: (message) => messages.push(message),
     snapshot: async (reason) => snapshots.push(reason),
   });
