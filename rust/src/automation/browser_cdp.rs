@@ -44,7 +44,12 @@ impl Drop for ConnectionHandler {
 }
 
 impl AttachedBrowser {
-    async fn connect(socket: String, tab: Option<&Tab>, profile: &Path) -> Result<Self> {
+    async fn connect(
+        socket: String,
+        tab: Option<&Tab>,
+        profile: &Path,
+        start: &str,
+    ) -> Result<Self> {
         let (mut browser, mut events) = Browser::connect(socket).await?;
         let handler = ConnectionHandler(tokio::spawn(async move {
             while events.next().await.is_some() {}
@@ -52,6 +57,7 @@ impl AttachedBrowser {
         // Browser Commander 0.22.1 skips existing target discovery when it
         // connects through Chromiumoxide, so it opens a new tab each time.
         browser.fetch_targets().await?;
+        let mut owned = Vec::new();
         let page = if let Some(tab) = tab {
             let id = TargetId::new(&tab.id);
             loop {
@@ -61,17 +67,18 @@ impl AttachedBrowser {
                     Err(error) => return Err(error.into()),
                 }
             }
+        } else if let Some(page) = browser.pages().await?.into_iter().next() {
+            page
         } else {
-            browser
-                .pages()
-                .await?
-                .into_iter()
-                .next()
-                .context("No page available for transport")?
+            // A live browser can have no transport tab. Create the destination
+            // directly and keep the same ownership journal as subsequent tabs.
+            let (id, page) = Self::open_target(&browser, profile, start).await?;
+            owned.push((start.to_owned(), id));
+            page
         };
         let connection = Self {
             profile: profile.to_owned(),
-            owned: Vec::new(),
+            owned,
             page,
             browser,
             _handler: handler,
@@ -273,15 +280,17 @@ fn same_origin(url: &str, start: &str) -> bool {
 }
 
 impl AttachedBrowser {
-    async fn create_owned(&mut self, start: &str) -> Result<()> {
-        let id = self
-            .browser
+    async fn open_target(
+        browser: &Browser,
+        profile: &Path,
+        start: &str,
+    ) -> Result<(TargetId, Page)> {
+        let id = browser
             .execute(background_target(start))
             .await?
             .result
             .target_id;
-        self.owned.push((start.to_owned(), id.clone()));
-        let record = self.record(&id);
+        let record = Self::record(profile, &id);
         let attached = async {
             let mut file = std::fs::File::create_new(&record)?;
             write!(
@@ -291,7 +300,7 @@ impl AttachedBrowser {
                 Url::parse(start)?.origin().ascii_serialization()
             )?;
             loop {
-                match self.browser.get_page(id.clone()).await {
+                match browser.get_page(id.clone()).await {
                     Ok(page) => return Ok::<_, anyhow::Error>(page),
                     Err(CdpError::NotFound) => tokio::time::sleep(Duration::from_millis(20)).await,
                     Err(error) => return Err(error.into()),
@@ -303,20 +312,18 @@ impl AttachedBrowser {
             .context("Timed out attaching registry target")
             .and_then(std::convert::identity)
         {
-            Ok(page) => {
-                self.page = page;
-                Ok(())
-            }
+            Ok(page) => Ok((id, page)),
             Err(error) => {
-                self.close_owned().await;
+                if browser.execute(CloseTargetParams::new(id)).await.is_ok() {
+                    let _ = std::fs::remove_file(record);
+                }
                 Err(error)
             }
         }
     }
 
-    fn record(&self, id: &TargetId) -> std::path::PathBuf {
-        self.profile
-            .join(format!(".prm-target-{}-{}", std::process::id(), id.inner()))
+    fn record(profile: &Path, id: &TargetId) -> std::path::PathBuf {
+        profile.join(format!(".prm-target-{}-{}", std::process::id(), id.inner()))
     }
 
     pub(super) async fn close_approvals(&mut self) {
@@ -332,7 +339,7 @@ impl AttachedBrowser {
             if let Ok(page) = self.browser.get_page(id.clone()).await {
                 if let Ok(Some(current)) = page.url().await {
                     if !registry_location(&current, &start) {
-                        let _ = std::fs::remove_file(self.record(&id));
+                        let _ = std::fs::remove_file(Self::record(&self.profile, &id));
                         continue;
                     }
                 }
@@ -343,7 +350,7 @@ impl AttachedBrowser {
                 .await
                 .is_ok()
             {
-                let _ = std::fs::remove_file(self.record(&id));
+                let _ = std::fs::remove_file(Self::record(&self.profile, &id));
             }
         }
     }
@@ -433,8 +440,23 @@ impl AttachedBrowser {
                 return Ok(!refresh && current == start);
             }
         }
-        self.create_owned(start).await?;
+        let (id, page) = Self::open_target(&self.browser, &self.profile, start).await?;
+        self.owned.push((start.to_owned(), id));
+        self.page = page;
         Ok(true)
+    }
+}
+
+// CDP transport diagnostics may contain a private WebSocket URL.
+fn attachment_error(message: &str) -> anyhow::Error {
+    if message.contains("Browser.setDownloadBehavior")
+        || message
+            .to_ascii_lowercase()
+            .contains("browser context management is not supported")
+    {
+        anyhow::anyhow!("Browser context management is unsupported")
+    } else {
+        anyhow::anyhow!("could not attach to the running browser")
     }
 }
 
@@ -448,15 +470,17 @@ pub(super) async fn attach(
         return Ok(None);
     };
     let client = cdp_client()?;
-    let tabs = page_tabs(&client, port).await?;
+    let tabs = page_tabs(&client, port)
+        .await
+        .map_err(|_| anyhow::anyhow!("could not list running browser tabs"))?;
     let target = tabs.iter().find(|tab| matches_start(&tab.url, start));
     let connection = tokio::time::timeout(
         ATTACH_TIMEOUT,
-        AttachedBrowser::connect(socket, target.or_else(|| tabs.first()), profile),
+        AttachedBrowser::connect(socket, target.or_else(|| tabs.first()), profile, start),
     )
     .await
     .context("timed out attaching to the running browser")?
-    .context("could not attach to the running browser")?;
+    .map_err(|error| attachment_error(&error.to_string()))?;
     if verbose {
         eprintln!("Attached to the running browser for the dedicated profile");
     }
@@ -607,6 +631,25 @@ exec /usr/bin/open -g -n -W -a "${0%/*}/browser.app" --args "$@"
 #[cfg(test)]
 mod tests {
     use super::{background_target, matches_start, DEFAULT_START};
+
+    #[test]
+    fn attachment_errors_are_private_and_first_target_has_a_destination() {
+        let start = "https://www.npmjs.com/login";
+        let target = background_target(start);
+        assert_eq!(target.url, start);
+        assert_eq!(target.background, Some(true));
+        assert_eq!(
+            super::attachment_error(
+                "Browser context management is not supported at ws://localhost/private"
+            )
+            .to_string(),
+            "Browser context management is unsupported"
+        );
+        assert_eq!(
+            super::attachment_error("connection refused at ws://localhost/private").to_string(),
+            "could not attach to the running browser"
+        );
+    }
 
     #[test]
     fn generic_reconnect_keeps_the_running_page() {

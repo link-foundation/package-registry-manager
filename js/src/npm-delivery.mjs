@@ -1,7 +1,11 @@
+import { BrowserAttachError } from "./registry-target.mjs";
 import { ApprovalOpenFailure } from "./approvals.mjs";
 import { probePackage } from "./registry-state.mjs";
 
 function sanitized(error) {
+  if (error instanceof BrowserAttachError) {
+    return error.message;
+  }
   const message = String(error?.message);
   if (/closed|disconnected|detached|target/i.test(message)) {
     return "target closed or disconnected";

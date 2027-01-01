@@ -3,8 +3,7 @@ import { setTimeout as delay } from "node:timers/promises";
 
 import { ApprovalOpenFailure, APPROVAL_WINDOW_MS } from "./approvals.mjs";
 import {
-  CHALLENGE_PASSED,
-  CHALLENGE_SHOWING,
+  HumanCheck,
   CHALLENGE_SNIPPET,
   HUMAN_CHECK_PENDING,
 } from "./challenge.mjs";
@@ -38,7 +37,7 @@ export const npmApprovalState = `(() => {
   button?.setAttribute('data-prm-npm-security-key', '');
   return {
     url: location.href,
-    challenge,
+    challenge, interactive,
     cooldown: box ? box.checked : null,
     webauthn:globalThis.__prmKey?.state,serial:globalThis.__prmKey?.serial,
     dismissed: /(?:passkey|security key|webauthn|authentication).{0,60}(?:dismissed|failed to start|could not start|notallowederror)/i.test(text), key: Boolean(button),
@@ -69,8 +68,7 @@ export async function watchNpmApproval(
   }
   let deadline = Date.now() + timeoutMs;
   const request = new KeyRequest(log, onStatus);
-  let sawChallenge = false;
-  let raised = false;
+  const check = new HumanCheck();
   let lost = 0;
 
   const captured = new Set();
@@ -110,25 +108,16 @@ export async function watchNpmApproval(
       await capture("failure");
       return state.failure;
     }
-    if (!raised && state?.challenge) {
-      raised = true;
+    if (check.observe(state, log)) {
       await page.focus?.();
+      await capture("challenge");
     }
-    if (state?.challenge) {
-      if (!sawChallenge) {
-        sawChallenge = true;
-        log(CHALLENGE_SHOWING);
-        await capture("challenge");
-      }
+    if (check.pending) {
       // A human needs time to pass the check; do not spend the approval
       // window while the check is showing.
       await delay(pollIntervalMs, undefined, { signal }).catch(() => {});
       deadline += Math.max(0, Date.now() - started - lockedFor);
       continue;
-    }
-    if (sawChallenge) {
-      sawChallenge = false;
-      log(CHALLENGE_PASSED);
     }
     await request.observe(state, signal, prompt);
     if (request.stop) {
@@ -170,5 +159,5 @@ export async function watchNpmApproval(
   }
   // The link ended while the check was still up: a fresh link would only add
   // another request to the same blocked profile.
-  return sawChallenge ? HUMAN_CHECK_PENDING : undefined;
+  return check.pending ? HUMAN_CHECK_PENDING : undefined;
 }

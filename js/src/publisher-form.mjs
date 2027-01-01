@@ -4,11 +4,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 
 import { isSamePage } from "./automation.mjs";
-import {
-  CHALLENGE_PASSED,
-  CHALLENGE_SHOWING,
-  CHALLENGE_SNIPPET,
-} from "./challenge.mjs";
+import { HumanCheck, CHALLENGE_SNIPPET } from "./challenge.mjs";
 import { npmPrefillScript } from "./browser.mjs";
 import { focusApplication, waitForScreenUnlock } from "./session-lock.mjs";
 import { fillSavedLogin } from "./saved-login.mjs";
@@ -33,7 +29,7 @@ export function signInScript(selected, registry, route) {
       candidate.querySelector('input[name="username"], input[autocomplete="username"], input[type="email"]') &&
       candidate.querySelector('input[type="password"]')
     );
-    if (!form) return { present: false, prefilled: false, submitted: false, challenge };
+    if (!form) return { present: false, prefilled: false, submitted: false, challenge, interactive };
     const username = form.querySelector('input[name="username"], input[autocomplete="username"], input[type="email"]');
     const password = form.querySelector('input[type="password"]');
     ${selected ? `if(location.protocol!=="https:"||location.origin!==${JSON.stringify(new URL(selected.origin).origin)}||(username.value&&username.value!==${JSON.stringify(selected.username)}))throw new Error("Account mismatch");` : ""}
@@ -363,6 +359,7 @@ export async function submitPrefilledSignIn(
     click,
     strategyClick,
     externalPasskey,
+    externalChallenge = false,
     registry,
     route,
     savedLogin,
@@ -387,7 +384,7 @@ export async function submitPrefilledSignIn(
   let attemptedAutofill = false;
   let attemptedSavedLogin = false;
   let retried = false;
-  let sawChallenge = false;
+  const check = new HumanCheck();
   const selectStrategy =
     strategyClick ??
     (typeof page.click === "function"
@@ -469,14 +466,11 @@ export async function submitPrefilledSignIn(
     if (signal?.aborted) {
       return undefined;
     }
+    // During npm approval the concurrent watcher alone logs and raises the tab.
+    if (!externalChallenge && check.observe(signIn, log)) {
+      await focusApplication({ app, pid }).catch(() => {});
+    }
     if (signIn.challenge) {
-      if (!sawChallenge) {
-        sawChallenge = true;
-        log(CHALLENGE_SHOWING);
-        if (!externalPasskey) {
-          await focusApplication({ app, pid }).catch(() => {});
-        }
-      }
       // A human needs time to pass the check; do not spend the form grace on it.
       await delay(Math.min(pollIntervalMs, 250), undefined, { signal }).catch(
         () => {},
@@ -485,10 +479,6 @@ export async function submitPrefilledSignIn(
       deadline += spent;
       formDeadline += spent;
       continue;
-    }
-    if (sawChallenge) {
-      sawChallenge = false;
-      log(CHALLENGE_PASSED);
     }
     if (signIn.present && !formSeenAt) {
       formSeenAt = Date.now();

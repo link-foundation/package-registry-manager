@@ -431,17 +431,30 @@ test("does not close a working-page wrapper showing authentication success", asy
   assert.deepEqual(closed, []);
 });
 
-test("waits out a Cloudflare human check before submitting the form", async () => {
+test("waits out a Cloudflare human check before submitting the form", async (t) => {
+  let now = 0;
+  const clock = Date.now;
+  t.mock.method(Date, "now", () => now + clock());
   const states = [
     { present: false, prefilled: false, submitted: false, challenge: true },
     { present: false, prefilled: false, submitted: false, challenge: true },
     { present: true, prefilled: true, submitted: true },
   ];
   const page = {
-    evaluate: async (script) =>
-      script.includes("your login has been confirmed")
-        ? { present: false, checked: false, remembered: 0, confirmed: false }
-        : states.shift(),
+    async evaluate(script) {
+      if (script.includes("your login has been confirmed")) {
+        return {
+          present: false,
+          checked: false,
+          remembered: 0,
+          confirmed: false,
+        };
+      }
+      if (states[0]?.challenge) {
+        now += 3000;
+      }
+      return states.shift();
+    },
   };
   const messages = [];
   const result = await submitPrefilledSignIn(page, {

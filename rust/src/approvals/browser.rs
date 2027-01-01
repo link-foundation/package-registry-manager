@@ -12,7 +12,7 @@ pub const DISCONNECTED: &str = "target disconnected";
 const COOLDOWN: &str = "#cooldownOptin_didOptForCooldown";
 const KEY: &str = "[data-prm-npm-security-key]";
 
-const STATE: &str = r"(() => {
+const STATE: &str = r##"(() => {
   const credentials = globalThis.navigator?.credentials;
   if (credentials && !globalThis.__prmKey && location.hostname === 'www.npmjs.com') {
     const tracker = { state: 'idle', serial: 0 };
@@ -37,7 +37,13 @@ const STATE: &str = r"(() => {
   if (location.protocol !== 'https:' || !/(^|\.)npmjs\.com$/i.test(location.hostname)) return {};
   const text = document.body?.innerText ?? '';
   if (/(?:passkey|security key|webauthn|authentication).{0,60}(?:cancelled|canceled)/i.test(text)) return { failure: 'authentication cancelled' };
-  if (document.querySelector('#challenge-form,#challenge-stage,iframe[src*=cloudflare]') || /performing security verification|checking your browser|just a moment|verify you are human/i.test(text)) return { challenge:true };
+  const challengeText = document.body?.innerText ?? '';
+  const interactive = /verify (?:that )?(?:you are|you're) (?:a )?human|enable javascript and cookies to continue/i.test(challengeText) ||
+    Boolean(document.querySelector('iframe[src*="challenges.cloudflare.com"]')?.getClientRects?.().length);
+  const challenge =
+    ["iframe[src*=\"challenges.cloudflare.com\"]","#challenge-form","#challenge-stage","#cf-challenge-running","#cf-please-wait","#challenge-error-text","input[name=\"cf-turnstile-response\"]",".cf-browser-verification"].some((selector) => document.querySelector(selector)) ||
+    /performing security verification|verif(?:y|ies|ying) (?:that )?(?:you are|you're) (?:a )?human|verif(?:y|ies|ying) you are not a bot|checking your browser|just a moment|enable javascript and cookies to continue|attention required/i.test(challengeText);
+  if (challenge) return { challenge, interactive };
   if (/something went wrong/i.test(text)) return { failure: 'the approval page reported Something went wrong' };
   if (/\bexpired\b|\binvalid (?:approval|link|session)\b/i.test(text)) {
     return { failure: 'the approval page reported an expired or invalid link' };
@@ -52,7 +58,7 @@ const STATE: &str = r"(() => {
   }
   button?.setAttribute('data-prm-npm-security-key', '');
   return { cooldown: box ? box.checked : null, webauthn:globalThis.__prmKey?.state,serial:globalThis.__prmKey?.serial,dismissed: /(?:passkey|security key|webauthn|authentication).{0,60}(?:dismissed|failed to start|could not start|notallowederror)/i.test(text), key: Boolean(button) };
-})()";
+})()"##;
 
 #[derive(Default, Deserialize)]
 struct State {
@@ -65,7 +71,36 @@ struct State {
     dismissed: bool,
     #[serde(default)]
     challenge: bool,
+    interactive: Option<bool>,
     failure: Option<String>,
+}
+
+/// Per-link challenge transitions, independent of native prompt visibility.
+#[derive(Default)]
+pub struct HumanCheck {
+    since: Option<Instant>,
+    announced: bool,
+}
+
+impl HumanCheck {
+    /// Return true only when the owned tab first needs attention.
+    pub fn observe(&mut self, challenge: bool, interactive: Option<bool>, now: Instant) -> bool {
+        if !challenge {
+            if self.announced {
+                eprintln!("  Human check passed; continuing.");
+            }
+            *self = Self::default();
+        } else if interactive == Some(false) {
+            self.since = None;
+        } else if !self.announced
+            && now.duration_since(*self.since.get_or_insert(now)) >= Duration::from_secs(3)
+        {
+            self.announced = true;
+            eprintln!("  Cloudflare human check is showing; complete it in the browser window.");
+            return true;
+        }
+        false
+    }
 }
 
 #[derive(Default)]
@@ -229,7 +264,7 @@ async fn watch_page(
 ) -> String {
     let mut deadline = Instant::now() + timeout;
     let mut requested_key = false;
-    let mut raised = false;
+    let mut check = HumanCheck::default();
     let mut prompt = Prompt::default();
 
     let mut strategy = SignIn::default();
@@ -239,8 +274,7 @@ async fn watch_page(
         strategy.pause(paused);
         let started = Instant::now();
         let state = page.state().await;
-        if !raised && state.challenge {
-            raised = true;
+        if check.observe(state.challenge, state.interactive, Instant::now()) {
             page.raise_tab().await;
         }
         if state.challenge {
@@ -397,6 +431,22 @@ mod tests {
         assert_eq!(*page.probes.borrow(), [1, 2]);
     }
 
+    #[test]
+    fn only_persistent_interactive_checks_raise_the_tab() {
+        let mut check = super::HumanCheck::default();
+        let start = super::Instant::now();
+        let at = |second| start + Duration::from_secs(second);
+        assert!(!check.observe(true, Some(false), start));
+        assert!(!check.observe(true, Some(false), at(5)));
+        assert!(!check.observe(true, Some(true), at(6)));
+        assert!(!check.observe(true, Some(true), at(8)));
+        assert!(check.observe(true, Some(true), at(9)));
+        assert!(!check.observe(true, Some(true), at(10)));
+        assert!(!check.observe(false, None, at(11)));
+        assert!(!check.observe(true, Some(true), at(12)));
+        assert!(check.observe(true, Some(true), at(15)));
+    }
+
     #[tokio::test]
     async fn npm_approval_clicks_once_after_readback_and_keeps_watching() {
         let page = Page::default();
@@ -410,7 +460,7 @@ mod tests {
         )
         .await;
         assert_eq!(failure, "Something went wrong");
-        assert_eq!(page.raises.get(), 1);
+        assert_eq!(page.raises.get(), 0);
         assert_eq!(*page.clicks.borrow(), [COOLDOWN, COOLDOWN, KEY]);
         // No probes before the click or after the second probe finds the dialog.
         assert_eq!(*page.probes.borrow(), [1, 2]);
