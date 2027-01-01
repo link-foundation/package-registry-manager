@@ -102,6 +102,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 
 
+
+## [0.33.10] - 2027-01-01
+
+### Fixed
+- Respect workspace publication settings, container gates, nested package scripts and blocking OIDC steps.
+- Check npm release prerequisites, support staging-only bootstrap and track browser approvals.
+- Generate authorized Central replacement tokens in the existing browser session.
+
 ## [0.33.9] - 2026-12-31
 
 ### Fixed
