@@ -77,19 +77,14 @@ struct State {
 
 /// Per-link challenge transitions, independent of native prompt visibility.
 #[derive(Default)]
-pub(crate) struct HumanCheck {
+pub struct HumanCheck {
     since: Option<Instant>,
     announced: bool,
 }
 
 impl HumanCheck {
     /// Return true only when the owned tab first needs attention.
-    pub(crate) fn observe(
-        &mut self,
-        challenge: bool,
-        interactive: Option<bool>,
-        now: Instant,
-    ) -> bool {
+    pub fn observe(&mut self, challenge: bool, interactive: Option<bool>, now: Instant) -> bool {
         if !challenge {
             if self.announced {
                 eprintln!("  Human check passed; continuing.");
