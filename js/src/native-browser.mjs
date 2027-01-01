@@ -14,8 +14,8 @@ import { setTimeout as delay } from "node:timers/promises";
 
 import { APPROVAL_WINDOW_MS } from "./approvals.mjs";
 import {
-  CHALLENGE_PASSED,
-  CHALLENGE_SHOWING,
+  HUMAN_CHECK_PENDING,
+  HumanCheck,
   CHALLENGE_SNIPPET,
 } from "./challenge.mjs";
 import { cachedLockReader, waitForScreenUnlock } from "./session-lock.mjs";
@@ -88,7 +88,7 @@ ${CHALLENGE_SNIPPET}
   return JSON.stringify({
     url: location.href,
     failure,
-    challenge,
+    challenge, interactive,
     webauthn:globalThis.__prmKey?.state,serial:globalThis.__prmKey?.serial,
     dismissed: /(?:passkey|security key|webauthn|authentication).{0,60}(?:dismissed|failed to start|could not start|notallowederror)/i.test(text), key: Boolean(key),
     keyLabel: key ? label(key) : '',
@@ -308,7 +308,7 @@ export async function driveNativeSignIn(
   const request = new KeyRequest(log, onStatus);
   let focused = false;
   let read = 0;
-  let sawChallenge = false;
+  const check = new HumanCheck();
   while (!signal?.aborted) {
     const started = Date.now();
     // A locked Mac cannot approve anything; wait instead of pressing blindly.
@@ -334,27 +334,28 @@ export async function driveNativeSignIn(
       log(`  ${APPLE_EVENTS_HINT}`);
       return undefined;
     }
+    if (check.observe(parsed.state, log)) {
+      await run(
+        ownedTab(
+          app,
+          id,
+          "set active tab index of theWindow to tabIndex\nset index of theWindow to 1\nactivate\nreturn 1",
+        ),
+      );
+    }
     if (parsed.missing) {
       read += 1;
       // npm's tab is opened by the system opener; give it a moment to appear.
       if (read > Math.ceil(10_000 / pollIntervalMs)) {
         return undefined;
       }
-    } else if (parsed.state?.challenge) {
-      if (!sawChallenge) {
-        sawChallenge = true;
-        log(CHALLENGE_SHOWING);
-      }
+    } else if (check.pending) {
       // A human needs time to pass the check; do not spend the approval
       // window while the check is showing.
       await delay(pollIntervalMs, undefined, { signal }).catch(() => {});
       deadline += Math.max(0, Date.now() - started - lockedFor);
       continue;
     } else {
-      if (sawChallenge) {
-        sawChallenge = false;
-        log(CHALLENGE_PASSED);
-      }
       if (parsed.state?.failure) {
         if (/expired/.test(parsed.state.failure)) {
           request.expired();
@@ -407,7 +408,7 @@ export async function driveNativeSignIn(
     }
     await delay(pollIntervalMs, undefined, { signal }).catch(() => {});
   }
-  return undefined;
+  return check.pending ? HUMAN_CHECK_PENDING : undefined;
 }
 
 export async function closeNativeTab(id, { app, run = osascript } = {}) {

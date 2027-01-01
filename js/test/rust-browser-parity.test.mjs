@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
+import { CHALLENGE_SNIPPET } from "../src/challenge.mjs";
 import { FOCUS_PASSWORD, PAGE_STATE } from "../src/native-browser.mjs";
 import { signInStrategyScript } from "../src/sign-in-strategy.mjs";
 
@@ -10,6 +11,9 @@ const source = async (name) =>
     .trim();
 
 test("Rust and JavaScript share npm page predicates, expiry detection and browser focus", async () => {
+  assert.ok(
+    (await source("approvals/browser.rs")).includes(CHALLENGE_SNIPPET.trim()),
+  );
   assert.equal(await source("npm-native-state.js"), PAGE_STATE.trim());
   assert.equal(await source("focus-sign-in-dom.js"), FOCUS_PASSWORD.trim());
 });

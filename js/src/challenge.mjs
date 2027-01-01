@@ -28,9 +28,12 @@ export const CHALLENGE_TEXT =
  * and the body text. It is spliced into `(() => { ... })()` strings.
  */
 export const CHALLENGE_SNIPPET = `
+  const challengeText = document.body?.innerText ?? '';
+  const interactive = /verify (?:that )?(?:you are|you're) (?:a )?human|enable javascript and cookies to continue/i.test(challengeText) ||
+    Boolean(document.querySelector('iframe[src*="challenges.cloudflare.com"]')?.getClientRects?.().length);
   const challenge =
     ${JSON.stringify(CHALLENGE_SELECTORS)}.some((selector) => document.querySelector(selector)) ||
-    ${CHALLENGE_TEXT.toString()}.test(document.body?.innerText ?? '');
+    ${CHALLENGE_TEXT.toString()}.test(challengeText);
 `;
 
 /** What to log when a human check appears or clears. */
@@ -45,3 +48,34 @@ export const CHALLENGE_PASSED = "  Human check passed; continuing.";
  */
 export const HUMAN_CHECK_PENDING =
   "the browser is showing a human check; complete it in the browser window and re-run";
+
+// One observer owns transitions for the lifetime of a link. An unreadable
+// document during navigation is neither clearance nor a new challenge.
+export class HumanCheck {
+  pending = false;
+  announced = false;
+
+  observe(state, log) {
+    if (!state) {
+      return false;
+    }
+    this.pending = Boolean(state.challenge);
+    if (!this.pending) {
+      if (this.announced) {
+        log(CHALLENGE_PASSED);
+      }
+      this.announced = false;
+      this.since = undefined;
+    } else if (state.interactive === false) {
+      this.since = undefined;
+    } else if (!this.announced) {
+      this.since ??= Date.now();
+      if (Date.now() - this.since >= 3000) {
+        this.announced = true;
+        log(CHALLENGE_SHOWING);
+        return true;
+      }
+    }
+    return false;
+  }
+}

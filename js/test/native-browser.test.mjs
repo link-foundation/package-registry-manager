@@ -253,7 +253,10 @@ test("nativeStep waits on a Cloudflare human check", () => {
   });
 });
 
-test("driveNativeSignIn reports a Cloudflare check and waits it out", async () => {
+test("driveNativeSignIn reports a Cloudflare check and waits it out", async (t) => {
+  let now = 0;
+  t.mock.method(Date, "now", () => now);
+  let raises = 0;
   const replies = [
     state({ challenge: true }),
     state({ challenge: true }),
@@ -262,12 +265,14 @@ test("driveNativeSignIn reports a Cloudflare check and waits it out", async () =
   ];
   const run = async (source) => {
     if (source.includes("set active tab index")) {
+      raises++;
       assert.match(source, /id of targetTab is 42/);
       return { code: 0, stdout: "focused" };
     }
     if (source.includes("button.click()")) {
       return { code: 0, stdout: "clicked" };
     }
+    now += 3000;
     return { code: 0, stdout: replies.shift() ?? state() };
   };
   const messages = [];
@@ -283,6 +288,7 @@ test("driveNativeSignIn reports a Cloudflare check and waits it out", async () =
     outcome,
     "the approval page reported an expired or invalid link",
   );
+  assert.equal(raises, 1);
   assert.deepEqual(messages, [
     "  Cloudflare human check is showing; complete it in the browser window.",
     "  Human check passed; continuing.",

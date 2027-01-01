@@ -181,7 +181,9 @@ export async function openLink(
     formGraceMs,
     signal: active,
     wait,
-    externalPasskey: true, // The approval watcher owns security-key interaction.
+    // The approval watcher owns both prompt visibility and Cloudflare transitions.
+    externalPasskey: true,
+    externalChallenge: typeof session.automation.click === "function",
   });
   let outcome;
   try {

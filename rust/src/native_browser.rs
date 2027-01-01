@@ -47,6 +47,7 @@ struct State {
     serial: Option<u64>,
     #[serde(default)]
     challenge: bool,
+    interactive: Option<bool>,
     failure: String,
     #[serde(default)]
     dismissed: bool,
@@ -179,6 +180,7 @@ impl NativeTab {
         let mut deadline = Instant::now() + window;
 
         let mut progress = Progress::default();
+        let mut check = crate::approvals::browser::HumanCheck::default();
         let mut prompt = crate::approvals::browser::Prompt::default();
         loop {
             let paused = lock.wait(async {}).await;
@@ -191,6 +193,10 @@ impl NativeTab {
                 }
                 Ok(Some(value)) => {
                     if let Ok(state) = serde_json::from_str::<State>(&value) {
+                        if check.observe(state.challenge, state.interactive, Instant::now()) {
+                            let source = self.tab_script("set active tab index of targetWindow to tabIndex\nset index of targetWindow to 1\nactivate\nreturn 1");
+                            let _ = mac_command("osascript", &["-e", &source]).await;
+                        }
                         if state.challenge {
                             sleep(Duration::from_millis(500)).await;
                             deadline += started.elapsed();

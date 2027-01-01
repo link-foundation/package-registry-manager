@@ -244,7 +244,9 @@ test("cancellation before opening leaves existing native tabs alone", async () =
   );
 });
 
-test("a Cloudflare human check is reported and pauses the deadline", async () => {
+test("a Cloudflare human check is reported and pauses the deadline", async (t) => {
+  let now = 0;
+  t.mock.method(Date, "now", () => now);
   const clicks = [];
   const states = [
     { challenge: true },
@@ -263,7 +265,10 @@ test("a Cloudflare human check is reported and pauses the deadline", async () =>
     },
   ];
   const page = {
-    evaluate: async () => states.shift() ?? {},
+    evaluate: async () => {
+      now += states[0]?.challenge ? 3000 : 20;
+      return states.shift() ?? {};
+    },
     click: async (selector) => clicks.push(selector),
   };
   const messages = [];
@@ -640,4 +645,97 @@ test("WebAuthn settlement releases the same serial once and never retries an act
   idle.started = 0;
   await idle.observe({ key: true }, undefined, async () => "absent");
   assert.ok(idle.stop);
+});
+
+for (const mode of ["brief", "passive", "interactive"]) {
+  test(
+    `concurrent sign-in and approval share one tab during ${mode} verification`,
+    { timeout: 8000 },
+    async (t) => {
+      const { submitPrefilledSignIn } =
+        await import("../src/publisher-form.mjs");
+      const controller = new globalThis.AbortController();
+      let now = 0;
+      t.mock.method(Date, "now", () => now);
+      const messages = [];
+      const log = (message) => messages.push(message);
+      let reads = 0,
+        formChecks = 0;
+      const focus = t.mock.fn();
+      const open = t.mock.fn();
+      const page = {
+        async evaluate(script) {
+          if (script.includes("your login has been confirmed")) {
+            return {};
+          }
+          if (script === npmApprovalState) {
+            reads++;
+            if (reads === 4) {
+              throw new Error("navigation");
+            }
+            if (reads === 6) {
+              return { key: true };
+            }
+            now += mode === "brief" ? 50 : 3500;
+          } else {
+            formChecks++;
+          }
+          return { challenge: true, interactive: mode !== "passive" };
+        },
+        focus,
+        click: async () => controller.abort(),
+      };
+      const session = {
+        options: { log },
+        automation: page,
+        open,
+        submitPrefilledSignIn: (options) =>
+          submitPrefilledSignIn(page, { ...options, log, pollIntervalMs: 25 }),
+      };
+      const result = await openLink(
+        session,
+        "https://www.npmjs.com/auth/cli/example",
+        "approve",
+        controller.signal,
+      );
+      assert.equal(result, undefined);
+      assert.ok(formChecks > 1);
+      assert.equal(open.mock.callCount(), 1);
+      const expected = mode === "interactive" ? 1 : 0;
+      assert.equal(focus.mock.callCount(), expected);
+      assert.equal(
+        messages.filter((m) => m.includes("Cloudflare")).length,
+        expected,
+      );
+      assert.equal(
+        messages.filter((m) => m.includes("Human check passed")).length,
+        expected,
+      );
+      assert.equal(
+        messages.filter((m) => m.includes("Security key click attempted"))
+          .length,
+        1,
+      );
+    },
+  );
+}
+
+test("npm separates passive verification from requests for interaction", () => {
+  for (const [innerText, interactive] of [
+    ["Performing security verification", false],
+    ["Checking your browser", false],
+    ["Verifying you are human", false],
+    ["Verify you are human", true],
+  ]) {
+    const state = runInNewContext(npmApprovalState, {
+      location: { protocol: "https:", hostname: "www.npmjs.com" },
+      document: {
+        body: { innerText },
+        querySelector: () => null,
+        querySelectorAll: () => [],
+      },
+    });
+    assert.equal(state.challenge, true);
+    assert.equal(state.interactive, interactive);
+  }
 });
