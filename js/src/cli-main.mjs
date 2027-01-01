@@ -28,7 +28,7 @@ import { accountCommand } from "./organization-setup.mjs";
 import { defaultScope } from "./default-scope.mjs";
 import { renderStatusText } from "./status.mjs";
 import { workflowReport } from "./status-workflows.mjs";
-import { selectedInspection } from "./readiness.mjs";
+import { selectionForProbe } from "./readiness.mjs";
 
 export async function main(args = process.argv.slice(2)) {
   const { values, positionals } = parseArgs({
@@ -89,7 +89,7 @@ export async function main(args = process.argv.slice(2)) {
       "keep-session": { type: "boolean", default: false },
       "container-path": { type: "string", default: "auto" },
       "container-tag": { type: "string" },
-      "container-context": { type: "string", default: "." },
+      "container-context": { type: "string" },
       "container-latest": { type: "boolean", default: false },
       manual: { type: "boolean", default: false },
       browser: { type: "string", default: "default" },
@@ -498,8 +498,13 @@ async function runCommand(values, command, browserOptions, probeOptions) {
     return;
   }
   const scope = (inspection) =>
-    selectedInspection(inspection, { registries, package: values.package });
-  const probeSelection = scope(discovered);
+    selectionForProbe(inspection, {
+      ...probeOptions,
+      offline: values.offline,
+      registries,
+      package: values.package,
+    });
+  const probeSelection = await scope(discovered);
   if (
     command === "status" &&
     values.package &&
@@ -636,7 +641,7 @@ async function runCommand(values, command, browserOptions, probeOptions) {
     });
     const checked = values.offline
       ? local
-      : await probeRegistryState(scope(local), probeOptions);
+      : await probeRegistryState(await scope(local), probeOptions);
     plans.push(
       ...buildPlans(checked, registries, {
         ...planOptions,

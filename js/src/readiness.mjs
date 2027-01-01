@@ -1,3 +1,4 @@
+import { resolveDockerImage } from "./containers.mjs";
 import { guidance } from "./activation.mjs";
 import { repositorySlug, identityCommand } from "./repository-identity.mjs";
 
@@ -24,6 +25,22 @@ export function exclusion(item) {
     return "review upstream copy or sample";
   }
   return null;
+}
+
+// An opt-in Docker image has no selectable name until its gate is resolved.
+export async function selectionForProbe(inspection, options) {
+  if (
+    !options.offline &&
+    options.package?.includes("/") &&
+    !options.package.startsWith("@") &&
+    (!options.registries?.length || options.registries.includes("docker-hub"))
+  ) {
+    const slug = repositorySlug(inspection.repository);
+    for (const item of inspection.packages.filter((p) => p.docker_gate)) {
+      await resolveDockerImage(item, { ...options, slug });
+    }
+  }
+  return selectedInspection(inspection, options);
 }
 
 export function selectedInspection(inspection, options) {

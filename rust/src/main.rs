@@ -317,6 +317,20 @@ enum OutputFormat {
     Json,
 }
 
+async fn resolve_image_name(
+    inspection: &mut Inspection,
+    registries: &[Registry],
+    name: Option<&str>,
+    offline: bool,
+) {
+    if !offline
+        && name.is_some_and(|s| s.contains('/') && !s.starts_with('@'))
+        && (registries.is_empty() || registries.contains(&Registry::DockerHub))
+    {
+        package_registry_manager::containers::resolve_images(inspection).await;
+    }
+}
+
 fn scope_packages(inspection: &mut Inspection, registries: &[Registry], name: Option<&str>) {
     inspection.packages.retain(|p| {
         (registries.is_empty() || registries.contains(&p.registry))
@@ -512,6 +526,14 @@ async fn run_cli() -> Result<()> {
     } else {
         inspect_repository_with(&repository, inspect_options)?
     };
+    let (registry_filter, package_filter) = args.command.verification_scope();
+    resolve_image_name(
+        &mut discovered,
+        registry_filter,
+        package_filter,
+        args.offline,
+    )
+    .await;
     if let Commands::Status(options) = &args.command {
         options.select(&mut discovered, args.container.tag.as_deref());
     }
@@ -778,11 +800,9 @@ async fn run_cli() -> Result<()> {
                         include_skipped: args.verbose,
                     },
                 )?;
-                scope_packages(
-                    &mut local,
-                    &selected.iter().copied().collect::<Vec<_>>(),
-                    package.as_deref(),
-                );
+                let registries = selected.iter().copied().collect::<Vec<_>>();
+                resolve_image_name(&mut local, &registries, package.as_deref(), args.offline).await;
+                scope_packages(&mut local, &registries, package.as_deref());
                 if !args.offline {
                     local = RegistryClient::new(options.endpoints.clone(), args.verbose)
                         .probe_registry_state(&local)

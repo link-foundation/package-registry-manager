@@ -152,7 +152,14 @@ function defaultImage({ github_owner, github_repository }) {
 }
 
 export async function resolveDockerImage(item, options) {
-  if (!item.docker_gate || !options.slug) {
+  if (!item.docker_gate) {
+    return;
+  }
+  item.publishable = false;
+  item.name = "unknown-image";
+  item.docker_gate = "indeterminate";
+  item.problems = ["DOCKERHUB_IMAGE configuration is indeterminate"];
+  if (!options.slug) {
     return;
   }
   try {

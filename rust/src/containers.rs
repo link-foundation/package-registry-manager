@@ -173,7 +173,8 @@ fn default_image(owner: Option<&str>, repository: Option<&str>) -> Option<String
     Some(format!("{}/{}", owner?, repository?).to_lowercase())
 }
 
-pub(crate) async fn resolve_images(inspection: &mut crate::model::Inspection) {
+/// Resolve names supplied by Actions variables before applying a package filter.
+pub async fn resolve_images(inspection: &mut crate::model::Inspection) {
     use crate::github::{GhManager, GithubGateway};
     let repo = &inspection.repository;
     let (Some(owner), Some(name)) = (&repo.github_owner, &repo.github_repository) else {
@@ -184,6 +185,11 @@ pub(crate) async fn resolve_images(inspection: &mut crate::model::Inspection) {
         .iter_mut()
         .filter(|p| p.audit.contains_key("docker_gate"))
     {
+        item.publishable = false;
+        item.name = "unknown-image".into();
+        item.audit
+            .insert("docker_gate".into(), "indeterminate".into());
+        item.problems = vec!["DOCKERHUB_IMAGE configuration is indeterminate".into()];
         let args = [
             "variable",
             "get",

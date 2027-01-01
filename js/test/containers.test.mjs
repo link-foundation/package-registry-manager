@@ -86,3 +86,42 @@ test("optional Docker publishing requires both a configured image and selected c
   assert.equal(selected.name, "owner/app");
   assert.equal(selected.publishable, true);
 });
+
+import { selectionForProbe } from "../src/readiness.mjs";
+import { containerStep } from "../src/container-publish.mjs";
+test("exact image filters use the live gate and workflow context, including after disablement", async () => {
+  const pkg = {
+    registry: "docker-hub",
+    name: "unknown-image",
+    docker_gate: "indeterminate",
+    publishable: false,
+    container_context: "examples/app",
+  };
+  let value = "owner/selected";
+  const select = () =>
+    selectionForProbe(
+      {
+        repository: { github_owner: "owner", github_repository: "repo" },
+        packages: [pkg],
+      },
+      {
+        package: "owner/selected",
+        github: {
+          variables: () => ({
+            effective: async () => ({ verified: true, value }),
+          }),
+        },
+      },
+    );
+  const {
+    packages: [selected],
+  } = await select();
+  assert.equal(containerStep(selected).container_context, "examples/app");
+  assert.equal(
+    containerStep(selected, { context: "." }).container_context,
+    ".",
+  );
+  value = null;
+  assert.equal((await select()).packages.length, 0);
+  assert.equal(pkg.publishable, false);
+});
