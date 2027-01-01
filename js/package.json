@@ -50,7 +50,7 @@
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@secretlint/core": "15.1.0",
-    "@secretlint/source-creator": "15.1.0",
+    "@secretlint/source-creator": "15.2.0",
     "eslint": "^10.17.0",
     "eslint-config-prettier": "^10.2.0",
     "jscpd": "^5.4.4",
