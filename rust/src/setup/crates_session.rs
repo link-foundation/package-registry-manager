@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use anyhow::{anyhow, bail, Result};
+use anyhow::{anyhow, bail, Context, Result};
 use serde_json::{json, Value};
 
 use super::{is_yes, prompt, Session};
@@ -208,6 +208,39 @@ impl Session<'_> {
                 .await?
                 {
                     self.conditions.remove("trust-missing");
+                }
+            }
+            "reconcile-oidc-variable" => {
+                use crate::github::{GhManager, GithubGateway};
+                let publisher = plan.oidc_publisher.as_ref().context("missing publisher")?;
+                let gate = plan
+                    .package
+                    .authentication_gate
+                    .as_ref()
+                    .context("missing gate")?;
+                let mut host = PublishHost::new(self, step);
+                if !attach_with_session(&mut host, crate_name, publisher).await? {
+                    bail!("Publisher readback failed. OIDC variable unchanged.");
+                }
+                let mut args = vec![
+                    "variable".into(),
+                    "ensure".into(),
+                    gate.variable.clone(),
+                    "--value".into(),
+                    gate.value.clone(),
+                    "--repo".into(),
+                    format!("{}/{}", publisher.organization, publisher.repository),
+                ];
+                if let Some(environment) = &publisher.environment {
+                    args.extend(["--env".into(), environment.clone()]);
+                }
+                let result = GhManager.call(&args, None, self.options.repository).await?;
+                if result["verified"] != true
+                    || result["effective"].as_array().is_none_or(|vs| {
+                        vs.is_empty() || vs.iter().any(|v| v["value"] != gate.value)
+                    })
+                {
+                    bail!("Effective OIDC variable readback failed.");
                 }
             }
             "attach-trusted-publisher" => {

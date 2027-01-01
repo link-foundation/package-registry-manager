@@ -1,3 +1,4 @@
+import { parse as parseToml } from "smol-toml";
 import { consumers } from "./activation.mjs";
 import { auditNuget } from "./nuget-preflight.mjs";
 import { gitOrigin } from "./git-origin.mjs";
@@ -643,15 +644,11 @@ function parseNpm(contents, manifest) {
 }
 
 async function cargoContents(contents, manifestPath, root) {
-  if (
-    !/version\s*\.\s*workspace\s*=\s*true|version\s*=\s*\{\s*workspace\s*=\s*true/.test(
-      contents,
-    )
-  ) {
-    return contents;
+  const pkg = parseToml(contents).package;
+  if (!pkg?.publish?.workspace && !pkg?.version?.workspace) {
+    return pkg;
   }
-  const section = tomlSection(contents, "package") ?? "";
-  const explicit = tomlString(section, "workspace");
+  const explicit = pkg.workspace;
   let directory = explicit
     ? path.resolve(path.dirname(manifestPath), explicit)
     : path.dirname(manifestPath);
@@ -664,40 +661,34 @@ async function cargoContents(contents, manifestPath, root) {
         throw error;
       }
     }
-    if (workspace && tomlSection(workspace, "workspace") !== null) {
-      const version = tomlString(
-        tomlSection(workspace, "workspace.package") ?? "",
-        "version",
-      );
-      return version
-        ? contents.replace(
-            /version\s*\.\s*workspace\s*=\s*true|version\s*=\s*\{\s*workspace\s*=\s*true\s*\}/,
-            `version = "${version}"`,
-          )
-        : contents;
+    const defaults = workspace && parseToml(workspace).workspace;
+    if (defaults) {
+      for (const key of ["publish", "version"]) {
+        if (pkg[key]?.workspace === true) {
+          pkg[key] = defaults.package?.[key] ?? false;
+        }
+      }
+      break;
     }
     if (explicit || directory === root) {
       break;
     }
     directory = path.dirname(directory);
   }
-  return contents;
+  return pkg;
 }
 
-function parseCargo(contents, manifest) {
-  const section = tomlSection(contents, "package");
-  if (!section) {
+function parseCargo(pkg, manifest) {
+  if (!pkg?.name) {
     return null;
   }
-  const name = tomlString(section, "name");
-  if (!name) {
-    return null;
-  }
-  const publishable = !/^\s*publish\s*=\s*false\s*$/m.test(section);
+  const publishable = Array.isArray(pkg.publish)
+    ? pkg.publish.includes("crates-io")
+    : pkg.publish === undefined || pkg.publish === true;
   return packageInfo(
     "crates-io",
-    name,
-    tomlString(section, "version"),
+    pkg.name,
+    typeof pkg.version === "string" ? pkg.version : null,
     manifest,
     publishable,
     publishable ? [] : ["Cargo.toml disables publishing"],

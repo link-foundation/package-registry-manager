@@ -559,9 +559,10 @@ fn parse_manifest(path: &Path, root: &Path, config: &JsonValue) -> Result<Option
         ))),
         "package.json" => parse_npm(contents, relative),
         "Cargo.toml" => {
-            let mut item = parse_cargo(contents, relative)?;
+            let mut item = parse_cargo(root, path, contents, relative)?;
             if let Some(item) = item.as_mut().filter(|p| p.version.is_none()) {
-                item.version = crate::audit_discovery::cargo_version(root, path, contents);
+                item.version = crate::audit_discovery::cargo_field(root, path, contents, "version")
+                    .and_then(|v| v.as_str().map(str::to_owned));
             }
             Ok(item)
         }
@@ -651,7 +652,12 @@ fn parse_npm(contents: &str, manifest: String) -> Result<Option<Package>> {
     }))
 }
 
-fn parse_cargo(contents: &str, manifest: String) -> Result<Option<Package>> {
+fn parse_cargo(
+    root: &Path,
+    path: &Path,
+    contents: &str,
+    manifest: String,
+) -> Result<Option<Package>> {
     let value: TomlValue =
         toml::from_str(contents).with_context(|| format!("invalid TOML in {manifest}"))?;
     let Some(package) = value.get("package") else {
@@ -670,7 +676,14 @@ fn parse_cargo(contents: &str, manifest: String) -> Result<Option<Package>> {
         manifest,
     );
     Ok(Some(
-        if matches!(package.get("publish"), Some(TomlValue::Boolean(false))) {
+        if package.get("publish").is_some_and(|value| {
+            let inherited = crate::audit_discovery::cargo_field(root, path, contents, "publish");
+            match inherited.as_ref().unwrap_or(value) {
+                TomlValue::Boolean(enabled) => !enabled,
+                TomlValue::Array(names) => !names.iter().any(|v| v.as_str() == Some("crates-io")),
+                _ => true,
+            }
+        }) {
             item.unpublishable("Cargo.toml disables publishing")
         } else {
             item

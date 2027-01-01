@@ -318,7 +318,7 @@ test("recognizes default-on crates OIDC with an opt-out token fallback (#797)", 
   );
   assert.equal(crate.workflow, "release.yml");
   assert.deepEqual(crate.workflow_jobs, ["finalize-release"]);
-  assert.equal(crate.publishing_policy, "oidc-with-token-fallback");
+  assert.equal(crate.publishing_policy, "variable-gated-oidc-or-token");
   assert.deepEqual(crate.token_secrets, ["CARGO_REGISTRY_TOKEN"]);
 });
 
@@ -847,7 +847,7 @@ test("command-stream groups Cargo secrets behind the false switch", async () => 
         ],
         "crates-io",
       ),
-      "oidc-with-token-fallback",
+      "variable-gated-oidc-or-token",
     );
   }
 });

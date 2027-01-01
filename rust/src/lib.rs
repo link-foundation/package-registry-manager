@@ -97,3 +97,5 @@ mod central_publication;
 /// Central signing configuration verification.
 pub mod central_signing;
 pub mod provider_driver;
+
+pub mod npm_bootstrap;

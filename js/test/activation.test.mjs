@@ -32,7 +32,7 @@ test("bootstrap requires the exact npm package and first publication diagnostic"
     assert.deepEqual(bootstrapNames(log, plan), []);
   }
 });
-test("NuGet empty-user fallback remains visible on both release paths", () => {
+test("NuGet empty-user token selection remains visible on both release paths", () => {
   for (const id of ["nuget-login", "other"]) {
     const job = [
       "- uses: NuGet/login@v1",
@@ -45,7 +45,7 @@ test("NuGet empty-user fallback remains visible on both release paths", () => {
     ];
     assert.equal(
       publishingPolicy(job, "nuget", true),
-      "variable-gated-oidc-with-token-fallback",
+      "variable-gated-oidc-or-token",
     );
     assert.equal(authenticationFacts(job, "nuget").gate.variable, "NUGET_USER");
   }

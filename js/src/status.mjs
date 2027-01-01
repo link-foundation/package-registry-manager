@@ -1,3 +1,4 @@
+import { checkRelease } from "./npm-release-checks.mjs";
 import { observations } from "./activation.mjs";
 import { nugetStages, remediation } from "./nuget-evidence.mjs";
 import { githubPages } from "./github-pages.mjs";
@@ -650,6 +651,8 @@ export function packageStatuses(packages, release) {
       !packageInfo.expected_version_exists
     ) {
       state = "processing";
+    } else if (packageInfo.version_state === "stage-placeholder") {
+      state = "staged";
     } else if (!expected || packageInfo.expected_version_exists === undefined) {
       state = "unknown";
     } else if (packageInfo.expected_version_exists === true) {
@@ -686,7 +689,8 @@ export function packageStatuses(packages, release) {
         state !== "published" &&
         !reason &&
         packageInfo.publishable
-          ? "bootstrap the first npm publication, then configure the publisher"
+          ? (packageInfo.release_blocker ??
+            "bootstrap the first npm publication, then configure the publisher")
           : state === "published" &&
               related?.jobs?.some((j) =>
                 j.failed_steps?.some((s) => /codecov/i.test(s)),
@@ -711,7 +715,7 @@ export function packageStatuses(packages, release) {
                       : state === "excluded"
                         ? reason
                         : state === "staged"
-                          ? "check staging and approve public release"
+                          ? "check authenticated staging and required tests before manual review"
                           : ACTIONS[state],
       readiness: readiness(packageInfo),
       capabilities: {
@@ -930,6 +934,22 @@ export async function buildStatusReport(inspection, options = {}) {
           options,
         ),
       };
+    }
+    if (
+      item.registry === "npm" &&
+      item.exists_on_registry === false &&
+      item.release_prerequisites &&
+      !options.offline
+    ) {
+      const reason = checkRelease({
+        item,
+        root: inspection.repository.root,
+        slug: repositorySlug(inspection.repository),
+        workflow: options.workflow ?? item.workflow,
+      });
+      if (reason) {
+        packages[0].release_blocker = reason;
+      }
     }
     return packageStatuses(packages, current)[0];
   });

@@ -7,6 +7,18 @@ import { SetupBrowserSession } from "./setup-browser.mjs";
 export class SetupChecks extends SetupBrowserSession {
   async checkRegistry() {
     const state = await probePackage(this.plan.package, this.options);
+    if (this.plan.steps.some((s) => s.id === "verify-stage")) {
+      if (state.exists === true) {
+        throw new Error(
+          "The package is already public. No staging bootstrap allowed.",
+        );
+      }
+      this.stagePlaceholder = state.version_state === "stage-placeholder";
+      if (this.stagePlaceholder) {
+        this.conditions.add("package-missing");
+        return;
+      }
+    }
     if (state.version_state === "processing") {
       throw new Error(state.registry_state_reason);
     }
@@ -53,6 +65,7 @@ export class SetupChecks extends SetupBrowserSession {
       return;
     }
     if (mode) {
+      this.stageTwoFactor = true;
       console.log(`  Two-factor authentication is on (${mode}).`);
       this.conditions.delete("tfa-disabled");
       return;

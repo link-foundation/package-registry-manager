@@ -36,6 +36,7 @@ mod credential_session;
 mod distribution_channel;
 mod generated_artifact;
 mod migration_cleanup;
+mod npm_bootstrap;
 mod npm_preflight;
 pub(crate) mod npm_settings;
 mod nuget_ci;
@@ -365,7 +366,13 @@ impl<'a> Session<'a> {
             return self.repository_repair_step(step).await;
         }
         match step.kind {
+            StepKind::Check if step.id == "check-stage-pin" => self.stage_pin(),
+            StepKind::Check if step.id == "check-release-tests" => self.guard_release(),
+            StepKind::Check if step.id == "verify-stage" => self.stage_request(step).await,
             StepKind::Check if step.id == "check-name-policy" => {
+                if self.values.contains_key("stage_placeholder") {
+                    return Ok(());
+                }
                 crate::npm_policy::check_name_policy_with_scope(
                     &self.plan.package.name,
                     &self
@@ -661,7 +668,7 @@ impl<'a> Session<'a> {
             let rendered = render(&self.expand(command_of(step)?));
             let answer = prompt(&format!("Run `{rendered}`? [y/N] "))?;
             if !is_yes(&answer) {
-                if step.id == "first-publish" {
+                if matches!(step.id.as_str(), "first-publish" | "stage-publish") {
                     bail!("the first publish was declined");
                 }
                 println!("  skipped {}", step.id);
@@ -722,7 +729,11 @@ impl<'a> Session<'a> {
         if step.id == "pack" {
             pack_session::prepare_build(&self.cwd(step), self.values.get("worktree"))?;
         }
+        if step.id == "stage-publish" {
+            return self.stage_request(step).await;
+        }
         if step.id == "first-publish" {
+            self.guard_release()?;
             if let Some(file) = self.values.get("tarball") {
                 if self.values.get("pack_digest") != Some(&pack_session::digest(Path::new(file))?) {
                     bail!("Packed artifact SHA-512 changed before publication");

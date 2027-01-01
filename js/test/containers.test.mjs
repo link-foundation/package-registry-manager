@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { containerPackages } from "../src/containers.mjs";
+import { containerPackages, resolveDockerImage } from "../src/containers.mjs";
 
 test("detects a Docker Hub image stored in IMAGE_NAME", () => {
   const [pkg] = containerPackages(
@@ -58,4 +58,31 @@ jobs:
     { github_owner: "acme", github_repository: "app" },
   );
   assert.equal(pkg.name, "acme/app");
+});
+
+test("optional Docker publishing requires both a configured image and selected context", async () => {
+  const workflow = {
+    name: "release.yml",
+    contents:
+      "jobs:\n  push:\n    env:\n      DOCKERHUB_IMAGE: ${{ vars.DOCKERHUB_IMAGE }}\n    steps:\n      - uses: docker/login-action@v3\n      - run: docker push ${{ env.DOCKERHUB_IMAGE }}\n",
+  };
+  const example = "examples/app/Dockerfile";
+  assert.deepEqual(containerPackages([example], [workflow], {}), []);
+  const [pkg] = containerPackages(["Dockerfile"], [workflow], {});
+  assert.equal(pkg.publishable, false);
+  const options = (value) => ({
+    slug: "a/b",
+    github: {
+      variables: () => ({ effective: async () => ({ verified: true, value }) }),
+    },
+  });
+  await resolveDockerImage(pkg, options(""));
+  assert.equal(pkg.docker_gate, "disabled");
+  workflow.contents +=
+    "      - uses: docker/build-push-action@v6\n        with:\n          context: examples/app\n";
+  const [selected] = containerPackages(["Dockerfile", example], [workflow], {});
+  await resolveDockerImage(selected, options("owner/app"));
+  assert.equal(selected.manifest, example);
+  assert.equal(selected.name, "owner/app");
+  assert.equal(selected.publishable, true);
 });

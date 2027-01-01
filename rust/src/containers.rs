@@ -24,17 +24,31 @@ pub fn container_packages(
     owner: Option<&str>,
     repository: Option<&str>,
 ) -> Vec<Package> {
-    let Some(manifest) = dockerfiles.iter().min_by(|left, right| {
-        (left.split('/').count(), left.as_str()).cmp(&(right.split('/').count(), right.as_str()))
-    }) else {
-        return Vec::new();
-    };
     let mut packages = Vec::new();
     for (registry, host) in HOSTS {
         let Some(workflow) = publishing_workflow(workflows, registry) else {
             continue;
         };
         let contents = strip_comments(&workflow.contents, "workflow.yml");
+        let setting = |key: &str| {
+            crate::publishers::regex(&format!(
+                r#"(?m)^\s*{key}:\s*["']?(?:\./)?([\w./-]+)["']?\s*$"#
+            ))
+            .captures(&contents)
+            .map(|c| c[1].trim_end_matches('/').to_owned())
+        };
+        let context = setting("context").unwrap_or_else(|| ".".into());
+        let file =
+            setting("file").filter(|v| v.ends_with("Dockerfile") || v.ends_with("Containerfile"));
+        let Some(manifest) = dockerfiles.iter().find(|m| {
+            file.as_ref().map_or_else(
+                || m.rsplit_once('/').map_or(".", |(d, _)| d) == context,
+                |f| f == *m,
+            )
+        }) else {
+            continue;
+        };
+        let gated = registry == Registry::DockerHub && contents.contains("vars.DOCKERHUB_IMAGE");
         let name = if registry == Registry::DockerHub {
             docker_hub_image(&contents)
         } else {
@@ -48,6 +62,16 @@ pub fn container_packages(
             None,
             manifest.clone(),
         );
+        if context != "." {
+            item.audit
+                .insert("container_context".into(), context.into());
+        }
+        if gated {
+            item.name = "unknown-image".into();
+            item.audit
+                .insert("docker_gate".into(), "indeterminate".into());
+            item = item.unpublishable("DOCKERHUB_IMAGE configuration is indeterminate");
+        }
         item.workflow = Some(workflow.name.clone());
         item.token_secrets = token_secrets(workflows, registry)
             .into_iter()
@@ -147,4 +171,49 @@ fn literal_image(contents: &str, host: &str) -> Option<String> {
 
 fn default_image(owner: Option<&str>, repository: Option<&str>) -> Option<String> {
     Some(format!("{}/{}", owner?, repository?).to_lowercase())
+}
+
+pub(crate) async fn resolve_images(inspection: &mut crate::model::Inspection) {
+    use crate::github::{GhManager, GithubGateway};
+    let repo = &inspection.repository;
+    let (Some(owner), Some(name)) = (&repo.github_owner, &repo.github_repository) else {
+        return;
+    };
+    for item in inspection
+        .packages
+        .iter_mut()
+        .filter(|p| p.audit.contains_key("docker_gate"))
+    {
+        let args = [
+            "variable",
+            "get",
+            "DOCKERHUB_IMAGE",
+            "--effective",
+            "--repo",
+            &format!("{owner}/{name}"),
+        ]
+        .map(str::to_owned);
+        let Ok(result) = GhManager
+            .call(&args, None, std::path::Path::new(&repo.root))
+            .await
+        else {
+            continue;
+        };
+        if result["verified"] != true {
+            continue;
+        }
+        let value = result["value"].as_str().unwrap_or_default();
+        if value.is_empty() {
+            item.audit.insert("docker_gate".into(), "disabled".into());
+            item.problems =
+                vec!["Docker publishing disabled because DOCKERHUB_IMAGE is unset".into()];
+        } else if let Some(image) = docker_hub_image(&format!("DOCKERHUB_IMAGE: {value}"))
+            .filter(|_| !value.contains(['\n', '\r']))
+        {
+            item.name = image;
+            item.publishable = true;
+            item.problems.clear();
+            item.audit.insert("docker_gate".into(), "enabled".into());
+        }
+    }
 }

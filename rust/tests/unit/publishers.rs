@@ -603,7 +603,7 @@ fn finds_a_root_crate_publisher_when_a_sibling_crate_is_not_publishable() {
     assert_eq!(package.workflow.as_deref(), Some("release.yml"));
     assert_eq!(
         package.publishing_policy.as_deref(),
-        Some("oidc-with-token-fallback")
+        Some("variable-gated-oidc-or-token")
     );
     assert!(!package
         .warnings

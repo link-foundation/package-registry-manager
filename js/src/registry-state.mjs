@@ -1,3 +1,4 @@
+import { resolveDockerImage } from "./containers.mjs";
 import { checkGate, exclusion } from "./readiness.mjs";
 import { readWorkflows } from "./workflows.mjs";
 import { npmSettings } from "./npm-settings.mjs";
@@ -171,6 +172,7 @@ export async function probeRegistryState(inspection, options = {}) {
   await mapRegistryPackages(probed.packages, probe);
   return probed;
   async function probe(packageInfo) {
+    await resolveDockerImage(packageInfo, options);
     if (!packageInfo.publishable) {
       return;
     }
@@ -556,6 +558,14 @@ export async function probePackage(packageInfo, options = {}) {
     };
   }
   if (packageInfo.registry === "npm" && document.version === "0.0.0-stage") {
+    if (process.env.PRM_NPM_STAGE === packageInfo.name) {
+      return {
+        version_state: "stage-placeholder",
+        registry_state_reason:
+          "Public placeholder only. Verify pending review with authenticated npm stage list.",
+        registry_evidence_url: url,
+      };
+    }
     if (packageInfo.version && packageInfo.version !== "0.0.0-stage") {
       const exact = `${url.slice(0, -"latest".length)}${encodeURIComponent(packageInfo.version)}`;
       for (const ms of [0, 500, 1500]) {

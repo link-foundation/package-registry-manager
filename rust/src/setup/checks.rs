@@ -12,6 +12,21 @@ use std::path::Path;
 impl Session<'_> {
     pub(super) async fn check_registry(&mut self) -> Result<()> {
         let state = self.client.probe_package(&self.plan.package).await;
+        if self.plan.steps.iter().any(|s| s.id == "verify-stage") {
+            if state.exists == Some(true) {
+                bail!("The package is already public. No staging bootstrap allowed.");
+            }
+            if state
+                .audit
+                .get("version_state")
+                .is_some_and(|v| v == "stage-placeholder")
+            {
+                self.values
+                    .insert("stage_placeholder".into(), "true".into());
+                self.conditions.insert("package-missing");
+                return Ok(());
+            }
+        }
         if state
             .audit
             .get("version_state")
@@ -87,6 +102,7 @@ impl Session<'_> {
         };
         if let Some(mode) = mode {
             println!("  Two-factor authentication is on ({mode}).");
+            self.values.insert("stage_2fa".into(), "true".into());
             self.conditions.remove("tfa-disabled");
             return Ok(());
         }

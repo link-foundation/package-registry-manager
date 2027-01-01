@@ -133,6 +133,10 @@ pub(crate) fn next_approval(
         return Ok(None);
     }
     if let Some(reason) = page_failure {
+        if reason.contains("security key inactive") || reason.contains("approval deadline elapsed")
+        {
+            bail!("npm approval session ended. Resume setup when ready after checking registry state.");
+        }
         if reason == "authentication cancelled" {
             bail!("Authentication cancelled. Run the command again when ready.");
         }
@@ -142,7 +146,7 @@ pub(crate) fn next_approval(
         return Ok(Some(retry(reason, attempt)));
     }
     if linked && DONE_NOT_FOUND.is_match(&output.stderr) {
-        return retry_expired("npm's approval session ended", attempt, APPROVAL_ATTEMPTS).map(Some);
+        bail!("npm approval session ended. Resume setup when ready after checking registry state.");
     }
     if let Some(message) = next_link(output, attempt, APPROVAL_ATTEMPTS)? {
         return Ok(Some(message));
@@ -189,8 +193,8 @@ mod tests {
                 .to_owned();
         assert!(interrupted_expiry(&output, true, None));
         assert!(!interrupted_expiry(&output, true, Some("user rejected")));
-        let expired = next_approval(&output, true, None, 2)?;
-        assert!(expired.unwrap().contains("approval session ended"));
+        let expired = next_approval(&output, true, None, 2).unwrap_err();
+        assert!(expired.to_string().contains("approval session ended"));
         output.code = 0;
         assert!(next_approval(&output, true, Some("Something went wrong"), 2)?.is_none());
         Ok(())

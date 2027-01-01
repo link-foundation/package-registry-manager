@@ -9,6 +9,7 @@ use std::path::Path;
 #[derive(Default)]
 pub(crate) struct NpmCoverage {
     members: BTreeSet<String>,
+    roots: BTreeMap<String, String>,
     commands: BTreeSet<String>,
     sources: BTreeMap<String, BTreeSet<String>>,
 }
@@ -57,6 +58,17 @@ impl NpmCoverage {
                 .is_some_and(|(exclude, _)| !exclude)
             {
                 coverage.members.insert(dir.to_owned());
+            }
+        }
+        for workflow in workflows {
+            for job in parse_workflow(&workflow.contents).jobs {
+                for file in script_references(&executable_lines(&job.lines)) {
+                    if let Some(dir) = crate::publishers::read_inside(root, &[String::new()], &file)
+                        .and_then(|text| crate::publishers::script_directory(&text))
+                    {
+                        coverage.roots.insert(file, dir);
+                    }
+                }
             }
         }
         if !coverage.members.is_empty() {
@@ -281,6 +293,11 @@ pub(crate) fn scoped_workflows(
                                 .then(|| directory.to_owned());
                             let cwd = working(block)
                                 .or_else(|| cd.captures(&text).map(|value| value[1].to_owned()))
+                                .or_else(|| {
+                                    script_references(&commands)
+                                        .iter()
+                                        .find_map(|s| npm.roots.get(s).cloned())
+                                })
                                 .or(script)
                                 .unwrap_or_else(|| fallback.clone());
                             let cwd = cwd.trim_start_matches("./").trim_end_matches('/');

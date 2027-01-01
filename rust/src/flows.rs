@@ -436,7 +436,7 @@ pub fn npm_flow(package: &Package, context: &FlowContext<'_>) -> Vec<SetupStep> 
         .when("tool-signed-in"),
         remove_worktree_step(),
     ]);
-    steps
+    crate::npm_bootstrap::steps(package, steps)
 }
 
 fn rerun_release_step(context: &FlowContext<'_>) -> SetupStep {

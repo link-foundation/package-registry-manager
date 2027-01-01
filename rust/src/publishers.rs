@@ -571,7 +571,7 @@ pub fn token_secret_warning(registry: Registry, secret: &TokenSecret) -> String 
 
 mod job;
 pub use job::job_publishes;
-pub(crate) use job::workspace_publisher;
+pub(crate) use job::{script_directory, workspace_publisher};
 
 pub(crate) fn only_called(header: &[String]) -> bool {
     let Some(block) = child_block(header, 0, r#"["']?on["']?"#) else {

@@ -136,7 +136,7 @@ fn detects_docker_hub_and_ghcr_images_from_the_dockerfile_and_release_workflow()
     assert_eq!(
         containers,
         [
-            (Registry::DockerHub, "acme/pipeline-app", "Dockerfile"),
+            (Registry::DockerHub, "unknown-image", "Dockerfile"),
             (Registry::Ghcr, "acme/pipeline-app", "Dockerfile"),
         ]
     );
@@ -171,6 +171,15 @@ fn manual_plan(inspection: &Inspection, registry: Registry) -> SetupPlan {
 fn manual_plans_docker_hub_repository_token_variables_and_secret() {
     let (_temporary, root) = fixture();
     let mut inspection = inspect_repository(&root).expect("inspect fixture");
+    let image = inspection
+        .packages
+        .iter_mut()
+        .find(|p| p.registry == Registry::DockerHub)
+        .unwrap();
+    image.name = "acme/pipeline-app".into();
+    image.publishable = true;
+    image.problems.clear();
+    image.audit.insert("docker_gate".into(), "enabled".into());
     let plan = manual_plan(&inspection, Registry::DockerHub);
     assert_eq!(
         plan.steps

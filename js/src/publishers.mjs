@@ -582,6 +582,18 @@ async function commandsPublish(
           continue;
         }
         const lines = codeLines(contents, script);
+        const cwd = registry === "npm" && scriptDirectory(lines.join("\n"));
+        if (cwd && !/^\s*(?:echo|printf)\b/.test(line)) {
+          const manifest = await readInside(root, [cwd], "package.json");
+          for (const match of lines
+            .join("\n")
+            .matchAll(/&&\s*npm run\s+([\w:.-]+)/g)) {
+            const command = manifest && packageScript(manifest, match[1]);
+            if (command && publishingLine([command], pattern)) {
+              return true;
+            }
+          }
+        }
         if (
           registry === "npm" &&
           pattern !== WORKSPACE_PUBLISH &&
@@ -908,4 +920,18 @@ function stripComment(value) {
 
 function unquote(value) {
   return value.trim().replace(/^(['"])(.*)\1$/, "$2");
+}
+
+// Follow a shell template's cd only when its destination is statically known.
+export function scriptDirectory(source) {
+  const cd = /(?:\bshell|\$)`cd\s+([^\s]+)\s*&&\s*npm run\b/.exec(source)?.[1];
+  if (cd && /^[\w./-]+$/.test(cd)) {
+    return cd;
+  }
+  if (
+    ["${packageRoot}", "${jsRoot}"].includes(cd) &&
+    /\bgetJsRoot\s*\(/.test(source)
+  ) {
+    return "js";
+  }
 }

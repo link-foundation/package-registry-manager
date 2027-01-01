@@ -13,6 +13,26 @@ const COOLDOWN: &str = "#cooldownOptin_didOptForCooldown";
 const KEY: &str = "[data-prm-npm-security-key]";
 
 const STATE: &str = r"(() => {
+  const credentials = globalThis.navigator?.credentials;
+  if (credentials && !globalThis.__prmKey && location.hostname === 'www.npmjs.com') {
+    const tracker = { state: 'idle', serial: 0 };
+    const get = credentials.get;
+    try {
+      credentials.get = function (...args) {
+        if (!args[0]?.publicKey) return get.apply(this,args);
+        const serial = ++tracker.serial;
+        tracker.state = 'active';
+        const finish = state => { if (tracker.serial === serial) tracker.state = state; };
+        try {
+          const result = get.apply(this,args);
+          result.then(() => finish('completed'), () => finish('rejected'));
+          return result;
+        } catch (error) { finish('rejected'); throw error; }
+      };
+      globalThis.__prmKey = tracker;
+    } catch { /* Observation is optional on locked-down browsers. */ }
+  }
+
   if (location.protocol === 'chrome-error:') return { failure: 'the approval page could not load' };
   if (location.protocol !== 'https:' || !/(^|\.)npmjs\.com$/i.test(location.hostname)) return {};
   const text = document.body?.innerText ?? '';
@@ -31,11 +51,13 @@ const STATE: &str = r"(() => {
     if (marked !== button) marked.removeAttribute('data-prm-npm-security-key');
   }
   button?.setAttribute('data-prm-npm-security-key', '');
-  return { cooldown: box ? box.checked : null, dismissed: /(?:passkey|security key|webauthn|authentication).{0,60}(?:dismissed|failed to start|could not start|notallowederror)/i.test(text), key: Boolean(button) };
+  return { cooldown: box ? box.checked : null, webauthn:globalThis.__prmKey?.state,serial:globalThis.__prmKey?.serial,dismissed: /(?:passkey|security key|webauthn|authentication).{0,60}(?:dismissed|failed to start|could not start|notallowederror)/i.test(text), key: Boolean(button) };
 })()";
 
 #[derive(Default, Deserialize)]
 struct State {
+    webauthn: Option<String>,
+    serial: Option<u64>,
     cooldown: Option<bool>,
     #[serde(default)]
     key: bool,
@@ -50,28 +72,34 @@ struct State {
 #[allow(clippy::struct_excessive_bools)]
 pub struct Prompt {
     seen: bool,
+    serial: Option<u64>,
+    started: Option<Instant>,
     unavailable: bool,
     retried: bool,
     dismissed: bool,
 }
 
 #[cfg(target_os = "macos")]
-pub async fn focus_native_prompt() -> bool {
+pub async fn focus_native_prompt() -> Option<bool> {
     crate::session_lock::mac_command(
         "/usr/bin/osascript",
         &["-l", "JavaScript", "-e", include_str!("../npm-prompt.js")],
     )
     .await
-    .is_some_and(|result| matches!(result.stdout.trim_ascii(), b"raised" | b"visible"))
+    .and_then(|result| match result.stdout.trim_ascii() {
+        b"raised" | b"visible" => Some(true),
+        b"absent" => Some(false),
+        _ => None,
+    })
 }
 
 #[cfg(not(target_os = "macos"))]
-fn focus_native_prompt() -> std::future::Ready<bool> {
-    std::future::ready(false)
+fn focus_native_prompt() -> std::future::Ready<Option<bool>> {
+    std::future::ready(None)
 }
 
 pub fn requested() {
-    eprintln!("  Security key requested. Waiting for a native prompt.");
+    eprintln!("  Security key click attempted. Waiting for request evidence.");
 }
 
 pub fn expired() {
@@ -79,7 +107,41 @@ pub fn expired() {
 }
 
 impl Prompt {
-    pub async fn observe<F: std::future::Future<Output = bool>>(
+    pub fn lifecycle(
+        &mut self,
+        pending: &mut bool,
+        status: Option<&str>,
+        serial: Option<u64>,
+        key: bool,
+    ) -> bool {
+        let changed = self.serial != serial;
+        self.serial = serial;
+        if status == Some("active") {
+            if changed {
+                eprintln!("  Security key WebAuthn request active.");
+            }
+            *pending = true;
+            self.started = None;
+        } else if *pending && status == Some("rejected") && changed {
+            eprintln!("  Security key request rejected.");
+            if self.retried {
+                return true;
+            }
+            *pending = false;
+            self.retried = true;
+            self.seen = false;
+            self.started = None;
+        } else if *pending
+            && key
+            && !self.seen
+            && self.started.get_or_insert_with(Instant::now).elapsed() >= Duration::from_secs(30)
+        {
+            return true;
+        }
+        false
+    }
+
+    pub async fn observe<F: std::future::Future<Output = Option<bool>>>(
         &mut self,
         pending: &mut bool,
         dismissed: bool,
@@ -91,13 +153,18 @@ impl Prompt {
             self.seen = false;
             self.unavailable = false;
         } else if *pending && !self.seen {
-            self.seen = focus().await;
+            let result = focus().await;
+            self.seen = result == Some(true);
             if self.seen {
                 eprintln!("  Security key prompt visible.");
                 eprintln!("  Security key user approval pending.");
             } else if !self.unavailable {
                 self.unavailable = true;
-                eprintln!("  Security key prompt visibility unavailable. Check the existing browser window. Do not click again while pending.");
+                if result == Some(false) {
+                    eprintln!("  Security key native prompt absent at last check.");
+                } else {
+                    eprintln!("  Security key prompt visibility unavailable.");
+                }
             }
         }
         self.dismissed = dismissed;
@@ -106,7 +173,7 @@ impl Prompt {
 
 trait ApprovalPage {
     async fn raise_tab(&self);
-    async fn focus_prompt(&self) -> bool;
+    async fn focus_prompt(&self) -> Option<bool>;
     async fn state(&self) -> State;
     async fn click(&self, selector: &str) -> Result<()>;
     async fn sign_in(&self, _strategy: &mut SignIn) {}
@@ -116,7 +183,7 @@ impl ApprovalPage for Automation {
     async fn raise_tab(&self) {
         self.focus().await;
     }
-    async fn focus_prompt(&self) -> bool {
+    async fn focus_prompt(&self) -> Option<bool> {
         focus_native_prompt().await
     }
 
@@ -188,8 +255,20 @@ async fn watch_page(
             }
             return failure;
         }
+        if prompt.lifecycle(
+            &mut requested_key,
+            state.webauthn.as_deref(),
+            state.serial,
+            state.key,
+        ) {
+            return "security key inactive. Resume when ready".into();
+        }
         prompt
-            .observe(&mut requested_key, state.dismissed, || page.focus_prompt())
+            .observe(
+                &mut requested_key,
+                state.dismissed && state.webauthn.as_deref() != Some("active"),
+                || page.focus_prompt(),
+            )
             .await;
         if !requested_key && state.cooldown == Some(false) {
             let _ = page.click(COOLDOWN).await;
@@ -235,9 +314,9 @@ mod tests {
             ready(())
         }
 
-        fn focus_prompt(&self) -> impl Future<Output = bool> {
+        fn focus_prompt(&self) -> impl Future<Output = Option<bool>> {
             self.probes.borrow_mut().push(self.after_key.get());
-            ready(self.after_key.get() == 2)
+            ready(Some(self.after_key.get() == 2))
         }
 
         fn state(&self) -> impl Future<Output = State> {
@@ -254,6 +333,7 @@ mod tests {
                 dismissed: false,
                 challenge: false,
                 failure: None,
+                ..State::default()
             };
             if self.clicks.borrow().iter().any(|selector| selector == KEY) {
                 self.after_key.set(self.after_key.get() + 1);
@@ -279,16 +359,26 @@ mod tests {
     async fn only_a_new_dismissal_allows_one_retry_and_a_new_prompt() {
         let mut prompt = Prompt::default();
         let mut pending = true;
-        prompt.observe(&mut pending, false, || ready(true)).await;
+        prompt
+            .observe(&mut pending, false, || ready(Some(true)))
+            .await;
         assert!(prompt.seen && pending);
-        prompt.observe(&mut pending, true, || ready(false)).await;
+        prompt
+            .observe(&mut pending, true, || ready(Some(false)))
+            .await;
         assert!(!prompt.seen && !pending);
 
         pending = true;
-        prompt.observe(&mut pending, true, || ready(true)).await;
+        prompt
+            .observe(&mut pending, true, || ready(Some(true)))
+            .await;
         assert!(prompt.seen && pending);
-        prompt.observe(&mut pending, false, || ready(false)).await;
-        prompt.observe(&mut pending, true, || ready(false)).await;
+        prompt
+            .observe(&mut pending, false, || ready(Some(false)))
+            .await;
+        prompt
+            .observe(&mut pending, true, || ready(Some(false)))
+            .await;
         assert!(pending);
     }
 

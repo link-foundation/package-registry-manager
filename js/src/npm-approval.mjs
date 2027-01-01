@@ -1,4 +1,4 @@
-import { KeyRequest } from "./npm-prompt.mjs";
+import { KeyRequest, lifecycle } from "./npm-prompt.mjs";
 import { setTimeout as delay } from "node:timers/promises";
 
 import { ApprovalOpenFailure, APPROVAL_WINDOW_MS } from "./approvals.mjs";
@@ -13,6 +13,7 @@ import { cachedLockReader, waitForScreenUnlock } from "./session-lock.mjs";
 const COOLDOWN = "#cooldownOptin_didOptForCooldown";
 const KEY = "[data-prm-npm-security-key]";
 export const npmApprovalState = `(() => {
+  ${lifecycle}
   if (location.protocol === 'chrome-error:') return { failure: 'the approval page could not load' };
   if (location.protocol !== 'https:' || !/(^|\\.)npmjs\\.com$/i.test(location.hostname)) return {};
   const text = document.body?.innerText ?? '';
@@ -39,6 +40,7 @@ export const npmApprovalState = `(() => {
     url: location.href,
     challenge,
     cooldown: box ? box.checked : null,
+    webauthn:globalThis.__prmKey?.state,serial:globalThis.__prmKey?.serial,
     dismissed: /(?:passkey|security key|webauthn|authentication).{0,60}(?:dismissed|failed to start|could not start|notallowederror)/i.test(text), key: Boolean(button),
     keyLabel: button ? label(button) : '',
   };
@@ -129,6 +131,9 @@ export async function watchNpmApproval(
       log(CHALLENGE_PASSED);
     }
     await request.observe(state, signal, prompt);
+    if (request.stop) {
+      return "security key inactive. Resume when ready";
+    }
     if (signal?.aborted) {
       break;
     }

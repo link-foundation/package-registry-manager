@@ -495,6 +495,9 @@ test("authorized Central replacement stores one pair, preserves signing and retr
   instance.automatedPage = async () => ({
     goto: async () => {},
     evaluate: async () => ({
+      token_name: "prm-acme-lib-7",
+      token_id: "id",
+      expires_at: new Date(Date.now() + 86400000).toISOString(),
       username: "private-user",
       password: "private-token",
     }),

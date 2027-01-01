@@ -204,3 +204,21 @@ test("a cached 404 cannot authorize a second publish after npm accepts the first
   accepted = true;
   await assert.rejects(beforeWriteRetry(session, publish), /not repeated/);
 });
+
+test("login and write escalation require a unique matching destination", async () => {
+  const next = encodeURIComponent("/auth/cli/private?request=1");
+  const origin = "https://www.npmjs.com";
+  const challenge = `${origin}/escalate/webauthn?next=${next}`;
+  for (const url of [
+    `${origin}/login?next=${next}`,
+    origin + decodeURIComponent(next),
+  ]) {
+    await verifyNavigation({ evaluate: async () => challenge }, url);
+  }
+  await assert.rejects(
+    verifyNavigation(
+      { evaluate: async () => `${challenge}&next=stale` },
+      `${origin}/login?next=${next}`,
+    ),
+  );
+});

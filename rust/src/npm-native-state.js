@@ -1,4 +1,25 @@
 (() => {
+
+  const credentials = globalThis.navigator?.credentials;
+  if (credentials && !globalThis.__prmKey && location.hostname === 'www.npmjs.com') {
+    const tracker = { state: 'idle', serial: 0 };
+    const get = credentials.get;
+    try {
+      credentials.get = function (...args) {
+        if (!args[0]?.publicKey) return get.apply(this,args);
+        const serial = ++tracker.serial;
+        tracker.state = 'active';
+        const finish = state => { if (tracker.serial === serial) tracker.state = state; };
+        try {
+          const result = get.apply(this,args);
+          result.then(() => finish('completed'), () => finish('rejected'));
+          return result;
+        } catch (error) { finish('rejected'); throw error; }
+      };
+      globalThis.__prmKey = tracker;
+    } catch { /* Observation is optional on locked-down browsers. */ }
+  }
+
   const text = document.body ? document.body.innerText : '';
   if (/(?:passkey|security key|webauthn|authentication).{0,60}(?:cancelled|canceled)/i.test(text)) return { failure: 'authentication cancelled' };
 
@@ -24,6 +45,7 @@
     url: location.href,
     failure,
     challenge,
+    webauthn:globalThis.__prmKey?.state,serial:globalThis.__prmKey?.serial,
     dismissed: /(?:passkey|security key|webauthn|authentication).{0,60}(?:dismissed|failed to start|could not start|notallowederror)/i.test(text), key: Boolean(key),
     keyLabel: key ? label(key) : '',
     submit: Boolean(submit),

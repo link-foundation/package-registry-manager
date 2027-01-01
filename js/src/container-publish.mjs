@@ -89,7 +89,7 @@ export function containerStep(pkg, options = {}) {
             ? "oidc"
             : "web"
       : requested;
-  const context = options.context ?? ".";
+  const context = options.context ?? pkg.container_context ?? ".";
   if (
     !context ||
     context.startsWith("-") ||

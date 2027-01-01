@@ -241,9 +241,61 @@ function buildSetupPlan(inspection, packageInfo, options) {
   const command = (program, args) => ({ program, args });
   if (
     (options.migrate || options.addPublishJob) &&
-    packageInfo.publishing_policy === "variable-gated-oidc-with-token-fallback"
+    packageInfo.publishing_policy?.startsWith("variable-gated-oidc-")
   ) {
-    // Inspect existing opt-in consumers without rewriting the workflow.
+    const gate = packageInfo.authentication_gate;
+    const consumers = packageInfo.authentication_consumers ?? [];
+    if (
+      options.migrate &&
+      !options.manual &&
+      packageInfo.registry === "crates-io" &&
+      packageInfo.exists_on_registry === true &&
+      gate?.value === "true" &&
+      !gate.ineffective &&
+      packageInfo.workflow &&
+      !options.workflow &&
+      !options.publisherEnvironment &&
+      consumers.some((c) => c.role === "upload") &&
+      consumers.every(
+        (c) =>
+          c.step_gate &&
+          c.workflow === packageInfo.workflow &&
+          c.environment === (packageInfo.environment ?? null) &&
+          !String(c.environment).includes("${{"),
+      )
+    ) {
+      const plan = flowPlan(inspection, packageInfo, {
+        ...options,
+        migrate: false,
+      });
+      if (plan.trusted_publisher) {
+        plan.mode = "attach";
+        plan.steps = [
+          {
+            id: "crates-sign-in",
+            kind: "api",
+            title: "Verify crates.io sign-in",
+            description: "Reuse the signed-in crates.io profile.",
+          },
+          {
+            id: "reconcile-oidc-variable",
+            kind: "api",
+            confirm: true,
+            title: `Verify publisher and enable ${gate.variable}`,
+            description:
+              "Read back the matching publisher before activating OIDC. Keep fallback secrets.",
+          },
+          {
+            id: "crates-sign-out",
+            kind: "api",
+            when: "crates-signed-in",
+            title: "Finish crates.io session",
+            description: "Respect the selected sign-out policy.",
+          },
+        ];
+        return plan;
+      }
+    }
     return basePlan(inspection, packageInfo, [
       {
         id: "enable-oidc-variable",

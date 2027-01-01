@@ -67,7 +67,23 @@ export async function verifyNavigation(page, url, response) {
     const href = await page.evaluate("location.href").catch(() => null);
     if (typeof href === "string" && URL.canParse(href)) {
       const actual = new URL(href);
+      const next =
+        requested.pathname === "/login"
+          ? requested.searchParams.getAll("next")
+          : [requested.pathname + requested.search];
+      const destination = actual.searchParams.getAll("next");
       if (
+        (requested.protocol === "https:" &&
+          requested.hostname === "www.npmjs.com" &&
+          actual.origin === requested.origin &&
+          !actual.username &&
+          !actual.password &&
+          !actual.hash &&
+          actual.pathname === "/escalate/webauthn" &&
+          next.length === 1 &&
+          /^\/[^/]/.test(next[0]) &&
+          destination.length === 1 &&
+          destination[0] === next[0]) ||
         actual.href === requested.href ||
         (actual.origin === requested.origin &&
           requested.pathname === "/login" &&
@@ -97,6 +113,11 @@ export function noPublishers(stdout) {
 }
 
 export async function beforeWriteRetry(session, step) {
+  if (step.id === "stage-publish") {
+    throw new Error(
+      "Check npm stage list before resuming. No second upload attempted.",
+    );
+  }
   if (step.id === "first-publish") {
     const item = session.plan.package;
     const version = session.values.version ?? item.version;

@@ -1,3 +1,4 @@
+import { githubServices } from "./github.mjs";
 // The crates.io first publish through the crates.io API (#26): the automated
 // browser holds the crates.io session, a short-lived token limited to one
 // crate is created from inside the page, handed only to the `cargo publish`
@@ -565,6 +566,28 @@ export async function runCratesApiStep(session, step) {
       });
       if (attached) {
         conditions.delete("trust-missing");
+      }
+      return;
+    }
+    case "reconcile-oidc-variable": {
+      const publisher = plan.trusted_publisher;
+      if (!(await attachWithSession(page, crate, publisher))) {
+        throw new Error("Publisher readback failed. OIDC variable unchanged.");
+      }
+      const github = options.github ?? githubServices(options);
+      const { variable, value } = plan.package.authentication_gate;
+      const result = await github
+        .variables({
+          repo: `${publisher.organization}/${publisher.repository}`,
+          environment: publisher.environment,
+        })
+        .ensure(variable, value);
+      if (
+        !result.verified ||
+        !result.effective?.length ||
+        result.effective.some((v) => v.value !== value)
+      ) {
+        throw new Error("Effective OIDC variable readback failed.");
       }
       return;
     }

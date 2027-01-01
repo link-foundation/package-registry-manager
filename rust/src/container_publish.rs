@@ -76,8 +76,12 @@ pub fn container_step(package: &Package, options: &ContainerOptions) -> Result<S
         "auto" => "web",
         other => other,
     };
-    let context = if options.context.is_empty() {
-        "."
+    let context = if options.context.is_empty() || options.context == "." {
+        package
+            .audit
+            .get("container_context")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or(".")
     } else {
         &options.context
     };

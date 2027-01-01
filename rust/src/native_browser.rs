@@ -43,6 +43,8 @@ pub struct NativeTab {
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct State {
+    webauthn: Option<String>,
+    serial: Option<u64>,
     #[serde(default)]
     challenge: bool,
     failure: String,
@@ -200,10 +202,18 @@ impl NativeTab {
                             }
                             return Some(state.failure);
                         }
+                        if prompt.lifecycle(
+                            &mut progress.requested_key,
+                            state.webauthn.as_deref(),
+                            state.serial,
+                            state.key,
+                        ) {
+                            return Some("security key inactive. Resume when ready".into());
+                        }
                         prompt
                             .observe(
                                 &mut progress.requested_key,
-                                state.dismissed,
+                                state.dismissed && state.webauthn.as_deref() != Some("active"),
                                 crate::approvals::browser::focus_native_prompt,
                             )
                             .await;

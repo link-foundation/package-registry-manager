@@ -45,6 +45,7 @@
     "command-stream": "^4.1.0",
     "playwright": "^1.66.1",
     "selenium-webdriver": "^4.55.0",
+    "smol-toml": "^1.9.1",
     "yaml": "^2.9.1"
   },
   "devDependencies": {

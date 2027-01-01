@@ -1,3 +1,4 @@
+import { bootstrapSteps } from "./npm-stage.mjs";
 import { RELEASE_RUN_FIELDS } from "./release-runs.mjs";
 import { credentialSteps } from "./credential-cycle.mjs";
 import { DEFAULT_TRUST_NPM, NPM_TFA_URL } from "./prerequisites.mjs";
@@ -513,7 +514,7 @@ export function npmFlow(packageInfo, context) {
     ),
     removeWorktreeStep(),
   );
-  return steps;
+  return bootstrapSteps(steps, packageInfo);
 }
 
 /**

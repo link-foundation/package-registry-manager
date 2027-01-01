@@ -192,7 +192,8 @@ export function readiness(item) {
   if (item.registry === "npm" && item.exists_on_registry === false) {
     return result(
       "missing",
-      "bootstrap the first npm publication, then configure the publisher",
+      item.release_blocker ??
+        "bootstrap the first npm publication, then configure the publisher",
     );
   }
   const check =

@@ -317,9 +317,14 @@ fn build_setup_plan(
         SetupStep::new(id, title, StepKind::Check, description).command(program, args)
     };
     if (options.migrate || options.add_publish_job)
-        && package.publishing_policy.as_deref() == Some("variable-gated-oidc-with-token-fallback")
+        && package
+            .publishing_policy
+            .as_deref()
+            .is_some_and(|p| p.starts_with("variable-gated-oidc-"))
     {
-        // Inspect existing opt-in consumers without rewriting the workflow.
+        if let Some(plan) = crate::activation::reconcile_plan(inspection, package, options) {
+            return plan;
+        }
         let gate = package
             .authentication_gate
             .as_ref()
@@ -413,7 +418,11 @@ fn build_setup_plan(
     plan
 }
 
-fn flow_plan(inspection: &Inspection, package: &Package, options: &PlanOptions) -> SetupPlan {
+pub(crate) fn flow_plan(
+    inspection: &Inspection,
+    package: &Package,
+    options: &PlanOptions,
+) -> SetupPlan {
     let repository = &inspection.repository;
     let owner_repo = repository
         .github_owner

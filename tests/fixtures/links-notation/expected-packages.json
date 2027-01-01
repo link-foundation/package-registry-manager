@@ -98,7 +98,7 @@
     "workflow_callees": [
       "release.yml -> publish-csharp.yml -> pushToNuget"
     ],
-    "publishing_policy": "oidc-only"
+    "publishing_policy": "variable-gated-oidc-or-token"
   },
   {
     "registry": "maven-central",
