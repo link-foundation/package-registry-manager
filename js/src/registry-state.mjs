@@ -810,7 +810,8 @@ export function pendingStage(items, item, actor, shasum) {
   const [row] = items;
   if (
     items.length !== 1 ||
-    row.packageName !== item.name ||
+    !item.version ||
+    row?.packageName !== item.name ||
     row.version !== item.version ||
     !actor ||
     row.actor !== actor ||
@@ -823,11 +824,21 @@ export function pendingStage(items, item, actor, shasum) {
     );
   }
   if (row.status === "validating") {
+    return "validating";
+  }
+  if (
+    ["rejected", "failed", "validation-failed", "validation_failed"].includes(
+      row.status,
+    )
+  ) {
     throw new Error(
-      "npm is validating this stage. Resume with the same inputs after validation. No upload repeated.",
+      "npm rejected stage validation. Inspect the authenticated stage list before continuing.",
     );
   }
-  if (!/^(?:staged|pending(?:[-_]review)?)$/i.test(row.status)) {
+  if (
+    typeof row.status !== "string" ||
+    !/^(?:staged|pending(?:[-_]review)?)$/i.test(row.status)
+  ) {
     throw new Error(
       "Conflicting npm stage status. Inspect the authenticated stage list.",
     );

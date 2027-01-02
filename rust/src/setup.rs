@@ -49,6 +49,7 @@ mod publisher_session;
 mod release_session;
 mod repository_session;
 pub use repository_session::PYPI_PUBLISHERS_SCRIPT;
+mod stage_receipt;
 mod token_inventory;
 pub use batch::{execute_plan, execute_plans, execute_plans_with, execute_plans_with_output};
 pub use npm_settings::{npm_publisher_session, verify_npm_publishers};
@@ -209,6 +210,11 @@ impl<'a> Session<'a> {
                 .contains(&step.id.as_str())
             {
                 self.recovery_steps.push(step.clone());
+                continue;
+            }
+            if step.when.as_deref() == Some("package-missing")
+                && self.values.contains_key("resume_stage")
+            {
                 continue;
             }
             match step.when.as_deref() {
@@ -394,7 +400,13 @@ impl<'a> Session<'a> {
             StepKind::Check if step.id == "verify-token-revoked" => {
                 self.verify_token_revoked().await
             }
-            StepKind::Check => self.check_registry().await,
+            StepKind::Check => {
+                self.check_registry().await?;
+                if self.plan.steps.iter().any(|s| s.id == "verify-stage") {
+                    self.resume_stage()?;
+                }
+                Ok(())
+            }
             StepKind::Command if step.id == "delete-token-secret" => {
                 self.delete_token_secrets(step).await
             }

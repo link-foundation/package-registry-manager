@@ -86,7 +86,20 @@ if (tool === "defaults")
 if (tool === "node" && args[0] === "--version")
   console.log(process.env.FAKE_NODE_VERSION || "v20.19.4");
 if (tool === "npm") {
-  if (args[0] === "--version") console.log("11.6.2");
+  if (args[0] === "--version") console.log(process.env.FAKE_STAGE ? "12.2.3" : "11.6.2");
+  if (process.env.FAKE_STAGE && args[0] === "stage") {
+    if (args[1] === "publish") {
+      set("staged", true);
+      process.exit(1); // Simulate a lost response after npm accepted the upload.
+    }
+    if (command !== "stage list pipeline-app --json") process.exit(1);
+    console.log(JSON.stringify(flag("staged") ? [{
+      packageName: "pipeline-app", version: "0.1.0", actor: "maintainer",
+      actorType: "user", shasum: "a".repeat(40),
+      status: flag("polled") ? "staged" : "validating",
+    }] : []));
+    if (flag("staged")) set("polled", true);
+  }
   if (args[0] === "whoami") {
     if(flag("session")) console.log("maintainer");
     process.exit(flag("session") ? 0 : 1);
@@ -135,6 +148,7 @@ if (tool === "npm") {
     fs.writeFileSync(sidecar(tarball), JSON.stringify(manifest));
     const packed = {
       name: manifest.name,
+      ...(process.env.FAKE_STAGE ? {shasum: "a".repeat(40)} : {}),
       filename: "pipeline-app-0.1.0.tgz",
       version: "0.1.0",
       size: 120,
@@ -253,6 +267,7 @@ if (tool === "npx" && args.includes("trust")) {
   else console.log("No trust configurations found for package (pipeline-app)");
 }
 if (tool === "git") {
+  if (process.env.FAKE_STAGE && command === "rev-parse HEAD") console.log("b".repeat(40));
   // Dedicated browser smoke profiles live outside the fixture repository.
   if (command === "rev-parse --show-toplevel") process.exit(128);
   if (process.env.FAKE_TRANSFER_METADATA) {

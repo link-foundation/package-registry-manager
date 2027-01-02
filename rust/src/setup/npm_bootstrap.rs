@@ -62,42 +62,46 @@ impl Session<'_> {
                     .is_some_and(|n| n >= 12),
             "Staging requires npm 12, a matching npm actor and verified 2FA."
         );
-        let rows: Vec<serde_json::Value> = serde_json::from_str(
-            &self
-                .stage_read(&["stage", "list", &item.name, "--json"])
-                .await?,
-        )?;
-        if let [row] = rows.as_slice() {
-            ensure!(
-                row["packageName"] == item.name
-                    && item.version.is_some()
-                    && row["version"].as_str() == item.version.as_deref()
-                    && row["actor"] == actor
-                    && row.get("actorType").is_none_or(|kind| kind == "user")
-                    && self
-                        .values
-                        .get("pack_shasum")
-                        .is_some_and(|sum| row["shasum"] == sum.as_str()),
-                "Conflicting npm stage. Inspect the authenticated stage list."
-            );
-            ensure!(row["status"]!="validating", "npm is validating this stage. Resume with the same inputs after validation. No upload repeated.");
-            ensure!(
-                matches!(
-                    row["status"].as_str(),
-                    Some("staged" | "pending" | "pending-review" | "pending_review")
-                ),
-                "Conflicting npm stage. Inspect the authenticated stage list."
-            );
+        let mut delays = [1, 2, 4, 8, 16, 30, 30, 30].into_iter();
+        let mut can_submit =
+            step.id == "stage-publish" && !self.values.contains_key("resume_stage");
+        loop {
+            let rows: Vec<serde_json::Value> = serde_json::from_str(
+                &self
+                    .stage_read(&["stage", "list", &item.name, "--json"])
+                    .await?,
+            )?;
+            if rows.is_empty() && can_submit && !self.values.contains_key("stage_placeholder") {
+                break;
+            }
+            let [row] = rows.as_slice() else {
+                anyhow::bail!("Pending stage unverified. Inspect npm stage list before resuming.");
+            };
+            let waiting = validating(
+                row,
+                &item.name,
+                item.version.as_deref().context("Missing stage version")?,
+                &actor,
+                self.values
+                    .get("pack_shasum")
+                    .context("Missing pack checksum")?,
+            )?;
+            if can_submit {
+                // Adopt a matching stage created before receipts were supported.
+                self.stage_pin()?;
+                self.remember_stage()?;
+            }
+            can_submit = false;
+            if waiting {
+                let delay = delays.next().context("npm is still validating. Repeat setup with the same inputs to resume verification.")?;
+                println!("npm is validating the stage. Checking again in {delay}s.");
+                tokio::time::sleep(std::time::Duration::from_secs(delay)).await;
+                continue;
+            }
             self.values.insert("pending_stage".into(), "true".into());
             println!("Pending review only. Do not approve a failing build. Validate any new trusted publisher within two days by a successful trusted publish or recreate it.");
             return Ok(());
         }
-        ensure!(
-            rows.is_empty()
-                && step.id == "stage-publish"
-                && !self.values.contains_key("stage_placeholder"),
-            "Pending stage unverified. Inspect npm stage list before resuming."
-        );
         self.stage_pin()?;
         let file = self.values.get("tarball").context("missing tarball")?;
         ensure!(
@@ -105,10 +109,59 @@ impl Session<'_> {
                 == Some(&super::pack_session::digest(std::path::Path::new(file))?),
             "Packed artifact SHA-512 changed before staging"
         );
+        self.remember_stage()?;
         ensure!(
             self.run_process(step, true).await?.code == 0,
             "Stage submission uncertain. Resume by checking the authenticated stage list."
         );
         Ok(())
+    }
+}
+
+fn validating(
+    row: &serde_json::Value,
+    name: &str,
+    version: &str,
+    actor: &str,
+    sum: &str,
+) -> Result<bool> {
+    ensure!(
+        row["packageName"] == name
+            && row["version"] == version
+            && row["actor"] == actor
+            && row.get("actorType").is_none_or(|kind| kind == "user")
+            && row["shasum"] == sum,
+        "Conflicting npm stage. Inspect the authenticated stage list."
+    );
+    match row["status"].as_str() {
+        Some("validating") => Ok(true),
+        Some("staged" | "pending" | "pending-review" | "pending_review") => Ok(false),
+        Some("rejected" | "failed" | "validation-failed" | "validation_failed") => anyhow::bail!("npm rejected stage validation. Inspect the authenticated stage list before continuing."),
+        _ => anyhow::bail!("Conflicting npm stage status. Inspect the authenticated stage list."),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validating;
+    use serde_json::json;
+
+    #[test]
+    fn stage_validation_rechecks_identity_before_status() {
+        let mut row = json!({"packageName":"pkg","version":"1","actor":"user","shasum":"sum","status":"validating"});
+        let check = |row: &serde_json::Value| validating(row, "pkg", "1", "user", "sum");
+        assert!(check(&row).unwrap());
+        row["status"] = json!("staged");
+        assert!(!check(&row).unwrap());
+        row["status"] = json!("rejected");
+        assert!(check(&row).unwrap_err().to_string().contains("rejected"));
+        for field in ["packageName", "version", "actor", "actorType", "shasum"] {
+            let mut changed = row.clone();
+            changed[field] = json!("wrong");
+            assert!(check(&changed)
+                .unwrap_err()
+                .to_string()
+                .contains("Conflicting"));
+        }
     }
 }

@@ -220,6 +220,64 @@ pub fn published_registry() -> MockRegistry {
 
 mod transfer;
 
+#[test]
+fn resumes_interrupted_stage_and_waits_for_validation_before_trust() {
+    let temporary = TempDir::new().unwrap();
+    let Some((repository, state)) = prepare(&temporary) else {
+        return;
+    };
+    let staged = state.join("staged");
+    let registry = MockRegistry::start(move |path| {
+        (path == "/npm/pipeline-app/latest" && staged.exists())
+            .then(|| r#"{"name":"pipeline-app","version":"0.0.0-stage"}"#.into())
+    });
+    let sha = "b".repeat(40);
+    let run = || {
+        setup_command(
+            &repository,
+            &state,
+            &registry,
+            &["--no-browser"],
+            &[
+                ("FAKE_STAGE", "1"),
+                ("PRM_NPM_STAGE", "pipeline-app"),
+                ("PRM_NPM_ACTOR", "maintainer"),
+                ("PRM_REVIEWED_NPM_BUILD", &sha),
+            ],
+        )
+    };
+    let first = run();
+    assert!(!first.status.success());
+    assert!(state.join("staged").exists(), "{first:?}");
+    assert!(!state.join("trusted").exists());
+    fs::remove_file(state.join("log.jsonl")).unwrap();
+
+    let resumed = run();
+    assert!(resumed.status.success(), "{resumed:?}");
+    let commands = step_commands(&read_log(&state));
+    let list = "npm stage list pipeline-app --json";
+    assert!(
+        commands.windows(2).any(|pair| pair == [list, list]),
+        "{commands:?}"
+    );
+    assert!(state.join("trusted").exists());
+    for prefix in [
+        "git fetch",
+        "git worktree",
+        "npm ci",
+        "npm pack",
+        "npm install",
+        "npm publish",
+        "npm stage publish",
+        "npm stage approve",
+    ] {
+        assert!(
+            !commands.iter().any(|cmd| cmd.starts_with(prefix)),
+            "{commands:?}"
+        );
+    }
+}
+
 /// A registry where `pipeline-app` appears once the tool polls for the
 /// published version.
 fn bootstrap_registry(state: &Path) -> MockRegistry {
