@@ -149,7 +149,7 @@ mod tests {
     #[test]
     fn stage_validation_rechecks_identity_before_status() {
         let mut row = json!({"packageName":"pkg","version":"1","actor":"user","shasum":"sum","status":"validating"});
-        let check = |row| validating(row, "pkg", "1", "user", "sum");
+        let check = |row: &serde_json::Value| validating(row, "pkg", "1", "user", "sum");
         assert!(check(&row).unwrap());
         row["status"] = json!("staged");
         assert!(!check(&row).unwrap());
