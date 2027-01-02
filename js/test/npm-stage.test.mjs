@@ -9,6 +9,8 @@ import path from "node:path";
 import { validatePlan } from "../src/setup-batch.mjs";
 import { buildPlans } from "../src/plan.mjs";
 import { pendingStage } from "../src/registry-state.mjs";
+import { artifactDigest } from "../src/npm-artifact.mjs";
+import { SetupSession } from "../src/setup.mjs";
 import { stageRequest } from "../src/npm-stage.mjs";
 import { checkRelease } from "../src/npm-release-checks.mjs";
 
@@ -111,11 +113,54 @@ test("staging a direct workflow resumes the exact authenticated review without d
   };
   await stageRequest(session, publish);
   await stageRequest(session, { id: "verify-stage" });
-  assert.throws(
-    () =>
-      pendingStage([{ ...row, status: "validating" }], item, actor, row.shasum),
-    /validating/,
+  const validating = { ...row, status: "validating" };
+  const commands = [];
+  const delays = [];
+  let rows = [validating];
+  const capture = session.capture;
+  session.capture = async (step) => {
+    commands.push(step.command.args);
+    if (step.command.args[0] === "stage") {
+      return { code: 0, stdout: JSON.stringify(rows) };
+    }
+    return capture(step);
+  };
+  const verify = { id: "verify-stage" };
+  await stageRequest(session, verify, async (delay) => {
+    delays.push(delay);
+    if (delays.length === 2) {
+      rows = [row];
+    }
+  });
+  assert.deepEqual(delays, [1000, 2000]);
+  assert.deepEqual(commands, [
+    ["whoami"],
+    ["--version"],
+    ...Array(3).fill(["stage", "list", item.name, "--json"]),
+  ]);
+  for (const [next, error] of [
+    [[], /unverified/],
+    [[{ ...row, status: "rejected" }], /rejected/],
+    [[{ ...row, actor: "wrong" }], /Conflicting/],
+    [[{ ...row, shasum: "b".repeat(40) }], /Conflicting/],
+    [[{ ...row, version: "2" }], /Conflicting/],
+    [[row, row], /Conflicting/],
+  ]) {
+    rows = [validating];
+    await assert.rejects(
+      stageRequest(session, publish, async () => {
+        rows = next;
+      }),
+      error,
+    );
+  }
+  rows = [validating];
+  const waits = [];
+  await assert.rejects(
+    stageRequest(session, verify, async (delay) => waits.push(delay)),
+    /still validating/,
   );
+  assert.deepEqual(waits, [1000, 2000, 4000, 8000, 16000, 30000, 30000, 30000]);
   for (const conflict of [
     { actorType: "trusted automation" },
     { actor: "wrong" },
@@ -128,6 +173,81 @@ test("staging a direct workflow resumes the exact authenticated review without d
       /Conflicting/,
     );
   }
+});
+
+test("an interrupted submission resumes at authenticated verification before trust", async (t) => {
+  const previous = { ...process.env };
+  const stateDirectory = await mkdtemp(path.join(tmpdir(), "prm-receipt-"));
+  t.after(async () => {
+    process.env = previous;
+    await rm(stateDirectory, { recursive: true, force: true });
+  });
+  process.env.PRM_NPM_STAGE = item.name;
+  process.env.PRM_NPM_ACTOR = actor;
+  process.env.PRM_REVIEWED_NPM_BUILD = (
+    await run("git", ["rev-parse", "HEAD"])
+  ).stdout.trim();
+  const [plan] = buildPlans({ repository, packages: [{ ...item }] }, ["npm"]);
+  const tarball = path.join(stateDirectory, "archive");
+  await writeFile(tarball, "fixture");
+  let rows = [];
+  const capture = async ({ command }) => ({
+    code: 0,
+    stdout: { whoami: actor, "--version": "12", stage: JSON.stringify(rows) }[
+      command.args[0]
+    ],
+  });
+  const first = new SetupSession(plan, { stateDirectory });
+  Object.assign(first, {
+    values: { worktree: process.cwd(), tarball },
+    capture,
+    stageTwoFactor: true,
+    packShasum: row.shasum,
+    packDigest: await artifactDigest(tarball),
+    runProcess: async () => {
+      throw new Error("interrupted");
+    },
+  });
+  await assert.rejects(
+    stageRequest(first, { id: "stage-publish" }),
+    /interrupted/,
+  );
+  await rm(tarball);
+  const resume = () => {
+    const session = new SetupSession(plan, { stateDirectory });
+    session.log = () => {};
+    session.capture = capture;
+    session.checkRegistry = async () => {
+      session.stagePlaceholder = true;
+    };
+    const steps = [];
+    session.runStep = async (step) => {
+      steps.push(step.id);
+      if (step.id === "check-2fa") {
+        session.stageTwoFactor = true;
+      }
+      if (["check-registry", "verify-stage"].includes(step.id)) {
+        await SetupSession.prototype.runStep.call(session, step);
+      }
+    };
+    return { session, steps };
+  };
+  const missing = resume();
+  await assert.rejects(missing.session.run(), /unverified/);
+  assert.ok(!missing.steps.includes("check-trust"));
+  rows = [row];
+  const { session, steps } = resume();
+  await session.run();
+  assert.equal(session.pendingStage, true);
+  assert.ok(steps.indexOf("verify-stage") < steps.indexOf("check-trust"));
+  assert.ok(steps.includes("verify-trusted-publisher"));
+  for (const step of plan.steps.filter((s) => s.when === "package-missing")) {
+    assert.ok(!steps.includes(step.id), step.id);
+  }
+  process.env.PRM_REVIEWED_NPM_BUILD = "b".repeat(40);
+  const changed = resume();
+  await changed.session.runStep({ kind: "check", id: "check-registry" });
+  assert.equal(changed.session.packShasum, undefined);
 });
 
 test(

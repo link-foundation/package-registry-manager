@@ -1,3 +1,4 @@
+import { resumeStage } from "./npm-stage-receipt.mjs";
 import { stageRequest, stagePin, guardRelease } from "./npm-stage.mjs";
 import { noPublishers } from "./npm-delivery.mjs";
 import { existsSync } from "node:fs";
@@ -104,6 +105,9 @@ export class SetupSession extends SetupChecks {
 
   async run() {
     for (const step of this.plan.steps) {
+      if (this.resumeStage && step.when === "package-missing") {
+        continue;
+      }
       if (CLEANUP_CONDITIONS.has(step.when)) {
         // cleanup() runs these, even after a failed step.
       } else if (
@@ -336,7 +340,11 @@ export class SetupSession extends SetupChecks {
           });
         }
         if (step.id === "check-registry") {
-          return this.checkRegistry();
+          await this.checkRegistry();
+          if (this.plan.steps.some((s) => s.id === "verify-stage")) {
+            await resumeStage(this);
+          }
+          return;
         }
         if (step.id === "verify-token-revoked") {
           return verifyTokenRevoked((message) => this.prompt(message), {

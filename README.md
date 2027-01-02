@@ -462,8 +462,20 @@ package-registry-manager setup --registry npm --package my-package --execute
 
 This creates a **public 0.0.0-stage placeholder**. The candidate stays
 unpublished. PRM checks 2FA and the authenticated stage list against the
-name, version, actor and archive checksum. Repeat with the same inputs to
-resume a matching review. PRM never approves it or retries failed CI.
+name, version, actor and archive checksum. While npm reports `validating`,
+PRM repeats only the authenticated stage list, waiting 1, 2, 4, 8, 16,
+then three times 30 seconds. A matching ready stage continues to publisher
+setup automatically. A rejection, missing row or mismatch stops setup.
+
+Before submission PRM saves the expected checksum under `npm-stages` in
+its per-user state directory. After interruption or timeout repeat the same
+command in the same checkout with the original reviewed SHA, actor, package,
+version and workflow. PRM checks the login, 2FA and live stage again without
+fetching, rebuilding or uploading. A receipt also prevents a second upload
+if the first submission's outcome is uncertain. If npm confirms no upload
+was accepted, use `--verbose` to identify the matching receipt and remove
+only that file before trying a fresh submission. PRM never approves a
+stage or retries failed CI.
 Do not approve a failing build. Verify the selected workflow's publisher
 registration and complete a successful trusted publish within two days
 or recreate the registration.

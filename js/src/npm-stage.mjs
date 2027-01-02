@@ -1,3 +1,5 @@
+import { setTimeout as sleep } from "node:timers/promises";
+import { rememberStage } from "./npm-stage-receipt.mjs";
 import { pendingStage } from "./registry-state.mjs";
 import { execFileSync } from "node:child_process";
 import { checkRelease } from "./npm-release-checks.mjs";
@@ -88,7 +90,7 @@ export function stagePin(session) {
     );
   }
 }
-export async function stageRequest(session, step) {
+export async function stageRequest(session, step, wait = sleep) {
   const item = session.plan.package,
     actor = process.env.PRM_NPM_ACTOR;
   const read = async (args) => {
@@ -112,13 +114,37 @@ export async function stageRequest(session, step) {
       "Staging requires npm 12, a matching npm actor and verified 2FA.",
     );
   }
-  const pending = pendingStage(
-    JSON.parse(await read(["stage", "list", item.name, "--json"])),
-    item,
-    actor,
-    session.packShasum,
-  );
-  if (step.id === "verify-stage") {
+  const delays = [1000, 2000, 4000, 8000, 16000, 30000, 30000, 30000];
+  let pending;
+  let canSubmit = step.id === "stage-publish" && !session.resumeStage;
+  for (let attempt = 0; ; attempt++) {
+    pending = pendingStage(
+      JSON.parse(await read(["stage", "list", item.name, "--json"])),
+      item,
+      actor,
+      session.packShasum,
+    );
+    if (pending && canSubmit && session.values?.worktree) {
+      // Adopt a matching stage created before receipts were supported.
+      stagePin(session);
+      await rememberStage(session);
+    }
+    if (pending !== "validating") {
+      break;
+    }
+    canSubmit = false;
+    if (attempt === delays.length) {
+      throw new Error(
+        "npm is still validating. Repeat setup with the same inputs to resume verification.",
+      );
+    }
+    const delay = delays[attempt];
+    session.log(
+      `npm is validating the stage. Checking again in ${delay / 1000}s.`,
+    );
+    await wait(delay);
+  }
+  if (!canSubmit) {
     if (!pending) {
       throw new Error(
         "Pending stage unverified. Inspect npm stage list before resuming.",
@@ -144,6 +170,7 @@ export async function stageRequest(session, step) {
     throw new Error("Missing pack integrity");
   }
   await artifactDigest(session.values.tarball, session.packDigest);
+  await rememberStage(session);
   const result = await session.runProcess(step, true);
   if (result.code !== 0) {
     throw new Error(
