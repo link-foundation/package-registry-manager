@@ -233,6 +233,17 @@ test("failed visibility does not negate exchange and publish, warning does not p
   assert.equal(waiting.release_evidence.npm.publicly_installable, null);
   assert.match(waiting.action, /backoff/);
 });
+test("public metadata keeps a scoped package in one path segment", async () => {
+  const urls = [];
+  await npmArtifact("@org/demo", pkg.version, {
+    fetch: async (url) => {
+      urls.push(url);
+      return new globalThis.Response(null, { status: 403 });
+    },
+  });
+  assert.deepEqual(urls, ["https://registry.npmjs.org/@org%2Fdemo/1.2.3"]);
+});
+
 test("wrong bytes and untrusted origins cannot confirm a consumer install", async () => {
   for (const tarball of [dist.tarball, "https://example.org/other"]) {
     const result = await npmArtifact(

@@ -158,7 +158,7 @@ export async function npmArtifact(
       document ??
       (await (
         await read(
-          `${origin}/${name.replace("/", "%2F")}/${version}`,
+          `${origin}/${name.replaceAll("/", "%2F")}/${version}`,
           options,
           state,
         )
