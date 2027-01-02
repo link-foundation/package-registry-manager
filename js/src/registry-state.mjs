@@ -151,6 +151,7 @@ export async function probeRegistryState(inspection, options = {}) {
       "registry_owners",
       "registry_account",
       "publisher_receipt",
+      "publisher_validation",
       "registry_repository",
       "publisher_settings_reason",
       "configured_publishers",
@@ -623,15 +624,6 @@ export async function probePackage(packageInfo, options = {}) {
         ...audit,
         exists: true,
         trusted: Boolean(document._npmUser?.trustedPublisher),
-        ...(options.requireIntegrity
-          ? {
-              integrity_valid:
-                document.name === packageInfo.name &&
-                /^sha512-[A-Za-z0-9+/]{86}==$/.test(
-                  document.dist?.integrity ?? "",
-                ),
-            }
-          : {}),
         version: document.version,
         ...(sources.length ? { provenance_repositories: sources } : {}),
       };

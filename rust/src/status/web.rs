@@ -67,6 +67,7 @@ fn nuget(item: &mut Package, slug: &str, snapshot: &Value, ids: &Value) -> Optio
     let entries = relevant
         .iter()
         .map(|p| PublisherIdentity {
+            validation: std::collections::BTreeMap::new(),
             repository: slug.into(),
             id: None,
             workflow: p["workflow"].as_str().map(str::to_owned),

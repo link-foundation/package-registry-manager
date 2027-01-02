@@ -29,6 +29,8 @@ pub async fn run(mut input: Value, online: bool) -> Result<Value> {
         "conan-remote.mjs",
         "conan-runtime.mjs",
         "branch-health.mjs",
+        "npm-consumer.mjs",
+        "npm-recovery.mjs",
         "central-recovery.mjs",
         "github-pages.mjs",
         "nuget-proof.mjs",

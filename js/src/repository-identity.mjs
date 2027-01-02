@@ -340,11 +340,11 @@ export function publisherIdentities(document) {
       const values = {};
       for (const line of document.replaceAll(ANSI, "").split(/\r?\n/)) {
         const field =
-          /^\s*(id|type|repository|file|environment|permissions):\s*(\S.*)$/.exec(
+          /^\s*(id|type|repository|file|environment|permissions|[Ss]tatus|validated|validatedAt|expiresAt|expired):\s*(\S.*)$/.exec(
             line,
           );
         if (field) {
-          values[field[1]] =
+          values[field[1] === "Status" ? "status" : field[1]] =
             field[1] === "permissions"
               ? field[2]
                   .split(",")
@@ -388,6 +388,7 @@ export function publisherIdentities(document) {
   }
   return [
     {
+      ...validationFields(document),
       ...(Array.isArray(document.permissions)
         ? {
             permissions: document.permissions.filter(
@@ -406,6 +407,48 @@ export function publisherIdentities(document) {
       environment: document.claims?.environment ?? document.environment ?? null,
     },
   ];
+}
+
+function validationFields(doc) {
+  const fields = {};
+  for (const key of [
+    "status",
+    "validated",
+    "expired",
+    "validatedAt",
+    "expiresAt",
+  ]) {
+    const value = doc[key] ?? doc[key.replace("At", "_at")];
+    if (
+      typeof value === "boolean" ||
+      (typeof value === "string" && /^[a-zA-Z0-9 .:+_-]{1,64}$/.test(value))
+    ) {
+      fields[key] = value;
+    }
+  }
+  return fields;
+}
+
+export function npmValidation(entry) {
+  const status = entry.status?.toString().toLowerCase();
+  if (
+    status === "expired" ||
+    String(entry.expired) === "true" ||
+    Date.parse(entry.expiresAt) <= Date.now()
+  ) {
+    return "expired";
+  }
+  if (status === "pending" || String(entry.validated) === "false") {
+    return "pending";
+  }
+  if (
+    ["active", "validated"].includes(status) ||
+    String(entry.validated) === "true" ||
+    Date.parse(entry.validatedAt) <= Date.now()
+  ) {
+    return "validated";
+  }
+  return "unknown";
 }
 
 export function publisherMatches(publisher, expected, item) {
@@ -507,6 +550,9 @@ export function verifyPublisherSettings(item, repository) {
     }
   }
   if (item.registry === "npm") {
+    const granted = matches.filter((p) => npmGrant(p, item));
+    item.publisher_validation =
+      granted.length === 1 ? npmValidation(granted[0]) : "unknown";
     const warnings = matches
       .map((p) => npmGrantWarning(p, item))
       .filter(Boolean);

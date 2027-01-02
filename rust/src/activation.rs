@@ -264,6 +264,17 @@ pub fn annotate(item: &Package, row: &mut Value, release: &Value) {
             row["readiness"]["action"] = json!(guidance(item, None, None));
         }
     }
+    if item.registry == Registry::Npm {
+        if row["publisher_validation"] == "expired" && row["publisher_receipt"].is_null() {
+            row["readiness"]["state"] = json!("expired");
+            row["readiness"]["action"]=json!("Confirm expiry in npm settings. Only with authorization, recreate the exact publisher and verify the original tag within two days.");
+        } else if row["readiness"]["state"] == "verified"
+            && row["publisher_validation"] != "validated"
+        {
+            row["readiness"]["state"] = json!("identity-only");
+            row["readiness"]["action"]=json!("Settings match. Verify the npm exchange and validation status. New publishers need a trusted publish within two days.");
+        }
+    }
     if item.registry != Registry::Npm || row["readiness"]["state"] != "inaccessible" {
         return;
     }

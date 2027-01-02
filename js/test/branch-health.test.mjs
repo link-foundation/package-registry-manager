@@ -175,6 +175,8 @@ test("cached upload and independent audit do not change publication or live poli
 test("the Rust package ships the tested provider engine", async () => {
   for (const module of [
     "branch-health",
+    "npm-consumer",
+    "npm-recovery",
     "nuget-proof",
     "provider-driver",
     "provider-setup",

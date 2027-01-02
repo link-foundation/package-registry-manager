@@ -219,6 +219,19 @@ console.log(JSON.stringify(await distributionEvidence(...input)));
     }
 }
 
+pub(super) fn render_evidence(row: &Value) -> anyhow::Result<()> {
+    for (label, value) in [
+        ("npm validation", &row["publisher_validation"]),
+        ("npm evidence", &row["release_evidence"]["npm"]),
+        ("NuGet artifact", &row["release_evidence"]["artifact"]),
+    ] {
+        if !value.is_null() {
+            super::write_stdout(&format!("  {label} {value}\n"))?;
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

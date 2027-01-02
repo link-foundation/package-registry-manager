@@ -1,3 +1,4 @@
+import { npmRecovery } from "./npm-recovery.mjs";
 import { centralRecovery } from "./central-recovery.mjs";
 import { cachedRead, releaseChain, uploadMethods } from "./nuget-proof.mjs";
 
@@ -407,6 +408,26 @@ export async function branchEvidence(input, github, verifyPublic) {
     return report;
   }
   const reader = branchReader(github, slug);
+  if (verify) {
+    for (const pkg of report.packages ?? []) {
+      if (pkg.registry !== "npm" || pkg.state === "excluded") {
+        continue;
+      }
+      const record = (report.releases ?? [report.release]).find(
+        (r) => r?.workflow === pkg.workflow && r.run?.id,
+      );
+      if (record) {
+        await npmRecovery(input, reader, pkg, record);
+      }
+    }
+    if (report.readiness) {
+      const count = report.packages.filter(
+        (p) => p.readiness?.state === "verified",
+      ).length;
+      report.readiness.verified = count;
+      report.readiness.ok &&= count > 0 && count === report.readiness.total;
+    }
+  }
   const branch = (await reader.read(`/repos/${slug}`)).default_branch;
   const tip = (
     await reader.read(`/repos/${slug}/commits/${encodeURIComponent(branch)}`)

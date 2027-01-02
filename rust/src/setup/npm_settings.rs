@@ -28,6 +28,7 @@ pub(super) fn has_publisher(
     let mut found = false;
     for entry in entries {
         if crate::repository_identity::publisher_matches(entry, target) {
+            ensure_current(entry)?;
             found = true;
             if crate::repository_identity::grants_match(entry, &plan.package) == Some(true) {
                 return Ok(true);
@@ -36,6 +37,11 @@ pub(super) fn has_publisher(
     }
     anyhow::ensure!(!found,"Stored npm permissions differ or could not be verified. Review npm trust list before replacing this publisher.");
     Ok(false)
+}
+
+fn ensure_current(entry: &PublisherIdentity) -> anyhow::Result<()> {
+    anyhow::ensure!(crate::repository_identity::npm_validation(entry)!="expired","Matching npm publisher expired. Only with authorization, recreate the exact publisher and verify the original tag within two days.");
+    Ok(())
 }
 
 pub(super) fn remember(plan: &SetupPlan, output: &str, created: bool) -> anyhow::Result<bool> {
@@ -64,6 +70,7 @@ pub(super) fn remember(plan: &SetupPlan, output: &str, created: bool) -> anyhow:
     else {
         anyhow::bail!("Stored npm repository, workflow or environment differs from the requested publisher. Review npm trust list.");
     };
+    ensure_current(entry)?;
     if let Some(warning) = crate::repository_identity::grant_warning(entry, &plan.package) {
         eprintln!("{warning}");
     }

@@ -109,6 +109,16 @@ async function verifyPublic(pkg, version) {
 }
 
 export async function providerOperation(input, github) {
+  if (input.operation === "npm-artifact") {
+    const { npmArtifact } = await import("./npm-consumer.mjs");
+    return npmArtifact(
+      input.name,
+      input.version,
+      {},
+      undefined,
+      input.registry,
+    );
+  }
   if (["describe", "setup"].includes(input.operation)) {
     const { describe, providerSetup } = await import("./provider-setup.mjs");
     const load = (name) =>

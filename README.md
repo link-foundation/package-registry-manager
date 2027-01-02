@@ -261,6 +261,29 @@ provenance or a recent receipt alone cannot establish readiness. Use
 `--verify-publishers` to read signed-in PyPI and NuGet settings as well.
 For containers, `--container-tag TAG` selects the tag to check.
 
+For npm, `publisher_settings_verified` covers identity and grants.
+`publisher_validation` reports the provider's validation or expiry evidence.
+An `identity-only` result leaves the exchange unverified. A 404 alone never
+authorizes replacement. If npm explicitly confirms expiry, only an authorized
+maintainer should revoke the exact ID, restore the same workflow, environment
+and grants, and verify a new ID. Complete a trusted publication within the
+[two-day validation window](https://docs.npmjs.com/trusted-publishers/).
+
+Use `status --registry npm --package NAME --workflow js.yml --run ID --verify-publishers --verify-release`
+to investigate an existing release tag. In both CLIs this status command
+reads job logs and workflow history without dispatching or retrying jobs.
+`release_evidence.npm` separates exchange and publish acceptance from
+registry visibility. For public npm packages it streams the exact archive
+(up to 128 MiB), verifies SHA-512 and attempts a clean install with lifecycle
+scripts disabled. It reports executable links without running package code.
+An npm bin warning alone cannot establish a missing command. The verifier
+retries transient reads up to three times with exponential backoff and
+respects Retry-After and remaining cache lifetime. A wait over five minutes
+is reported instead of retrying early. Recheck visibility before another write.
+The JavaScript `probePackage` option `requireIntegrity` checks archive bytes
+without installing. `integrity_valid` describes metadata and
+`tarball_verified` describes the downloaded bytes.
+
 For gated workflows, inspect `authentication_gate` for the selected method and
 `authentication_consumers` for each job's environment and role. A release-only
 variable can leave unscoped checks on token fallback. Match the publisher's
