@@ -104,6 +104,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 
 
+
+## [0.33.12] - 2027-01-02
+
+### Fixed
+- Both CLIs wait for npm stage validation and resume publisher setup after interruption without rebuilding or uploading the reviewed package again.
+
 ## [0.33.11] - 2027-01-01
 
 ### Fixed
