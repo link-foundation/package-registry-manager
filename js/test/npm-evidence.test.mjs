@@ -3,6 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import {
+  identityCommand,
   publisherIdentities,
   verifyPublisherSettings,
 } from "../src/repository-identity.mjs";
@@ -252,7 +253,7 @@ test("wrong bytes and untrusted origins cannot confirm a consumer install", asyn
 import { createServer } from "node:http";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { rm } from "node:fs/promises";
+import { rm, symlink } from "node:fs/promises";
 import { writeTtyShim, nodeOptionsWithShim } from "../src/auth-urls.mjs";
 
 test(
@@ -319,5 +320,25 @@ test(
     assert.equal(reads, 1);
     assert.doesNotMatch(stdout, /redact-me/);
     assert.equal(settings(stdout).publisher_validation, "expired");
+    if (process.platform !== "win32") {
+      await symlink(npm, `${directory}/npm`);
+      const passive = await identityCommand(
+        "npm",
+        [
+          "trust",
+          "list",
+          "demo",
+          "--browser=false",
+          "--registry",
+          `http://127.0.0.1:${server.address().port}/`,
+        ],
+        {
+          repository: directory,
+          env: { PATH: `${directory}:${process.env.PATH}`, HOME: directory },
+        },
+      );
+      assert.equal(reads, 2);
+      assert.equal(settings(passive).publisher_validation, "expired");
+    }
   },
 );

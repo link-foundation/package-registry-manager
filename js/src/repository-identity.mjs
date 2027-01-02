@@ -1,8 +1,8 @@
-import { readFile } from "node:fs/promises";
+import { readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { ANSI } from "./auth-urls.mjs";
+import { ANSI, writeTtyShim, nodeOptionsWithShim } from "./auth-urls.mjs";
 
 const execute = promisify(execFile);
 const SLUG = /^[a-z\d_.-]+\/[a-z\d_.-]+$/i;
@@ -244,15 +244,25 @@ export async function identityCommand(program, args, options = {}) {
     }
     return value;
   }
+  let preload;
   try {
     if (options.runIdentity) {
       return await options.runIdentity(program, args, options);
+    }
+    const env = options.env ?? process.env;
+    if (program === "npm" && args[0] === "trust" && args[1] === "list") {
+      preload = await writeTtyShim(false).catch(() => undefined);
     }
     const { stdout } = await execute(program, args, {
       cwd: options.repository,
       timeout: 10_000,
       maxBuffer: 2 * 1024 * 1024,
-      env: options.env ?? process.env,
+      env: preload
+        ? {
+            ...env,
+            NODE_OPTIONS: nodeOptionsWithShim(env.NODE_OPTIONS, preload.shim),
+          }
+        : env,
     });
     return stdout;
   } catch (error) {
@@ -269,6 +279,12 @@ export async function identityCommand(program, args, options = {}) {
       console.error(`${program} repository identity lookup unavailable`);
     }
     return undefined;
+  } finally {
+    if (preload) {
+      await rm(preload.directory, { recursive: true, force: true }).catch(
+        () => {},
+      );
+    }
   }
 }
 

@@ -20,7 +20,9 @@ export const TTY_SHIM = `for (const stream of [process.stdin, process.stdout]) {
     Object.defineProperty(stream, "isTTY", { value: true, configurable: true });
   }
 }
-// npm 12 formats away validation fields. Keep only safe scalar evidence
+`;
+
+const TRUST_SHIM = `// npm 12 formats away validation fields. Keep only safe scalar evidence
 // from the same response, without buffering the interactive approval link.
 if (process.argv[2] === "trust" && process.argv[3] === "list") {
   try {
@@ -117,10 +119,12 @@ export function nodeOptionsWithShim(existing, shimPath) {
 }
 
 /** Writes the TTY shim to a private temporary directory. */
-export async function writeTtyShim() {
+export async function writeTtyShim(interactive = true) {
   const directory = await mkdtemp(path.join(os.tmpdir(), "prm-shim-"));
   const shim = path.join(directory, "tty-shim.cjs");
-  await writeFile(shim, TTY_SHIM, { mode: 0o600 });
+  await writeFile(shim, (interactive ? TTY_SHIM : "") + TRUST_SHIM, {
+    mode: 0o600,
+  });
   return { directory, shim };
 }
 

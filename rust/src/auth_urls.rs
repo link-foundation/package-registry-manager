@@ -58,7 +58,9 @@ pub const TTY_SHIM: &str = r#"for (const stream of [process.stdin, process.stdou
     Object.defineProperty(stream, "isTTY", { value: true, configurable: true });
   }
 }
-// npm 12 formats away validation fields. Keep only safe scalar evidence
+"#;
+
+const TRUST_SHIM: &str = r#"// npm 12 formats away validation fields. Keep only safe scalar evidence
 // from the same response, without buffering the interactive approval link.
 if (process.argv[2] === "trust" && process.argv[3] === "list") {
   try {
@@ -214,10 +216,17 @@ pub fn node_options_with_shim(existing: Option<&str>, shim_path: &str) -> String
 
 /// Write the TTY shim to a private temporary directory.
 pub fn write_tty_shim() -> Result<(tempfile::TempDir, PathBuf)> {
+    write_npm_shim(true)
+}
+
+pub(crate) fn write_npm_shim(interactive: bool) -> Result<(tempfile::TempDir, PathBuf)> {
     let directory = tempfile::Builder::new().prefix("prm-shim-").tempdir()?;
     let shim = directory.path().join("tty-shim.cjs");
     let mut file = std::fs::File::create(&shim)?;
-    file.write_all(TTY_SHIM.as_bytes())?;
+    if interactive {
+        file.write_all(TTY_SHIM.as_bytes())?;
+    }
+    file.write_all(TRUST_SHIM.as_bytes())?;
     Ok((directory, shim))
 }
 

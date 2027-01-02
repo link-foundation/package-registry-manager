@@ -330,9 +330,24 @@ pub async fn identity_command(
     directory: &Path,
     verbose: bool,
 ) -> Option<String> {
+    let mut command = tokio::process::Command::new(program);
+    let preload = if program == "npm" && args.starts_with(&["trust", "list"]) {
+        crate::auth_urls::write_npm_shim(false).ok()
+    } else {
+        None
+    };
+    if let Some((_, path)) = &preload {
+        command.env(
+            "NODE_OPTIONS",
+            crate::auth_urls::node_options_with_shim(
+                std::env::var("NODE_OPTIONS").ok().as_deref(),
+                &path.to_string_lossy(),
+            ),
+        );
+    }
     let result = tokio::time::timeout(
         Duration::from_secs(10),
-        tokio::process::Command::new(program)
+        command
             .args(args)
             .current_dir(directory)
             .stdin(std::process::Stdio::null())
