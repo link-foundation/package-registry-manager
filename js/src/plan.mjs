@@ -132,6 +132,10 @@ function buildPlan(inspection, packageInfo, options) {
     return buildSetupPlan(inspection, packageInfo, options);
   }
 
+  const plan = buildSetupPlan(inspection, packageInfo, options);
+  if (plan.package.publisher_validation === "expired" && plan.skipped_reason) {
+    return plan;
+  }
   const { version, latest_version: latest = "a newer version" } = packageInfo;
   if (versionMode !== "release") {
     const step =
@@ -147,7 +151,6 @@ function buildPlan(inspection, packageInfo, options) {
             description:
               "Retry the registry lookup and verify the exact version before deciding whether to release it.",
           };
-    const plan = buildSetupPlan(inspection, packageInfo, options);
     if (plan.mode !== "repair") {
       plan.mode = versionMode;
     }
@@ -169,7 +172,6 @@ function buildPlan(inspection, packageInfo, options) {
     return plan;
   }
 
-  const plan = buildSetupPlan(inspection, packageInfo, options);
   if (plan.mode !== "repair") {
     plan.mode = "release";
   }
@@ -482,6 +484,16 @@ function flowPlan(inspection, packageInfo, options) {
     ) {
       verifyPublisherSettings(packageInfo, inspection.repository);
     }
+  }
+  if (
+    packageInfo.registry === "npm" &&
+    packageInfo.publisher_validation === "expired"
+  ) {
+    return {
+      ...basePlan(inspection, packageInfo, []),
+      skipped_reason:
+        "Blocked: Matching npm publisher expired. Verify current settings before releasing.",
+    };
   }
   const context = {
     directory: packageDirectory(packageInfo.manifest),

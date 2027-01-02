@@ -152,6 +152,7 @@ export async function probeRegistryState(inspection, options = {}) {
       "registry_account",
       "publisher_receipt",
       "publisher_validation",
+      "integrity_valid",
       "registry_repository",
       "publisher_settings_reason",
       "configured_publishers",

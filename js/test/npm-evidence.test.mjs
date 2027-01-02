@@ -1,3 +1,4 @@
+import { buildPlans } from "../src/plan.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -33,6 +34,20 @@ test("matching live settings alone cannot validate an npm publisher", () => {
   const expired = settings(`${identity}\nStatus: Expired`);
   assert.equal(expired.publisher_settings_verified, true);
   assert.equal(readiness(expired).state, "expired");
+  const [plan] = buildPlans({
+    repository: { github_owner: "org", github_repository: "project" },
+    packages: [
+      {
+        ...expired,
+        manifest: "package.json",
+        exists_on_registry: true,
+        manifest_version_exists: false,
+        latest_version: "1.2.2",
+      },
+    ],
+  });
+  assert.match(plan.skipped_reason, /expired/);
+  assert.deepEqual(plan.steps, []);
   assert.equal(
     settings([
       {
@@ -104,6 +119,8 @@ const run = {
 async function diagnose({
   status,
   log = failure,
+  previous,
+  tagSha = run.head_sha,
   later = [],
   options = {},
 } = {}) {
@@ -113,7 +130,11 @@ async function diagnose({
     expected_version_exists: false,
   };
   const reader = {
-    log: async () => log,
+    read: async () => ({ sha: tagSha }),
+    jobs: async () => [
+      { id: 7, name: "Publish npm Package", conclusion: "failure" },
+    ],
+    log: async (id) => (id === 7 ? previous : log),
     workflowRuns: async () => [...later, { ...run, run_attempt: 1 }],
   };
   await npmRecovery(
@@ -126,7 +147,7 @@ async function diagnose({
     reader,
     item,
     {
-      run,
+      run: previous ? { ...run, attempt: 2 } : run,
       jobs: [{ name: "Publish npm Package", id: 8, conclusion: "failure" }],
     },
   );
@@ -156,6 +177,10 @@ test("only explicit expiry supports manual recreation, never a 404 or a stale ru
   assert.match(
     (await diagnose({ status: "validated" })).action,
     /only failed job 8/,
+  );
+  assert.doesNotMatch(
+    (await diagnose({ status: "validated", tagSha: "b".repeat(40) })).action,
+    /only failed job/,
   );
   const later = [
     {
@@ -196,6 +221,13 @@ test("failed visibility does not negate exchange and publish, warning does not p
   assert.deepEqual(proof.jobs[0].bin_warnings, ["demo"]);
   assert.deepEqual(proof.linked_bins, ["demo"]);
   assert.match(result.action, /Do not republish/);
+  const retried = await diagnose({
+    log: "npm latest differs",
+    previous: published,
+  });
+  assert.match(retried.action, /Do not republish/);
+  assert.match(retried.action, /bin removal/);
+  assert.equal(retried.release_evidence.npm.exchange_verified, false);
   const waiting = await diagnose({ log: published });
   assert.equal(waiting.release_evidence.npm.publicly_installable, null);
   assert.match(waiting.action, /backoff/);

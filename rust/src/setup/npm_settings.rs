@@ -254,6 +254,7 @@ pub async fn npm_publisher_session(
         };
         let package = &mut inspection.packages[index];
         package.audit.remove("publisher_receipt");
+        package.audit.remove("publisher_validation");
         if let Some(entries) = entries {
             settings.insert(package.name.clone(), entries.clone());
             if entries.len() != 1 {
@@ -262,13 +263,7 @@ pub async fn npm_publisher_session(
                 }
             }
             if let ([entry], Some(file)) = (entries.as_slice(), receipt(&package.name)) {
-                save(
-                    &file,
-                    package,
-                    &serde_json::json!({
-                        "permissions":entry.permissions, "repository":entry.repository, "workflow":entry.workflow, "environment":entry.environment
-                    }),
-                );
+                save(&file, package, &serde_json::json!(entry));
             }
             package.configured_publishers = Some(entries);
             package.publisher_settings_reason = None;

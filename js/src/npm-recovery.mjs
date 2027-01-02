@@ -96,7 +96,7 @@ export async function npmRecovery(input, reader, pkg, release) {
   const evidence = { run_id: run.id, attempt: run.attempt, jobs: current };
   pkg.release_evidence ??= {};
   pkg.release_evidence.npm = evidence;
-  const accepted = current.some((e) => e.publish === "accepted");
+
   const failures = current.filter((e) => e.exchange === "http-404");
   if (run.attempt > 1) {
     const previous = await reader
@@ -110,6 +110,8 @@ export async function npmRecovery(input, reader, pkg, release) {
       previous,
     );
   }
+  const observed = [...current, ...(evidence.previous_jobs ?? [])];
+  const accepted = observed.some((e) => e.publish === "accepted");
   const custom = process.env.PACKAGE_REGISTRY_MANAGER_NPM_REGISTRY;
   const artifact = await npmArtifact(
     pkg.name,
@@ -124,6 +126,10 @@ export async function npmRecovery(input, reader, pkg, release) {
   Object.assign(evidence, artifact);
   const exchange = current.some((e) => e.exchange === "accepted");
   evidence.exchange_verified = exchange && !failures.length;
+  if (run.conclusion === "failure") {
+    pkg.action =
+      "Verify the failed job, publisher and public version before any retry.";
+  }
   if (
     failures.length ||
     evidence.previous_jobs?.some((e) => e.exchange === "http-404")
@@ -155,7 +161,7 @@ export async function npmRecovery(input, reader, pkg, release) {
     const live =
       pkg.registry_settings?.source === "live" &&
       pkg.publisher_settings_verified;
-    const canRetry =
+    const latestFailure =
       evidence.history_checked &&
       recent[0]?.id === run.id &&
       selected.head_branch === run.head_branch &&
@@ -164,11 +170,22 @@ export async function npmRecovery(input, reader, pkg, release) {
       /^[a-f0-9]{40}$/.test(run.head_sha) &&
       !later.length &&
       selected.conclusion === "failure" &&
+      !accepted &&
       failures.length === 1 &&
       run.attempt === 1 &&
       failures[0].failed &&
       !exchange &&
-      live &&
+      live;
+    if (latestFailure) {
+      const ref = encodeURIComponent(`refs/tags/${run.head_branch}`);
+      const tag = await reader
+        .read(`/repos/${slug}/commits/${ref}`)
+        .catch(() => null);
+      evidence.tag_matches = tag ? tag.sha === run.head_sha : null;
+    }
+    const canRetry =
+      latestFailure &&
+      evidence.tag_matches === true &&
       pkg.publisher_validation === "validated" &&
       pkg.expected_version_exists === false &&
       artifact.version_absent === true;
@@ -178,18 +195,15 @@ export async function npmRecovery(input, reader, pkg, release) {
         ? `After confirming the tag still points to ${run.head_sha}, retry only failed job ${failures[0].job_id} on existing tag ${run.head_branch}.`
         : "Check current npm validation and expiry and later releases. A 404 alone does not justify replacement or retry.";
     if (
-      failures.length &&
-      live &&
-      pkg.publisher_validation === "expired" &&
-      evidence.history_checked &&
-      !success
+      latestFailure &&
+      evidence.tag_matches === true &&
+      pkg.publisher_validation === "expired"
     ) {
       pkg.action =
         "Only with authorization, confirm the expired ID, revoke that exact ID and recreate the same claims and grants. Verify a new ID and the original tag publication within two days.";
     }
     if (failures.length && pkg.readiness?.state === "verified") {
       pkg.readiness.state = "conflict";
-      pkg.readiness.action = pkg.action;
     }
   }
   if (
@@ -204,8 +218,14 @@ export async function npmRecovery(input, reader, pkg, release) {
     pkg.action =
       "Exchange accepted. Check publication and visibility before another write.";
   }
-  if (current.some((e) => e.bin_warnings?.length)) {
+  if (observed.some((e) => e.bin_warnings?.length)) {
     pkg.action +=
       " npm warned about bin removal. Check the installed links and test the CLI in a trusted environment.";
+  }
+  if (
+    failures.length &&
+    ["conflict", "expired"].includes(pkg.readiness?.state)
+  ) {
+    pkg.readiness.action = pkg.action;
   }
 }

@@ -662,6 +662,8 @@ impl RegistryClient {
                     "registry_owners",
                     "registry_account",
                     "publisher_receipt",
+                    "publisher_validation",
+                    "integrity_valid",
                     "registry_repository",
                     "version_evidence_url",
                     "registry_evidence_url",
