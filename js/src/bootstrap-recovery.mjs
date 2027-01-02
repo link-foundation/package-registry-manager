@@ -80,10 +80,11 @@ export async function verifyBootstrapRecovery(session) {
       (!session.plan.package.version ||
         state.version !== session.plan.package.version ||
         !state.integrity_valid ||
+        state.tarball_verified !== true ||
         state.trusted !== false)
     ) {
       throw new Error(
-        "Retry requires the exact bootstrap version and public integrity metadata.",
+        "Retry requires the exact bootstrap version and a public archive matching its integrity metadata.",
       );
     }
     if (

@@ -2,6 +2,14 @@ function packageLine(packageInfo, verbose) {
   const lines = [
     `- ${packageInfo.registry}: ${packageInfo.name} (${packageInfo.state})`,
   ];
+  if (packageInfo.release_evidence?.npm) {
+    lines.push(
+      `  npm evidence ${JSON.stringify(packageInfo.release_evidence.npm)}`,
+    );
+  }
+  if (packageInfo.publisher_validation) {
+    lines.push(`  npm validation ${packageInfo.publisher_validation}`);
+  }
   if (packageInfo.release_evidence?.artifact) {
     lines.push(
       `  NuGet artifact ${JSON.stringify(

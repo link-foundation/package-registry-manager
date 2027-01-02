@@ -22,6 +22,34 @@ export const TTY_SHIM = `for (const stream of [process.stdin, process.stdout]) {
 }
 `;
 
+const TRUST_SHIM = `// npm 12 formats away validation fields. Keep only safe scalar evidence
+// from the same response, without buffering the interactive approval link.
+if (process.argv[2] === "trust" && process.argv[3] === "list") {
+  try {
+    const path = require("node:path");
+    const cli = require("node:fs").realpathSync(process.argv[1]);
+    if (path.basename(cli) === "npm-cli.js") {
+      const list = require(path.resolve(path.dirname(cli), "../lib/commands/trust/list.js"));
+      const format = list.bodyToOptions;
+      if (typeof format === "function") {
+        list.bodyToOptions = function (body) {
+          const values = format.call(this, body);
+          for (const key of ["status", "expired", "validated", "validatedAt", "expiresAt"]) {
+            const value = body[key] ?? body[key.replace("At", "_at")];
+            if (typeof value === "boolean" || (typeof value === "string" && /^[a-zA-Z0-9 .:+_-]{1,64}$/.test(value))) {
+              values[key] = String(value);
+            }
+          }
+          return values;
+        };
+      }
+    }
+  } catch {
+    // Other npm versions may expose only the formatted identity.
+  }
+}
+`;
+
 const PROMPTS = [
   [/^Login at:?$/i, "login"],
   [/^Authenticate your account at:?$/i, "approve"],
@@ -91,10 +119,12 @@ export function nodeOptionsWithShim(existing, shimPath) {
 }
 
 /** Writes the TTY shim to a private temporary directory. */
-export async function writeTtyShim() {
+export async function writeTtyShim(interactive = true) {
   const directory = await mkdtemp(path.join(os.tmpdir(), "prm-shim-"));
   const shim = path.join(directory, "tty-shim.cjs");
-  await writeFile(shim, TTY_SHIM, { mode: 0o600 });
+  await writeFile(shim, (interactive ? TTY_SHIM : "") + TRUST_SHIM, {
+    mode: 0o600,
+  });
   return { directory, shim };
 }
 

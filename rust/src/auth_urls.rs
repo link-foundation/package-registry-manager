@@ -60,6 +60,34 @@ pub const TTY_SHIM: &str = r#"for (const stream of [process.stdin, process.stdou
 }
 "#;
 
+const TRUST_SHIM: &str = r#"// npm 12 formats away validation fields. Keep only safe scalar evidence
+// from the same response, without buffering the interactive approval link.
+if (process.argv[2] === "trust" && process.argv[3] === "list") {
+  try {
+    const path = require("node:path");
+    const cli = require("node:fs").realpathSync(process.argv[1]);
+    if (path.basename(cli) === "npm-cli.js") {
+      const list = require(path.resolve(path.dirname(cli), "../lib/commands/trust/list.js"));
+      const format = list.bodyToOptions;
+      if (typeof format === "function") {
+        list.bodyToOptions = function (body) {
+          const values = format.call(this, body);
+          for (const key of ["status", "expired", "validated", "validatedAt", "expiresAt"]) {
+            const value = body[key] ?? body[key.replace("At", "_at")];
+            if (typeof value === "boolean" || (typeof value === "string" && /^[a-zA-Z0-9 .:+_-]{1,64}$/.test(value))) {
+              values[key] = String(value);
+            }
+          }
+          return values;
+        };
+      }
+    }
+  } catch {
+    // Other npm versions may expose only the formatted identity.
+  }
+}
+"#;
+
 /// Matches ANSI escape sequences, such as colors, in command output.
 pub const ANSI_PATTERN: &str = r"\x1b\[[0-9;?]*[ -/]*[@-~]";
 
@@ -188,10 +216,17 @@ pub fn node_options_with_shim(existing: Option<&str>, shim_path: &str) -> String
 
 /// Write the TTY shim to a private temporary directory.
 pub fn write_tty_shim() -> Result<(tempfile::TempDir, PathBuf)> {
+    write_npm_shim(true)
+}
+
+pub(crate) fn write_npm_shim(interactive: bool) -> Result<(tempfile::TempDir, PathBuf)> {
     let directory = tempfile::Builder::new().prefix("prm-shim-").tempdir()?;
     let shim = directory.path().join("tty-shim.cjs");
     let mut file = std::fs::File::create(&shim)?;
-    file.write_all(TTY_SHIM.as_bytes())?;
+    if interactive {
+        file.write_all(TTY_SHIM.as_bytes())?;
+    }
+    file.write_all(TRUST_SHIM.as_bytes())?;
     Ok((directory, shim))
 }
 

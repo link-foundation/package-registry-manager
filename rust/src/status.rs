@@ -949,9 +949,7 @@ fn render(report: &Value) -> Result<()> {
         }
     }
     for row in report["packages"].as_array().into_iter().flatten() {
-        if let Some(proof) = row["release_evidence"].get("artifact") {
-            write_stdout(&format!("  NuGet artifact {proof}\n"))?;
-        }
+        providers::render_evidence(row)?;
         write_stdout(&format!(
             "{} {} {} {} publisher {}\n",
             row["registry"],

@@ -1,3 +1,4 @@
+import { npmArtifact } from "./npm-consumer.mjs";
 import { registryDocument } from "./request-policy.mjs";
 
 /** Normalize NuGet identity versions for flat-container comparisons. */
@@ -42,6 +43,18 @@ export async function versionEvidence(item, document, url, options, getJson) {
         ) {
           state.manifest_version_exists = exact !== null;
           if (exact && item.registry === "npm") {
+            if (options.requireIntegrity) {
+              Object.assign(
+                state,
+                await npmArtifact(
+                  item.name,
+                  expected,
+                  options,
+                  exact,
+                  new URL(url).origin,
+                ),
+              );
+            }
             state.version_trusted = Boolean(exact._npmUser?.trustedPublisher);
             state.version_commit = exact.gitHead;
             state.version_provenance = Boolean(

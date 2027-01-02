@@ -187,6 +187,12 @@ pub(crate) async fn evidence_from(
         _ => None,
     };
     let exists = if let Some(observed) = observed_exact_url {
+        if item.registry == Registry::Npm {
+            out.insert(
+                "integrity_valid".into(),
+                json!(crate::registry_state::valid_integrity(doc)),
+            );
+        }
         out.insert("version_evidence_url".into(), json!(observed));
         Some(true)
     } else if let Some(exact_url) = exact_url {
@@ -206,6 +212,10 @@ pub(crate) async fn evidence_from(
                             .is_some_and(|name| name == item.name.as_str())) =>
             {
                 if item.registry == Registry::Npm {
+                    out.insert(
+                        "integrity_valid".into(),
+                        json!(crate::registry_state::valid_integrity(&value)),
+                    );
                     out.insert(
                         "version_trusted".into(),
                         json!(crate::registry_state::npm_trusted(&value)),

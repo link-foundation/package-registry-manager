@@ -220,7 +220,7 @@ test("first publication rechecks integrity and retries only the matching failed 
     initialJobs,
     jobs: initialJobs,
     log: `npm trusted publisher verification failed for ${manifest.name} (HTTP 404). The package is unavailable publicly. A maintainer must publish the first public version`,
-    registry: { integrity_valid: true },
+    registry: { integrity_valid: true, tarball_verified: true },
   };
   const { session, calls } = await attach(options);
   await recoverBootstrap(session);
@@ -230,6 +230,7 @@ test("first publication rechecks integrity and retries only the matching failed 
   );
   for (const variant of [
     { registry: {} },
+    { registry: { integrity_valid: true, tarball_verified: false } },
     { registry: { integrity_valid: true, version: "0.5.1" } },
     { sha: "a".repeat(40) },
     { jobs: fixture.retryJobs },

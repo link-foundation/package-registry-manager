@@ -215,6 +215,15 @@ fn build_plan(inspection: &Inspection, package: &Package, options: &PlanOptions)
     };
 
     let mut plan = build_setup_plan(inspection, package, options);
+    if plan.skipped_reason.is_some()
+        && plan
+            .package
+            .audit
+            .get("publisher_validation")
+            .is_some_and(|v| v == "expired")
+    {
+        return plan;
+    }
     let repairing = plan.mode == Some(PlanMode::Repair);
     if !repairing {
         plan.mode = Some(version_mode);
@@ -491,6 +500,17 @@ pub(crate) fn flow_plan(
         } else {
             package
         };
+    if package.registry == Registry::Npm
+        && package
+            .audit
+            .get("publisher_validation")
+            .is_some_and(|v| v == "expired")
+    {
+        return SetupPlan {
+            skipped_reason: Some("Blocked: Matching npm publisher expired. Verify current settings before releasing.".into()),
+            ..base_plan(inspection, package, Vec::new())
+        };
+    }
     let context = FlowContext {
         directory: package_directory(&package.manifest),
         slug: owner_repo.map(|(owner, name)| format!("{owner}/{name}")),

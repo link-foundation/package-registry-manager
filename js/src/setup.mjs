@@ -67,6 +67,7 @@ import { runRepositoryRepair } from "./repository-repair.mjs";
 import { buildPythonDistribution } from "./python.mjs";
 import {
   npmGrantWarning,
+  npmValidation,
   publisherIdentities,
   publisherMatches,
 } from "./repository-identity.mjs";
@@ -398,6 +399,11 @@ export class SetupSession extends SetupChecks {
     const matches = entries.filter((entry) =>
       publisherMatches(entry, expected),
     );
+    if (matches.some((entry) => npmValidation(entry) === "expired")) {
+      throw new Error(
+        "Matching npm publisher expired. Only with authorization, recreate the exact publisher and verify the original tag within two days.",
+      );
+    }
     if (
       matches.some((entry) =>
         publisherMatches(entry, expected, this.plan.package),
@@ -743,6 +749,7 @@ export class SetupSession extends SetupChecks {
         "Stored npm repository, workflow or environment differs from the requested publisher. Review npm trust list.",
       );
     }
+    this.hasPublisher([entry]);
     const warning = npmGrantWarning(entry, item);
     if (warning) {
       console.error(warning);

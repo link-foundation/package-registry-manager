@@ -1,8 +1,8 @@
-import { readFile } from "node:fs/promises";
+import { readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { ANSI } from "./auth-urls.mjs";
+import { ANSI, writeTtyShim, nodeOptionsWithShim } from "./auth-urls.mjs";
 
 const execute = promisify(execFile);
 const SLUG = /^[a-z\d_.-]+\/[a-z\d_.-]+$/i;
@@ -244,15 +244,25 @@ export async function identityCommand(program, args, options = {}) {
     }
     return value;
   }
+  let preload;
   try {
     if (options.runIdentity) {
       return await options.runIdentity(program, args, options);
+    }
+    const env = options.env ?? process.env;
+    if (program === "npm" && args[0] === "trust" && args[1] === "list") {
+      preload = await writeTtyShim(false).catch(() => undefined);
     }
     const { stdout } = await execute(program, args, {
       cwd: options.repository,
       timeout: 10_000,
       maxBuffer: 2 * 1024 * 1024,
-      env: options.env ?? process.env,
+      env: preload
+        ? {
+            ...env,
+            NODE_OPTIONS: nodeOptionsWithShim(env.NODE_OPTIONS, preload.shim),
+          }
+        : env,
     });
     return stdout;
   } catch (error) {
@@ -269,6 +279,12 @@ export async function identityCommand(program, args, options = {}) {
       console.error(`${program} repository identity lookup unavailable`);
     }
     return undefined;
+  } finally {
+    if (preload) {
+      await rm(preload.directory, { recursive: true, force: true }).catch(
+        () => {},
+      );
+    }
   }
 }
 
@@ -340,11 +356,11 @@ export function publisherIdentities(document) {
       const values = {};
       for (const line of document.replaceAll(ANSI, "").split(/\r?\n/)) {
         const field =
-          /^\s*(id|type|repository|file|environment|permissions):\s*(\S.*)$/.exec(
+          /^\s*(id|type|repository|file|environment|permissions|[Ss]tatus|validated|validatedAt|expiresAt|expired):\s*(\S.*)$/.exec(
             line,
           );
         if (field) {
-          values[field[1]] =
+          values[field[1] === "Status" ? "status" : field[1]] =
             field[1] === "permissions"
               ? field[2]
                   .split(",")
@@ -388,6 +404,7 @@ export function publisherIdentities(document) {
   }
   return [
     {
+      ...validationFields(document),
       ...(Array.isArray(document.permissions)
         ? {
             permissions: document.permissions.filter(
@@ -406,6 +423,48 @@ export function publisherIdentities(document) {
       environment: document.claims?.environment ?? document.environment ?? null,
     },
   ];
+}
+
+function validationFields(doc) {
+  const fields = {};
+  for (const key of [
+    "status",
+    "validated",
+    "expired",
+    "validatedAt",
+    "expiresAt",
+  ]) {
+    const value = doc[key] ?? doc[key.replace("At", "_at")];
+    if (
+      typeof value === "boolean" ||
+      (typeof value === "string" && /^[a-zA-Z0-9 .:+_-]{1,64}$/.test(value))
+    ) {
+      fields[key] = value;
+    }
+  }
+  return fields;
+}
+
+export function npmValidation(entry) {
+  const status = entry.status?.toString().toLowerCase();
+  if (
+    status === "expired" ||
+    String(entry.expired) === "true" ||
+    Date.parse(entry.expiresAt) <= Date.now()
+  ) {
+    return "expired";
+  }
+  if (status === "pending" || String(entry.validated) === "false") {
+    return "pending";
+  }
+  if (
+    ["active", "validated"].includes(status) ||
+    String(entry.validated) === "true" ||
+    Date.parse(entry.validatedAt) <= Date.now()
+  ) {
+    return "validated";
+  }
+  return "unknown";
 }
 
 export function publisherMatches(publisher, expected, item) {
@@ -507,6 +566,9 @@ export function verifyPublisherSettings(item, repository) {
     }
   }
   if (item.registry === "npm") {
+    const granted = matches.filter((p) => npmGrant(p, item));
+    item.publisher_validation =
+      granted.length === 1 ? npmValidation(granted[0]) : "unknown";
     const warnings = matches
       .map((p) => npmGrantWarning(p, item))
       .filter(Boolean);

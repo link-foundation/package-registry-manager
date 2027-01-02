@@ -460,6 +460,9 @@ pub struct RepositoryMismatch {
 /// Public settings of a registry's GitHub trusted publisher.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PublisherIdentity {
+    /// Allowlisted provider validation and expiry evidence.
+    #[serde(flatten, default)]
+    pub validation: std::collections::BTreeMap<String, serde_json::Value>,
     /// npm operation grants. Older responses omit the field entirely.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permissions: Option<Vec<String>>,

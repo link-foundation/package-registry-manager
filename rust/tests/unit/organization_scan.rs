@@ -27,6 +27,7 @@ fn api_snapshots_detect_each_package_finding_and_ignore_fixtures() {
     );
     inspection.packages[0].configured_publishers =
         Some(vec![package_registry_manager::model::PublisherIdentity {
+            validation: std::collections::BTreeMap::new(),
             id: None,
             permissions: None,
             repository: "old/project".into(),

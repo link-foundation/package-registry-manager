@@ -330,9 +330,24 @@ pub async fn identity_command(
     directory: &Path,
     verbose: bool,
 ) -> Option<String> {
+    let mut command = tokio::process::Command::new(program);
+    let preload = if program == "npm" && args.starts_with(&["trust", "list"]) {
+        crate::auth_urls::write_npm_shim(false).ok()
+    } else {
+        None
+    };
+    if let Some((_, path)) = &preload {
+        command.env(
+            "NODE_OPTIONS",
+            crate::auth_urls::node_options_with_shim(
+                std::env::var("NODE_OPTIONS").ok().as_deref(),
+                &path.to_string_lossy(),
+            ),
+        );
+    }
     let result = tokio::time::timeout(
         Duration::from_secs(10),
-        tokio::process::Command::new(program)
+        command
             .args(args)
             .current_dir(directory)
             .stdin(std::process::Stdio::null())
@@ -402,7 +417,23 @@ pub fn publisher_identities(document: &Value) -> Vec<PublisherIdentity> {
     let Some(repository) = repository else {
         return Vec::new();
     };
+    let validation = ["status", "validated", "expired", "validatedAt", "expiresAt"]
+        .into_iter()
+        .filter_map(|key| {
+            let value = document
+                .get(key)
+                .or_else(|| document.get(key.replace("At", "_at")))?;
+            (value.is_boolean()
+                || value.as_str().is_some_and(|s| {
+                    s.len() <= 64
+                        && s.bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b" .:+_-".contains(&b))
+                }))
+            .then(|| (key.to_owned(), value.clone()))
+        })
+        .collect();
     vec![PublisherIdentity {
+        validation,
         permissions: document["permissions"].as_array().map(|values| {
             values
                 .iter()
@@ -426,6 +457,36 @@ pub fn publisher_identities(document: &Value) -> Vec<PublisherIdentity> {
             .or_else(|| document["environment"].as_str())
             .map(str::to_owned),
     }]
+}
+
+/// Report only explicit provider evidence. A grant is independent of validation.
+#[must_use]
+pub fn npm_validation(entry: &PublisherIdentity) -> &'static str {
+    let field = |key: &str| entry.validation.get(key);
+    let flag =
+        |key: &str| field(key).and_then(|v| v.as_bool().or_else(|| v.as_str()?.parse().ok()));
+    let past = |key: &str| {
+        field(key)
+            .and_then(Value::as_str)
+            .and_then(|s| crate::timestamps::parse(s).ok())
+            .is_some_and(|t| t <= time::OffsetDateTime::now_utc())
+    };
+    let status = field("status")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if status == "expired" || flag("expired") == Some(true) || past("expiresAt") {
+        "expired"
+    } else if status == "pending" || flag("validated") == Some(false) {
+        "pending"
+    } else if matches!(status.as_str(), "active" | "validated")
+        || flag("validated") == Some(true)
+        || past("validatedAt")
+    {
+        "validated"
+    } else {
+        "unknown"
+    }
 }
 
 /// Parse npm's interactive human-readable list, including multiple publishers.
@@ -459,8 +520,25 @@ pub fn npm_publishers(output: &str) -> Vec<PublisherIdentity> {
                 })
                 .collect();
             fields.insert(key.into(), Value::Array(grants));
-        } else if ["id", "type", "repository", "file", "environment"].contains(&key) {
-            fields.insert(key.to_owned(), Value::String(value.trim().to_owned()));
+        } else if [
+            "id",
+            "type",
+            "repository",
+            "file",
+            "environment",
+            "status",
+            "Status",
+            "validated",
+            "expired",
+            "validatedAt",
+            "expiresAt",
+        ]
+        .contains(&key)
+        {
+            fields.insert(
+                if key == "Status" { "status" } else { key }.to_owned(),
+                Value::String(value.trim().to_owned()),
+            );
         }
     }
     result.extend(publisher_identities(&Value::Object(fields)));
@@ -566,6 +644,18 @@ pub fn verify_publisher_settings(package: &mut Package, repository: &RepositoryI
     {
         package.warnings.push(warning.to_string());
     }
+    if package.registry == Registry::Npm {
+        let mut matched = entries
+            .iter()
+            .filter(|e| publisher_matches(e, &expected) && grants_match(e, package) == Some(true));
+        let validation = match (matched.next(), matched.next()) {
+            (Some(entry), None) => npm_validation(entry),
+            _ => "unknown",
+        };
+        package
+            .audit
+            .insert("publisher_validation".into(), Value::from(validation));
+    }
     if !verified && unknown {
         package.publisher_settings_reason =
             Some("npm grant unknown; check npm trust list --json permissions".into());
@@ -654,5 +744,27 @@ mod grant_tests {
             let json = serde_json::to_string(entry).unwrap();
             assert_eq!(npm_publishers(&json)[0].permissions, entry.permissions);
         }
+    }
+}
+
+#[cfg(test)]
+mod validation_tests {
+    use super::{npm_publishers, npm_validation};
+    #[test]
+    fn matching_grants_do_not_imply_validation() {
+        let identity="type: github\nid: one\nrepository: org/project\nfile: js.yml\npermissions: publish, stage publish";
+        assert_eq!(npm_validation(&npm_publishers(identity)[0]), "unknown");
+        assert_eq!(
+            npm_validation(&npm_publishers(&format!("{identity}\nStatus: Expired"))[0]),
+            "expired"
+        );
+        assert_eq!(
+            npm_validation(
+                &npm_publishers(
+                    r#"[{"repository":"org/project","validated":false,"expiresAt":"2020-01-01T00:00:00Z"}]"#
+                )[0]
+            ),
+            "expired"
+        );
     }
 }

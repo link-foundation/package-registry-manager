@@ -534,6 +534,7 @@ impl RegistryClient {
             crate::publication_state::evidence_from(self, package, &document, &url, exact_url)
                 .await;
         if package.registry == Registry::Npm
+            && package.version.is_none()
             && document["name"] == package.name
             && valid_integrity(&document)
         {
@@ -661,6 +662,8 @@ impl RegistryClient {
                     "registry_owners",
                     "registry_account",
                     "publisher_receipt",
+                    "publisher_validation",
+                    "integrity_valid",
                     "registry_repository",
                     "version_evidence_url",
                     "registry_evidence_url",
@@ -811,7 +814,7 @@ fn valid_metadata(package: &Package, doc: &Value) -> bool {
     }
 }
 
-fn valid_integrity(doc: &Value) -> bool {
+pub(crate) fn valid_integrity(doc: &Value) -> bool {
     use base64::Engine as _;
     doc["dist"]["integrity"]
         .as_str()

@@ -30,14 +30,35 @@ export async function rememberPublisher(item, options) {
   const file = receipt(item.name, options);
   try {
     await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
-    const { repository, workflow, environment, permissions } =
-      item.configured_publishers[0];
+    const {
+      repository,
+      workflow,
+      environment,
+      permissions,
+      status,
+      validated,
+      expired,
+      validatedAt,
+      expiresAt,
+      id,
+    } = item.configured_publishers[0];
     await writeFile(
       file,
       JSON.stringify({
         created: Date.now(),
         ...context(item, options),
-        publisher: { repository, workflow, environment, permissions },
+        publisher: {
+          repository,
+          workflow,
+          environment,
+          permissions,
+          status,
+          validated,
+          expired,
+          validatedAt,
+          expiresAt,
+          id,
+        },
       }),
       { mode: 0o600 },
     );

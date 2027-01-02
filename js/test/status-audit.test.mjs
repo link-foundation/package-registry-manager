@@ -181,7 +181,7 @@ test("expired npm trust uses one isolated web login and one read per package", a
     await readFile(path.join(path.dirname(config), "keep"), "utf8"),
     "keep",
   );
-  assert.equal(report.readiness.verified, 3);
+  assert.equal(report.readiness.verified, 0);
   assert.deepEqual(
     JSON.parse(await readFile(path.join(root, "b.json"), "utf8")).publisher
       .permissions,
@@ -456,7 +456,7 @@ test("live filename selects the matching checkout job, environment and operation
     });
     assert.equal(
       readiness(item).state,
-      file === "client.yml" ? "verified" : "mismatch",
+      file === "client.yml" ? "identity-only" : "mismatch",
     );
     if (file === "client.yml") {
       assert.deepEqual(item.workflow_jobs, ["client"]);

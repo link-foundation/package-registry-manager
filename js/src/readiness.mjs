@@ -236,6 +236,18 @@ export function readiness(item) {
         : "identify or add the package publishing workflow",
     );
   }
+  if (
+    item.registry === "npm" &&
+    item.publisher_validation === "expired" &&
+    !item.publisher_receipt
+  ) {
+    return {
+      workflow,
+      state: "expired",
+      action:
+        "Confirm expiry in npm settings. Only with authorization, recreate the exact publisher and verify the original tag within two days.",
+    };
+  }
   if (item.publisher_settings_reason?.startsWith("npm grant unknown")) {
     return result("unknown", item.publisher_settings_reason);
   }
@@ -311,6 +323,12 @@ export function readiness(item) {
     return result(
       "staged",
       "check authenticated staging and required tests before manual review",
+    );
+  }
+  if (item.registry === "npm" && item.publisher_validation !== "validated") {
+    return result(
+      "identity-only",
+      "Settings match. Verify the npm exchange and validation status. New publishers need a trusted publish within two days.",
     );
   }
   return result("verified", "none");

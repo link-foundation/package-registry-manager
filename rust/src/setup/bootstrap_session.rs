@@ -40,6 +40,18 @@ impl Session<'_> {
             {
                 bail!("Retry requires the exact bootstrap version and public integrity metadata.");
             }
+            if first {
+                let request = serde_json::json!({
+                    "operation": "npm-artifact",
+                    "name": name,
+                    "version": item.version,
+                    "registry": self.options.endpoints.base(crate::Registry::Npm)
+                });
+                let artifact = Box::pin(crate::provider_driver::run(request, false)).await?;
+                if artifact["tarball_verified"] != true {
+                    bail!("Retry requires a public archive matching its integrity metadata.");
+                }
+            }
             if preflight.is_some() || (first && name == &self.plan.package.name) {
                 if !self.values.contains_key("publisher_stored") {
                     bail!("Retry skipped because the new npm publisher was not verified.");
